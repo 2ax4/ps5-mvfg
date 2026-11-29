@@ -2,7 +2,8 @@
  *
  * It never writes into the game, never stops it and installs nothing: every access to the game is an mdbg read.
  * The only files it writes are its own, in /data: the logs above (collect_logs.py picks them up) and
- * gta6-fwprobe-history.txt (the allocator address per run, so a second run can tell whether it is stable).
+ * gta6-fwprobe-history.txt (the allocator address per run, so a second run can tell whether it is stable), and,
+ * when the game check fails, gta6-fwprobe-regions.txt (the checked code bytes, for native/tools/fp_solve.c).
  * It works on any firmware - also one fw_profiles.h has no row for - and ends with a row to paste there.
  *
  * Standalone: no PC needed. Close the game, run fwprobe.elf from your payload manager (or send it to port 9021),
@@ -55,6 +56,7 @@
 #define VA_VT_FALLBACK 0xa34c4e0u      /* its vtable */
 #define VA_PSSR_STUB 0x8f67550u        /* the PSSR availability check's PLT stub (fingerprinted) */
 #define LOG_PATH "/data/gta6-fwprobe.txt" /* the latest run */
+#define REGIONS_PATH "/data/gta6-fwprobe-regions.txt" /* the fingerprinted bytes, one hex line per region */
 #define HISTORY_PATH "/data/gta6-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 300 /* from the payload menu to the game by hand */
@@ -254,6 +256,25 @@ static int game_check(pid_t pid, uintptr_t base) {
                     rh = (rh ^ buf[i]) * 0x100000001b3ull;
             }
             out("    region %#x +%#x: %016lx\n", FP_REGIONS[r].va, FP_REGIONS[r].len, (unsigned long)rh);
+        }
+        /* the raw bytes, for native/tools/fp_solve (finds which region differs, and the patch that would match) */
+        (void)unlink(REGIONS_PATH);
+        const int rf = open(REGIONS_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        if (rf >= 0) {
+            static char hx[2 * 0x1000 + 2];
+            for (size_t r = 0; r < sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]); r++) {
+                for (uint32_t off = 0; off < FP_REGIONS[r].len; off += (uint32_t)sizeof(buf)) {
+                    const uint32_t left = FP_REGIONS[r].len - off;
+                    const uint32_t n = left < sizeof(buf) ? left : (uint32_t)sizeof(buf);
+                    rd(pid, base + FP_REGIONS[r].va + off, buf, n);
+                    for (uint32_t i = 0; i < n; i++)
+                        snprintf(hx + 2 * i, 3, "%02x", buf[i]);
+                    (void)write(rf, hx, 2 * n);
+                }
+                (void)write(rf, "\n", 1);
+            }
+            close(rf);
+            out("    raw region bytes saved: %s\n", REGIONS_PATH);
         }
         uint8_t b[16];
         rd(pid, base + 0x8f67550u, b, 16);
