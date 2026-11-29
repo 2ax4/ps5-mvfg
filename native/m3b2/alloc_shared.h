@@ -58,7 +58,7 @@ struct alloc_shared {
     uint64_t image_loaded;   /* thread: 1 = full read, 2 = short read, 3 = open failed */
     uint64_t image_checksum; /* thread: fnv1a-64 of the bytes it read (the payload verifies) */
     /* 13.00: a big direct-memory pool the reghook mapped early; the module hands it to the driver
-     * (ps5vk_gta6_set_pool) so device memory is bump-allocated from it, not mapped late (which EAGAINs). */
+     * (ps5vk_ps5_set_pool) so device memory is bump-allocated from it, not mapped late (which EAGAINs). */
     uint64_t pool_base;
     uint64_t pool_bytes;
     /* a_sf's (the flip hook's) allocation results, so we can tell a late game-thread alloc apart from

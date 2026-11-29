@@ -36,7 +36,7 @@ static void
 ps5vk_device_memory_release(struct ps5vk_device *device, struct ps5vk_device_memory *memory,
                             const VkAllocationCallbacks *allocator)
 {
-   /* the game bring-up (M3d zero-copy): a borrowed mapping (start -1 with an address, ps5vk_gta6_memory_at)
+   /* the game bring-up (M3d zero-copy): a borrowed mapping (start -1 with an address, ps5vk_ps5_memory_at)
     * belongs to someone else - nothing to unmap or release */
    if (!(memory->direct.start < 0 && memory->direct.address != NULL))
       ps5vk_direct_mapping_destroy(&memory->direct);
@@ -85,7 +85,7 @@ ps5vk_AllocateMemory(VkDevice _device, const VkMemoryAllocateInfo *pAllocateInfo
             (unsigned long long)pAllocateInfo->allocationSize, (unsigned long long)bytes,
             (unsigned long long)ceiling, (int)ps5vk_wide_memory(),
             (long long)sceKernelGetDirectMemorySize(), (unsigned)result, memory->direct.address);
-         int fd = open("/data/gta6-devmem.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+         int fd = open("/data/ps5-devmem.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
          if (fd >= 0) { (void)!write(fd, b, (size_t)n); close(fd); }
       }
    }
@@ -166,7 +166,7 @@ ps5vk_InvalidateMappedMemoryRanges(VkDevice _device, uint32_t memoryRangeCount,
  * (mapped for the CPU and the GPU by its owner, e.g. a registered display buffer). An image bound
  * to it at offset 0 lives at that address. Borrowed: ps5vk_device_memory_release leaves it alone. */
 VkResult
-ps5vk_gta6_memory_at(VkDevice _device, void *address, uint64_t bytes, VkDeviceMemory *pMemory)
+ps5vk_ps5_memory_at(VkDevice _device, void *address, uint64_t bytes, VkDeviceMemory *pMemory)
 {
    VK_FROM_HANDLE(ps5vk_device, device, _device);
    if (device == NULL || address == NULL || bytes == 0 || pMemory == NULL)

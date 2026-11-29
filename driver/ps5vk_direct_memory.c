@@ -99,49 +99,49 @@ ps5vk_region_give(struct ps5vk_direct_mapping *mapping)
 
 /* the game (13.00 pool): device memory is bump-allocated from a pool the reghook maps early (our injected
  * thread EAGAINs on late direct maps). A sub-range is start=-2: destroy leaves it to the pool. */
-static void *g_gta6_pool_base;
-static uint64_t g_gta6_pool_bytes;
-static uint64_t g_gta6_pool_used;
-static pthread_mutex_t g_gta6_pool_lock = PTHREAD_MUTEX_INITIALIZER;
-void ps5vk_gta6_set_pool(void *base, uint64_t bytes)
+static void *g_ps5_pool_base;
+static uint64_t g_ps5_pool_bytes;
+static uint64_t g_ps5_pool_used;
+static pthread_mutex_t g_ps5_pool_lock = PTHREAD_MUTEX_INITIALIZER;
+void ps5vk_ps5_set_pool(void *base, uint64_t bytes)
 {
-   pthread_mutex_lock(&g_gta6_pool_lock);
-   g_gta6_pool_base = base;
-   g_gta6_pool_bytes = bytes;
-   g_gta6_pool_used = 0;
-   pthread_mutex_unlock(&g_gta6_pool_lock);
+   pthread_mutex_lock(&g_ps5_pool_lock);
+   g_ps5_pool_base = base;
+   g_ps5_pool_bytes = bytes;
+   g_ps5_pool_used = 0;
+   pthread_mutex_unlock(&g_ps5_pool_lock);
 }
-static bool ps5vk_gta6_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment,
+static bool ps5vk_ps5_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment,
                                  bool window)
 {
-   if (g_gta6_pool_base == NULL)
+   if (g_ps5_pool_base == NULL)
       return false;
    const size_t a = alignment ? alignment : 1;
-   pthread_mutex_lock(&g_gta6_pool_lock);
-   const uint64_t off = (g_gta6_pool_used + (a - 1)) & ~(uint64_t)(a - 1);
-   if (off + bytes > g_gta6_pool_bytes) {
-      pthread_mutex_unlock(&g_gta6_pool_lock);
+   pthread_mutex_lock(&g_ps5_pool_lock);
+   const uint64_t off = (g_ps5_pool_used + (a - 1)) & ~(uint64_t)(a - 1);
+   if (off + bytes > g_ps5_pool_bytes) {
+      pthread_mutex_unlock(&g_ps5_pool_lock);
       return false; /* pool exhausted: fall back to the kernel */
    }
    /* the game (13.00 pool v2: window allocations only from an in-window pool): shaders reach window memory through 32-bit
     * pointers with high word PS5VK_ADDRESS_HIGH_WORD, so a sub-range outside the window is no use
     * there (the pool is mapped at 0x80'0200'0000): leave the pool untouched, the kernel maps it. */
    if (window &&
-       !ps5vk_address_range_valid((uint64_t)(uintptr_t)((char *)g_gta6_pool_base + off), bytes)) {
-      pthread_mutex_unlock(&g_gta6_pool_lock);
+       !ps5vk_address_range_valid((uint64_t)(uintptr_t)((char *)g_ps5_pool_base + off), bytes)) {
+      pthread_mutex_unlock(&g_ps5_pool_lock);
       return false;
    }
-   g_gta6_pool_used = off + bytes;
-   pthread_mutex_unlock(&g_gta6_pool_lock);
+   g_ps5_pool_used = off + bytes;
+   pthread_mutex_unlock(&g_ps5_pool_lock);
    *mapping = (struct ps5vk_direct_mapping){
-      .start = -2, .bytes = bytes, .address = (char *)g_gta6_pool_base + off, .granule = 0, .granules = 0};
+      .start = -2, .bytes = bytes, .address = (char *)g_ps5_pool_base + off, .granule = 0, .granules = 0};
    return true;
 }
 
 int32_t
 ps5vk_direct_mapping_create(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment)
 {
-   if (ps5vk_gta6_pool_take(mapping, bytes, alignment, true))
+   if (ps5vk_ps5_pool_take(mapping, bytes, alignment, true))
       return 0;
    assert(bytes != 0 && bytes % PS5VK_DIRECT_PAGE_BYTES == 0);
    *mapping = (struct ps5vk_direct_mapping){.start = -1, .bytes = bytes, .address = NULL};
@@ -174,7 +174,7 @@ int32_t
 ps5vk_direct_mapping_create_device(struct ps5vk_direct_mapping *mapping, size_t bytes,
                                    size_t alignment)
 {
-   if (ps5vk_gta6_pool_take(mapping, bytes, alignment, false))
+   if (ps5vk_ps5_pool_take(mapping, bytes, alignment, false))
       return 0;
    if (!ps5vk_wide_memory())
       return ps5vk_direct_mapping_create(mapping, bytes, alignment);

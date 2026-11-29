@@ -3,7 +3,7 @@
 
 On 13.00 our injected spawned thread can only map ~32 MB of direct memory late (sceKernelMapDirectMemory
 EAGAIN), while the reghook maps big regions early with no trouble. So the reghook pre-maps a large pool
-(reg_shared.pool_base), the module hands it to the driver via ps5vk_gta6_set_pool(), and the driver's
+(reg_shared.pool_base), the module hands it to the driver via ps5vk_ps5_set_pool(), and the driver's
 device-memory allocator takes sub-ranges from that pool instead of calling the kernel late. A pool
 sub-range is marked start=-2 so ps5vk_direct_mapping_destroy neither munmaps nor releases it.
 
@@ -27,11 +27,11 @@ text = open(path).read()
 TAG = "the game (13.00 pool)"
 TAG2 = "the game (13.00 pool v2: window allocations only from an in-window pool)"
 
-V1_TAKE_SIG = "static bool ps5vk_gta6_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment)\n{\n"
-V2_TAKE_SIG = ("static bool ps5vk_gta6_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment,\n"
+V1_TAKE_SIG = "static bool ps5vk_ps5_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment)\n{\n"
+V2_TAKE_SIG = ("static bool ps5vk_ps5_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment,\n"
                "                                 bool window)\n{\n")
-V1_BUMP = ("   if (off + bytes > g_gta6_pool_bytes) {\n"
-           "      pthread_mutex_unlock(&g_gta6_pool_lock);\n"
+V1_BUMP = ("   if (off + bytes > g_ps5_pool_bytes) {\n"
+           "      pthread_mutex_unlock(&g_ps5_pool_lock);\n"
            "      return false; /* pool exhausted: fall back to the kernel */\n"
            "   }\n")
 V2_BUMP = V1_BUMP + (
@@ -39,18 +39,18 @@ V2_BUMP = V1_BUMP + (
            "    * pointers with high word PS5VK_ADDRESS_HIGH_WORD, so a sub-range outside the window is no use\n"
            "    * there (the pool is mapped at 0x80'0200'0000): leave the pool untouched, the kernel maps it. */\n"
            "   if (window &&\n"
-           "       !ps5vk_address_range_valid((uint64_t)(uintptr_t)((char *)g_gta6_pool_base + off), bytes)) {\n"
-           "      pthread_mutex_unlock(&g_gta6_pool_lock);\n"
+           "       !ps5vk_address_range_valid((uint64_t)(uintptr_t)((char *)g_ps5_pool_base + off), bytes)) {\n"
+           "      pthread_mutex_unlock(&g_ps5_pool_lock);\n"
            "      return false;\n"
            "   }\n")
 CREATE_FN = "ps5vk_direct_mapping_create(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment)\n{\n"
 DEVICE_FN = ("ps5vk_direct_mapping_create_device(struct ps5vk_direct_mapping *mapping, size_t bytes,\n"
              "                                   size_t alignment)\n{\n")
-V1_CALL = "   if (ps5vk_gta6_pool_take(mapping, bytes, alignment))\n      return 0;\n"
+V1_CALL = "   if (ps5vk_ps5_pool_take(mapping, bytes, alignment))\n      return 0;\n"
 
 
 def v2_call(window):
-    return f"   if (ps5vk_gta6_pool_take(mapping, bytes, alignment, {'true' if window else 'false'}))\n      return 0;\n"
+    return f"   if (ps5vk_ps5_pool_take(mapping, bytes, alignment, {'true' if window else 'false'}))\n      return 0;\n"
 
 
 def upgrade_v1(text):
@@ -77,33 +77,33 @@ anchor_create = "int32_t\nps5vk_direct_mapping_create(struct ps5vk_direct_mappin
 pool_code = (
     "/* " + TAG + ": device memory is bump-allocated from a pool the reghook maps early (our injected\n"
     " * thread EAGAINs on late direct maps). A sub-range is start=-2: destroy leaves it to the pool. */\n"
-    "static void *g_gta6_pool_base;\n"
-    "static uint64_t g_gta6_pool_bytes;\n"
-    "static uint64_t g_gta6_pool_used;\n"
-    "static pthread_mutex_t g_gta6_pool_lock = PTHREAD_MUTEX_INITIALIZER;\n"
-    "void ps5vk_gta6_set_pool(void *base, uint64_t bytes)\n"
+    "static void *g_ps5_pool_base;\n"
+    "static uint64_t g_ps5_pool_bytes;\n"
+    "static uint64_t g_ps5_pool_used;\n"
+    "static pthread_mutex_t g_ps5_pool_lock = PTHREAD_MUTEX_INITIALIZER;\n"
+    "void ps5vk_ps5_set_pool(void *base, uint64_t bytes)\n"
     "{\n"
-    "   pthread_mutex_lock(&g_gta6_pool_lock);\n"
-    "   g_gta6_pool_base = base;\n"
-    "   g_gta6_pool_bytes = bytes;\n"
-    "   g_gta6_pool_used = 0;\n"
-    "   pthread_mutex_unlock(&g_gta6_pool_lock);\n"
+    "   pthread_mutex_lock(&g_ps5_pool_lock);\n"
+    "   g_ps5_pool_base = base;\n"
+    "   g_ps5_pool_bytes = bytes;\n"
+    "   g_ps5_pool_used = 0;\n"
+    "   pthread_mutex_unlock(&g_ps5_pool_lock);\n"
     "}\n"
-    "static bool ps5vk_gta6_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment)\n"
+    "static bool ps5vk_ps5_pool_take(struct ps5vk_direct_mapping *mapping, size_t bytes, size_t alignment)\n"
     "{\n"
-    "   if (g_gta6_pool_base == NULL)\n"
+    "   if (g_ps5_pool_base == NULL)\n"
     "      return false;\n"
     "   const size_t a = alignment ? alignment : 1;\n"
-    "   pthread_mutex_lock(&g_gta6_pool_lock);\n"
-    "   const uint64_t off = (g_gta6_pool_used + (a - 1)) & ~(uint64_t)(a - 1);\n"
-    "   if (off + bytes > g_gta6_pool_bytes) {\n"
-    "      pthread_mutex_unlock(&g_gta6_pool_lock);\n"
+    "   pthread_mutex_lock(&g_ps5_pool_lock);\n"
+    "   const uint64_t off = (g_ps5_pool_used + (a - 1)) & ~(uint64_t)(a - 1);\n"
+    "   if (off + bytes > g_ps5_pool_bytes) {\n"
+    "      pthread_mutex_unlock(&g_ps5_pool_lock);\n"
     "      return false; /* pool exhausted: fall back to the kernel */\n"
     "   }\n"
-    "   g_gta6_pool_used = off + bytes;\n"
-    "   pthread_mutex_unlock(&g_gta6_pool_lock);\n"
+    "   g_ps5_pool_used = off + bytes;\n"
+    "   pthread_mutex_unlock(&g_ps5_pool_lock);\n"
     "   *mapping = (struct ps5vk_direct_mapping){\n"
-    "      .start = -2, .bytes = bytes, .address = (char *)g_gta6_pool_base + off, .granule = 0, .granules = 0};\n"
+    "      .start = -2, .bytes = bytes, .address = (char *)g_ps5_pool_base + off, .granule = 0, .granules = 0};\n"
     "   return true;\n"
     "}\n\n"
 )
@@ -117,7 +117,7 @@ for fn in ("ps5vk_direct_mapping_create(struct ps5vk_direct_mapping *mapping, si
            "                                   size_t alignment)\n{\n"):
     if text.count(fn) != 1:
         sys.exit(f"FAIL {path}: fn-body anchor matched {text.count(fn)}x for {fn[:40]}")
-    text = text.replace(fn, fn + "   if (ps5vk_gta6_pool_take(mapping, bytes, alignment))\n      return 0;\n")
+    text = text.replace(fn, fn + "   if (ps5vk_ps5_pool_take(mapping, bytes, alignment))\n      return 0;\n")
 
 # 3. destroy leaves a pool sub-range alone
 anchor_destroy = "ps5vk_direct_mapping_destroy(struct ps5vk_direct_mapping *mapping)\n{\n"
@@ -131,4 +131,4 @@ text = text.replace(anchor_destroy, anchor_destroy +
                     "   }\n")
 
 open(path, "w").write(upgrade_v1(text))
-print(f"patched {path}: pool allocator v2 (ps5vk_gta6_set_pool + bump-take, window only in-window, + destroy guard)")
+print(f"patched {path}: pool allocator v2 (ps5vk_ps5_set_pool + bump-take, window only in-window, + destroy guard)")

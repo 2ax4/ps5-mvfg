@@ -1,6 +1,6 @@
-/* gta6fg.c - the one payload (2026-11-29, AI-assisted; HANDOFF item 54): m2inj + wait for the world + m3b3c.
+/* ps5fg.c - the one payload (2026-11-29, AI-assisted; HANDOFF item 54): m2inj + wait for the world + m3b3c.
  *
- * Owner flow: close the game, send gta6-fg.elf, launch the game, play. Frame generation comes on by itself once the game
+ * Owner flow: close the game, send ps5-fg.elf, launch the game, play. Frame generation comes on by itself once the game
  * draws its world (~5 s of it), the same moment the two-payload flow used ("in scene, send the module").
  *
  *   1. refuse if the game is already running: m2inj must catch the launch, and one module per launch (a second module
@@ -11,7 +11,7 @@
  *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
- * Progress: stdout/klog ("gta6-fg:") and /data/gta6-fg-loader.txt.
+ * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
  */
 #include <fcntl.h>
 #include <signal.h>
@@ -45,7 +45,7 @@ int m3b3c_main(void);
 #define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
-#define LOG_PATH "/data/gta6-fg-loader.txt"
+#define LOG_PATH "/data/ps5-fg-loader.txt"
 #ifndef ONE_60
 #define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
 #endif
@@ -100,7 +100,7 @@ static void out(const char *fmt, ...) {
     va_end(ap);
     fputs(line, stdout);
     fflush(stdout);
-    klog_printf("gta6-fg: %s", line);
+    klog_printf("ps5-fg: %s", line);
     const int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd >= 0) {
         (void)write(fd, line, strlen(line));
@@ -333,28 +333,28 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
-    out("gta6-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
+    out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
 #if ONE_TESTER
     if (!tester_dll_ok()) {
-        out("gta6-fg: done\n");
+        out("ps5-fg: done\n");
         return 1;
     }
 #endif
     if (find_game() > 0) {
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
-            "only be added at launch). Nothing done.\ngta6-fg: done\n");
+            "only be added at launch). Nothing done.\nps5-fg: done\n");
         return 1;
     }
     const int m2 = m2inj_main();
     if (m2 == 2) {
         out("This is not the game build this was made for (see the game check above): nothing was written into the "
-            "game. It needs the PPSA38500 build with the same backport.\ngta6-fg: done\n");
+            "game. It needs the PPSA38500 build with the same backport.\nps5-fg: done\n");
         return 1;
     }
     if (m2 != 0) {
         out("the launch hook did not complete (see the m2inj lines). Close the game and send this again.\n"
-            "gta6-fg: done\n");
+            "ps5-fg: done\n");
         return 1;
     }
     const pid_t pid = find_game();
@@ -362,19 +362,19 @@ int main(void) {
     struct reg_shared rs;
     if (!base || rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || !rs.expanded) {
         out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "
-            "frames. Close the game and send this again.\ngta6-fg: done\n",
+            "frames. Close the game and send this again.\nps5-fg: done\n",
             (int)pid, (unsigned long)(base ? rs.expanded : 0));
         return 1;
     }
     out("launch hooked: pid %d, %lu display buffers\n", (int)pid, (unsigned long)rs.final_count);
     watch_registrations(pid, base, "at launch"); /* item 62: the first one, as a baseline */
     if (!wait_for_world(pid, base)) {
-        out("gta6-fg: done\n");
+        out("ps5-fg: done\n");
         return 1;
     }
     if (find_game() != pid) {
         out("the game restarted (pid changed): its new instance has no extra buffers. Close it, send this again.\n"
-            "gta6-fg: done\n");
+            "ps5-fg: done\n");
         return 1;
     }
 #if ONE_CONTROL
@@ -384,7 +384,7 @@ int main(void) {
         sleep_ms(25);
         poll_alloc_log(pid, base);
     }
-    out("control: the game is %s\ngta6-fg: done\n", proc_stopped(pid) >= 0 ? "still running" : "gone");
+    out("control: the game is %s\nps5-fg: done\n", proc_stopped(pid) >= 0 ? "still running" : "gone");
     return 0;
 #else
     watch_registrations(pid, base, "before the module load");
@@ -404,7 +404,7 @@ int main(void) {
         if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) == 0 && rs.magic == REG_MAGIC)
             out("registrations seen in total: %lu (ours were added to #1 only)\n", (unsigned long)rs.seen_calls);
     }
-    out("module loader returned %d\ngta6-fg: done\n", r);
+    out("module loader returned %d\nps5-fg: done\n", r);
     return r;
 #endif
 }

@@ -1903,47 +1903,47 @@ ps5vk_write_image_descriptor(uint32_t *descriptor, const struct ps5vk_sampled_im
    descriptor[11] = sampled->border_word;
 }
 
-/* the game (raw image views): views whose image descriptor is the caller's 8 words (patch_driver_gta6rawview.py) - the
+/* the game (raw image views): views whose image descriptor is the caller's 8 words (patch_driver_ps5rawview.py) - the
  * module samples the game's compressed render targets through the game's own descriptors. */
-#define PS5VK_GTA6_RAW_VIEWS 8
+#define PS5VK_PS5_RAW_VIEWS 8
 static struct {
    VkImageView view;
    uint32_t words[8];
-} ps5vk_gta6_raw_views[PS5VK_GTA6_RAW_VIEWS];
+} ps5vk_ps5_raw_views[PS5VK_PS5_RAW_VIEWS];
 
 void
-ps5vk_gta6_set_raw_view(VkImageView view, const uint32_t *words)
+ps5vk_ps5_set_raw_view(VkImageView view, const uint32_t *words)
 {
    if (view == VK_NULL_HANDLE)
       return;
    int slot = -1;
-   for (int i = 0; i < PS5VK_GTA6_RAW_VIEWS; i++)
-      if (ps5vk_gta6_raw_views[i].view == view) {
+   for (int i = 0; i < PS5VK_PS5_RAW_VIEWS; i++)
+      if (ps5vk_ps5_raw_views[i].view == view) {
          slot = i;
          break;
       }
    if (words == NULL) {
       if (slot >= 0)
-         ps5vk_gta6_raw_views[slot].view = VK_NULL_HANDLE;
+         ps5vk_ps5_raw_views[slot].view = VK_NULL_HANDLE;
       return;
    }
-   for (int i = 0; slot < 0 && i < PS5VK_GTA6_RAW_VIEWS; i++)
-      if (ps5vk_gta6_raw_views[i].view == VK_NULL_HANDLE)
+   for (int i = 0; slot < 0 && i < PS5VK_PS5_RAW_VIEWS; i++)
+      if (ps5vk_ps5_raw_views[i].view == VK_NULL_HANDLE)
          slot = i;
    if (slot < 0)
       return;
-   memcpy(ps5vk_gta6_raw_views[slot].words, words, sizeof(ps5vk_gta6_raw_views[slot].words));
-   ps5vk_gta6_raw_views[slot].view = view;
+   memcpy(ps5vk_ps5_raw_views[slot].words, words, sizeof(ps5vk_ps5_raw_views[slot].words));
+   ps5vk_ps5_raw_views[slot].view = view;
 }
 
 static const uint32_t *
-ps5vk_gta6_raw_words(VkImageView view)
+ps5vk_ps5_raw_words(VkImageView view)
 {
    if (view == VK_NULL_HANDLE)
       return NULL;
-   for (int i = 0; i < PS5VK_GTA6_RAW_VIEWS; i++)
-      if (ps5vk_gta6_raw_views[i].view == view)
-         return ps5vk_gta6_raw_views[i].words;
+   for (int i = 0; i < PS5VK_PS5_RAW_VIEWS; i++)
+      if (ps5vk_ps5_raw_views[i].view == view)
+         return ps5vk_ps5_raw_views[i].words;
    return NULL;
 }
 
@@ -2303,7 +2303,7 @@ ps5vk_cmd_buffer_shader_resources(struct ps5vk_cmd_buffer *cmd_buffer,
                   ps5vk_write_image_descriptor(image_descriptor, &sampled);
                   memcpy(descriptor, image_descriptor, PS5VK_STORAGE_IMAGE_DESCRIPTOR_BYTES);
                   { /* the game (raw image views) */
-                     const uint32_t *raw = ps5vk_gta6_raw_words(written->view);
+                     const uint32_t *raw = ps5vk_ps5_raw_words(written->view);
                      if (raw)
                         memcpy(descriptor, raw, 32);
                   }
@@ -2327,7 +2327,7 @@ ps5vk_cmd_buffer_shader_resources(struct ps5vk_cmd_buffer *cmd_buffer,
                   }
                   ps5vk_write_image_descriptor(descriptor, &sampled);
                   { /* the game (raw image views): the image half only; the sampler words 8-11 stay ps5vk's */
-                     const uint32_t *raw = ps5vk_gta6_raw_words(written->view);
+                     const uint32_t *raw = ps5vk_ps5_raw_words(written->view);
                      if (raw)
                         memcpy(descriptor, raw, 32);
                   }

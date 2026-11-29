@@ -1,15 +1,15 @@
-# gta6-fg — frame generation for a PS5 game on a jailbroken PS5 (tester build)
+# ps5-fg — frame generation for a PS5 game on a jailbroken PS5 (tester build)
 
 Experimental. It adds generated frames between the game's own frames, so the picture moves more smoothly.
 Two files, pick one per session:
 
 | File | What it does | Game setting |
 |---|---|---|
-| `gta6-fg-tester.elf` | **40 → 120.** Its own frame generation from the game's motion vectors and depth (like FSR 3 / DLSS frame generation). Made for the **PS5 Pro**. | the 40 fps patch loaded, 120 Hz output |
-| `gta6-fg-60-tester.elf` | **30 → 60** with Lossless Scaling's frame generation. | the game's normal 30 fps (no 40 fps patch) |
+| `ps5-fg-tester.elf` | **40 → 120.** Its own frame generation from the game's motion vectors and depth (like FSR 3 / DLSS frame generation). Made for the **PS5 Pro**. | the 40 fps patch loaded, 120 Hz output |
+| `ps5-fg-60-tester.elf` | **30 → 60** with Lossless Scaling's frame generation. | the game's normal 30 fps (no 40 fps patch) |
 
 It changes the running game's memory only. Nothing on the console is modified except its own files in `/data`
-(the DLL copy, a few settings folders and its logs, all named `gta6-*`).
+(the DLL copy, a few settings folders and its logs, all named `ps5-*`).
 
 ## What you need
 
@@ -34,22 +34,22 @@ It changes the running game's memory only. Nothing on the console is modified ex
 python tools/setup_console.py <console-ip> "<path to your Lossless.dll>"
 ```
 
-This checks the DLL version, copies it to `/data/gta6-lsfg/`, and sets the 40 → 120 build's settings.
+This checks the DLL version, copies it to `/data/ps5-lsfg/`, and sets the 40 → 120 build's settings.
 
 ## Each time you play
 
-**40 → 120** (`gta6-fg-tester.elf`):
+**40 → 120** (`ps5-fg-tester.elf`):
 
 1. Close the game if it is running.
 2. Load your 40 fps patch for the game.
-3. `python tools/send_payload.py <console-ip> gta6-fg-tester.elf`
+3. `python tools/send_payload.py <console-ip> ps5-fg-tester.elf`
 4. Launch the game **within about 2 minutes** and play. Frame generation switches on by itself shortly after the
    game starts drawing its world (the title screen may already count).
 
-**30 → 60** (`gta6-fg-60-tester.elf`):
+**30 → 60** (`ps5-fg-60-tester.elf`):
 
 1. Close the game. Do **not** load the 40 fps patch.
-2. `python tools/send_payload.py <console-ip> gta6-fg-60-tester.elf`
+2. `python tools/send_payload.py <console-ip> ps5-fg-60-tester.elf`
 3. Launch the game within about 2 minutes and play. Frame generation switches on about a minute after the world
    appears (it prepares its shaders first).
 

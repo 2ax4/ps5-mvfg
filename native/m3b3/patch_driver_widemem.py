@@ -2,7 +2,7 @@
 """patch_driver_widemem.py - the game 13.00: make PS5VK_WIDE_MEMORY default ON.
 
 Backend::Create failed on 13.00 with VK_ERROR_OUT_OF_DEVICE_MEMORY on the first host-visible 4K image
-(gta6-lsfg-err.txt). With wide memory OFF the driver's device memory must fit a 4 GiB window, which the
+(ps5-lsfg-err.txt). With wide memory OFF the driver's device memory must fit a 4 GiB window, which the
 game already fills on 13.00; wide memory lets device memory use the whole direct-memory pool (anywhere
 the GPU reaches). The title ignores setenv, so the env default has to be patched, exactly like the
 gpu-wait default. ON unless PS5VK_WIDE_MEMORY=0.

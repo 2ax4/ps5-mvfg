@@ -51,13 +51,13 @@ static int64_t g_pending_max = 0;
 /* the gate */
 static volatile uint64_t g_chain_gate = 0; /* the last seq whose chain is submitted (or that has none) */
 /* off by default since run fg120-run2: with the GPU saturated it never opened in time (40 waits, 40 timeouts)
- * and only cost the game 12 ms per try; the directory /data/gta6-fg-gate turns it on (polled live) */
+ * and only cost the game 12 ms per try; the directory /data/ps5-fg-gate turns it on (polled live) */
 static volatile bool g_gate_on = false;
 static bool g_gate_wanted = false;
-/* the live generation count: /data/gta6-fg-gens0|gens1 override measure_refresh's choice (g_gens_auto) */
+/* the live generation count: /data/ps5-fg-gens0|gens1 override measure_refresh's choice (g_gens_auto) */
 static uint32_t g_gens_auto = 1;
 static uint64_t g_gens_changes = 0;
-extern "C" void ps5vk_gta6_set_flags(VkDevice device, uint32_t flags); /* patch_driver_gta6flags.py */
+extern "C" void ps5vk_ps5_set_flags(VkDevice device, uint32_t flags); /* patch_driver_ps5flags.py */
 static uint32_t g_driver_flags = 0;
 static uint64_t g_gate_waits = 0, g_gate_wait_ns = 0, g_gate_timeouts = 0, g_gate_run = 0;
 /* 8 timeouts in a row turn the gate off for 2 s, then it tries again (run fg120-run1: it timed out on the
@@ -192,13 +192,13 @@ static void measure_refresh(int32_t handle)
     /* the owner can force one generated frame at 120 Hz (e.g. 60 fps base): the file's existence */
     {
         struct stat st;
-        if (stat("/data/gta6-fg-x2", &st) == 0)
+        if (stat("/data/ps5-fg-x2", &st) == 0)
             gens = 1, g_period_ticks = g_vblank_ticks * 2;
     }
     g_gens = gens;
     g_gens_auto = gens;
     g_game_flip_rate = (int32_t)gens; /* the game's own rate for this base: interval gens + 1 */
-    flog("/data/gta6-worker.txt",
+    flog("/data/ps5-worker.txt",
          "refresh: handle %d wait rc 0x%08x vblank %.3f ms (%.2f Hz) -> %u generated per real frame, base %.2f fps, "
          "limiter %llu ticks, restore flip rate %d\n",
          (int)handle, (unsigned)rc, vb ? (double)vb * 1000.0 / (double)g_tsc_hz : 0.0, hz, gens,
@@ -206,8 +206,8 @@ static void measure_refresh(int32_t handle)
          (int)g_game_flip_rate);
 }
 
-/* ---- the owner's toggle: the directory /data/gta6-fg-off means off (native/tools/fg_toggle.py) ---- */
-#define FG_OFF_FLAG "/data/gta6-fg-off"
+/* ---- the owner's toggle: the directory /data/ps5-fg-off means off (native/tools/fg_toggle.py) ---- */
+#define FG_OFF_FLAG "/data/ps5-fg-off"
 static bool fg_wanted(void)
 {
     struct stat st;
@@ -222,9 +222,9 @@ static void poll_live_switches(void)
 {
     struct stat st;
     uint32_t want = g_gens_auto;
-    if (stat("/data/gta6-fg-gens0", &st) == 0)
+    if (stat("/data/ps5-fg-gens0", &st) == 0)
         want = 0;
-    else if (stat("/data/gta6-fg-gens1", &st) == 0)
+    else if (stat("/data/ps5-fg-gens1", &st) == 0)
         want = 1;
     if (want != g_gens)
     {
@@ -234,31 +234,31 @@ static void poll_live_switches(void)
         g_gens_changes++;
         if (was == 0 && g_backend)
             g_backend->Reset();
-        flog("/data/gta6-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
+        flog("/data/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
              was, want, (unsigned long long)g_period_ticks,
              g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
     }
-    /* the driver's two live switches (patch_driver_gta6flags.py): no suspend point per submission step, no
+    /* the driver's two live switches (patch_driver_ps5flags.py): no suspend point per submission step, no
      * in-stream barrier per compute dispatch - A/B levers for the ~10 ms the game loses per frame (item 39) */
     {
-        const uint32_t flags = (stat("/data/gta6-fg-nosuspend", &st) == 0 ? 1u : 0u) |
-                               (stat("/data/gta6-fg-nobarrier", &st) == 0 ? 2u : 0u);
+        const uint32_t flags = (stat("/data/ps5-fg-nosuspend", &st) == 0 ? 1u : 0u) |
+                               (stat("/data/ps5-fg-nobarrier", &st) == 0 ? 2u : 0u);
         if (flags != g_driver_flags && g_vkdevice)
         {
-            ps5vk_gta6_set_flags(g_vkdevice, flags);
-            flog("/data/gta6-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
+            ps5vk_ps5_set_flags(g_vkdevice, flags);
+            flog("/data/ps5-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
                  (flags & 1u) ? "OFF" : "on", (flags & 2u) ? "OFF" : "on");
             g_driver_flags = flags;
         }
     }
-    const bool gate = stat("/data/gta6-fg-gate", &st) == 0;
+    const bool gate = stat("/data/ps5-fg-gate", &st) == 0;
     if (gate != g_gate_wanted)
     {
         g_gate_wanted = gate;
         g_gate_on = gate;
         g_gate_run = 0;
         g_gate_off_until = 0;
-        flog("/data/gta6-worker.txt", "live: gate %s\n", gate ? "on" : "off");
+        flog("/data/ps5-worker.txt", "live: gate %s\n", gate ? "on" : "off");
     }
 }
 
@@ -284,7 +284,7 @@ static uint64_t g_ring_waits = 0, g_ring_wait_ns = 0, g_queue_max = 0, g_direct_
 static bool g_present_thread_ok = false;
 static void label_counters_append(void)
 {
-    flog("/data/gta6-lsfg-run.txt",
+    flog("/data/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
          g_present_thread_ok ? "on" : "OFF", (unsigned long long)g_present_jobs, (unsigned long long)g_torn_skips,
@@ -292,7 +292,7 @@ static void label_counters_append(void)
          (unsigned long long)g_queue_max, (unsigned long long)g_direct_frames,
          (unsigned long long)(g_present_last_ns / 1000), (unsigned long long)g_copies,
          (unsigned long long)(g_flush_ns / 1000000ull), (unsigned long long)(g_ntcopy_ns / 1000000ull));
-    flog("/data/gta6-lsfg-run.txt",
+    flog("/data/ps5-lsfg-run.txt",
          "multi: gens %u vblank_us %llu period_ticks %llu refresh_rc 0x%08x restore_rate %d | made by gens: 0:%llu 1:%llu "
          "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu\n"
          "pacing: tsc_hz %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu guard_waits %llu "
@@ -553,14 +553,14 @@ static bool start_thread(uint8_t *stack, size_t bytes, void *(*fn)(void *), cons
             rc_create = pthread_create(&th, &attr, fn, nullptr);
         pthread_attr_destroy(&attr);
     }
-    flog("/data/gta6-worker.txt", "%s thread: setstack %d create %d\n", name, rc_set, rc_create);
+    flog("/data/ps5-worker.txt", "%s thread: setstack %d create %d\n", name, rc_set, rc_create);
     return rc_create == 0;
 }
 static void start_present_thread(void)
 {
     g_present_thread_ok = start_thread(g_present_stack, sizeof(g_present_stack), present_thread, "present");
     g_submit_thread_ok = start_thread(g_submit_stack, sizeof(g_submit_stack), submit_thread, "submit");
-    flog("/data/gta6-worker.txt", "pipeline: %s\n",
+    flog("/data/ps5-worker.txt", "pipeline: %s\n",
          g_present_thread_ok && g_submit_thread_ok ? "three threads"
                                                    : "missing a thread: the worker does that part itself");
 }
@@ -668,7 +668,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 
     g_copyin_ns += TSC_NS(t0, t1);
     if (g_flips <= 60 || (g_flips % 600) == 0) /* the start, then a steady-state sample every ~15 s */
-        flog("/data/gta6-timing.txt",
+        flog("/data/ps5-timing.txt",
              "frame %llu label %u gens %u: ring-wait %llu us, copyin %llu us, torn %d | queue max %llu, chains done "
              "%llu, shown %llu | last present %llu us | real-only %llu torn %llu ring waits %llu (%llu ms) direct "
              "%llu\n",

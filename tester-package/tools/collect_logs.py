@@ -1,5 +1,5 @@
-"""Collect the gta6-fg logs from the console (FTP, read-only) into a zip next to this script, to send back with your
-report. It takes the text logs in /data (gta6-*.txt) and lists the settings; nothing on the console is changed.
+"""Collect the ps5-fg logs from the console (FTP, read-only) into a zip next to this script, to send back with your
+report. It takes the text logs in /data (ps5-*.txt) and lists the settings; nothing on the console is changed.
 
 usage: python collect_logs.py <console-ip> [--port 2121]
 """
@@ -16,10 +16,10 @@ f.set_pasv(True)
 lines = []
 f.retrlines("LIST /data", lines.append)
 entries = [(l[0], l.split()[-1], l.split()) for l in lines if l.strip()]
-flags = sorted(n[8:] for t, n, _ in entries if t == "d" and n.startswith("gta6-fg-"))
-logs = [n for t, n, _ in entries if t != "d" and n.startswith("gta6-") and n.endswith(".txt")]
+flags = sorted(n[8:] for t, n, _ in entries if t == "d" and n.startswith("ps5-fg-"))
+logs = [n for t, n, _ in entries if t != "d" and n.startswith("ps5-") and n.endswith(".txt")]
 here = os.path.dirname(os.path.abspath(__file__))
-zpath = os.path.join(here, "gta6-fg-logs-%s.zip" % time.strftime("%Y%m%d-%H%M%S"))
+zpath = os.path.join(here, "ps5-fg-logs-%s.zip" % time.strftime("%Y%m%d-%H%M%S"))
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("settings.txt", "settings: " + (" ".join(flags) or "(none)") + "\n")
     for n in logs:

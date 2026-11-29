@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch the ps5vk driver's compute dispatch recorder to fd-dump the pipeline's ISA
 (first 256 bytes at the PGM address) ONCE, so the hang analysis can see whether the
-shader code the GPU fetches is real. Writes to /data/gta6-isa.txt."""
+shader code the GPU fetches is real. Writes to /data/ps5-isa.txt."""
 import os
 import sys
 
@@ -31,7 +31,7 @@ sub('''   const uint64_t code_address = (uint64_t)(uintptr_t)pipeline->compute.c
       static bool dumped = false;
       if (!dumped) {
          dumped = true;
-         int fd = open("/data/gta6-isa.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+         int fd = open("/data/ps5-isa.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
          if (fd >= 0) {
             char msg[128];
             int n = snprintf(msg, sizeof(msg), "pipeline %p code address %#llx local %ux%ux%u\\n",
@@ -53,4 +53,4 @@ sub('''   const uint64_t code_address = (uint64_t)(uintptr_t)pipeline->compute.c
    const uint32_t start[3] = {0, 0, 0};''')
 
 open(path, "w").write(text)
-print("patched ps5vk_compute.c: first dispatch dumps its ISA to /data/gta6-isa.txt")
+print("patched ps5vk_compute.c: first dispatch dumps its ISA to /data/ps5-isa.txt")

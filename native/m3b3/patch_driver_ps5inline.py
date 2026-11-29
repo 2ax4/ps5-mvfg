@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""patch_driver_gta6inline.py - the game (2026-11-28, HANDOFF item 42): a recorded chain as words to copy INTO THE GAME'S
+"""patch_driver_ps5inline.py - the game (2026-11-28, HANDOFF item 42): a recorded chain as words to copy INTO THE GAME'S
 OWN command buffer.
 
 ps5vk can keep one submission in flight, and each LSFG chain waited ~30 ms behind the game's next frame (item 41).
@@ -9,7 +9,7 @@ title's memory faults the GPU (docs/M5_REFERENCE.md, B8 - the command processor 
 context), while the words of a submitted DCB are fetched fine and every address they name (tables, images, the
 fence, labels) is read and written in the title's context, as ps5vk's own submissions are.
 
-    uint32_t ps5vk_gta6_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
+    uint32_t ps5vk_ps5_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
                                      const void *wait_address, uint32_t wait_value,
                                      uint32_t *marker, uint32_t marker_value)
 writes into dst (CPU memory; the hook copies it):
@@ -22,7 +22,7 @@ Returns the word count, or 0 when refused / too big. The register tables are flu
 No fence reset: the in-stream barriers' values rise device-wide in record order and these blocks run in record order,
 so the fence always holds a smaller value when a block starts (only a value wrap, every 2^32 barriers, breaks one).
 
-Idempotent. Run in WSL:  python3 -I patch_driver_gta6inline.py ~/ps5hb-vk120/driver/ps5vk_queue.c
+Idempotent. Run in WSL:  python3 -I patch_driver_ps5inline.py ~/ps5hb-vk120/driver/ps5vk_queue.c
 """
 import os
 import sys
@@ -38,11 +38,11 @@ anchor = ("const uint32_t *\n"
 if text.count(anchor) != 1:
     sys.exit(f"FAIL {path}: anchor matched {text.count(anchor)}x")
 code = r'''/* GTA_TAG: frame n's chain is copied into the game's own DCB of frame n+1 by
- * the module's SetFlip hook (patch_driver_gta6inline.py): a wait for the module's copy of the game's frame, the
+ * the module's SetFlip hook (patch_driver_ps5inline.py): a wait for the module's copy of the game's frame, the
  * recorded words, and the queue's end packets with the caller's marker. 0 when the recording needs CPU work between
  * steps (copies, splits) or has colour targets, or does not fit. */
 uint32_t
-ps5vk_gta6_build_inline(VkCommandBuffer commandBuffer, uint32_t *dst, uint32_t max_words,
+ps5vk_ps5_build_inline(VkCommandBuffer commandBuffer, uint32_t *dst, uint32_t max_words,
                         const void *wait_address, uint32_t wait_value, uint32_t *marker,
                         uint32_t marker_value)
 {
@@ -104,4 +104,4 @@ ps5vk_gta6_build_inline(VkCommandBuffer commandBuffer, uint32_t *dst, uint32_t m
 
 '''.replace("GTA_TAG", TAG)
 open(path, "w").write(text.replace(anchor, code + anchor))
-print(f"patched {path}: ps5vk_gta6_build_inline")
+print(f"patched {path}: ps5vk_ps5_build_inline")

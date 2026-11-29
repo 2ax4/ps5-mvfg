@@ -61,7 +61,7 @@ has the same layout and import tables as the one built with LLVM 18, and runs on
 
 ```bash
 bash toolchain/setup.sh                      # downloads the two payload SDKs, makes the AGC link stubs, builds ps5-native-tool
-PS5SX2=/path/to/PS5SX2 bash toolchain/build-all.sh   # module + native/one/gta6-fg-tester.elf
+PS5SX2=/path/to/PS5SX2 bash toolchain/build-all.sh   # module + native/one/ps5-fg-tester.elf
 ```
 
 `PS5SX2` is a checkout of the PS5SX2 repository (its `ps5/proto/native/tooling`, `ehframe.ld` and Vulkan headers are
@@ -71,7 +71,7 @@ used). `toolchain/env.sh` exports the same settings for running the individual s
 To build only the loader, without the module toolchain, take the module out of an existing payload:
 
 ```bash
-MODULE_FROM=/path/to/gta6-fg-tester.elf VARIANT=120 TESTER=1 bash native/one/build.sh
+MODULE_FROM=/path/to/ps5-fg-tester.elf VARIANT=120 TESTER=1 bash native/one/build.sh
 ```
 
 The module build (`build-m3b3c.sh` → `setup.sh` → `build-lsfg.sh`) links the driver from `$VK`. By default `$VK` is

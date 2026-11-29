@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch the opengnm-psbc compiler's debug_stage to write fd-level to /data/gta6-lsfg-dbg.txt
+"""Patch the opengnm-psbc compiler's debug_stage to write fd-level to /data/ps5-lsfg-dbg.txt
 (the title's stderr is unreachable: its process refuses dup2). The existing stage labels
 (import-spirv-begin/end, shader-info-end, declare-args-end, postprocess-end, aco-end) then
 appear in the dbg trace without needing any env var. Anchors must match exactly once."""
@@ -29,7 +29,7 @@ old_fn = """static void debug_stage(const char* label) {
 }"""
 new_fn = """static void debug_stage(const char* label) {
     /* fd-level trace into /data: the title's stderr is unreachable (its dup2 is refused) */
-    int fd = open("/data/gta6-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+    int fd = open("/data/ps5-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd >= 0) {
         (void)!write(fd, label, strlen(label));
         (void)!write(fd, "\\n", 1);

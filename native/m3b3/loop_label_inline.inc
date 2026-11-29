@@ -51,20 +51,20 @@ static int64_t g_pending_max = 0;
 /* the gate */
 static volatile uint64_t g_chain_gate = 0; /* the last seq whose chain is submitted (or that has none) */
 /* off by default since run fg120-run2: with the GPU saturated it never opened in time (40 waits, 40 timeouts)
- * and only cost the game 12 ms per try; the directory /data/gta6-fg-gate turns it on (polled live) */
+ * and only cost the game 12 ms per try; the directory /data/ps5-fg-gate turns it on (polled live) */
 static volatile bool g_gate_on = false;
 static bool g_gate_wanted = false;
-/* the live generation count: /data/gta6-fg-gens0|gens1 override measure_refresh's choice (g_gens_auto) */
+/* the live generation count: /data/ps5-fg-gens0|gens1 override measure_refresh's choice (g_gens_auto) */
 static uint32_t g_gens_auto = 1;
 static uint64_t g_gens_changes = 0;
-extern "C" void ps5vk_gta6_set_flags(VkDevice device, uint32_t flags); /* patch_driver_gta6flags.py */
+extern "C" void ps5vk_ps5_set_flags(VkDevice device, uint32_t flags); /* patch_driver_ps5flags.py */
 static uint32_t g_driver_flags = 0;
-/* the live A/B /data/gta6-fg-hidegens: the chains keep running inline, only the real frames are shown - artifacts
+/* the live A/B /data/ps5-fg-hidegens: the chains keep running inline, only the real frames are shown - artifacts
  * that stay come from the inline chain disturbing the game, artifacts that go are LSFG's interpolation */
 static volatile bool g_hide_gens = false;
-/* the frame capture: when /data/gta6-fg-capture appears, the present thread writes everything it shows for the next
+/* the frame capture: when /data/ps5-fg-capture appears, the present thread writes everything it shows for the next
  * CAPTURE_FRAMES frames (gen 1/3, gen 2/3, real - as tiled 64KB_R_X RGBA8, the display layout) to
- * /data/gta6-cap-NN-<seq>-<kind>.raw, with /data/gta6-cap-index.txt; native/tools/detile_frames.py turns them
+ * /data/ps5-cap-NN-<seq>-<kind>.raw, with /data/ps5-cap-index.txt; native/tools/detile_frames.py turns them
  * into PNGs. Once per appearance of the flag (remove it and make it again for another capture). */
 #define CAPTURE_FRAMES 3
 static volatile int g_capture_left = 0;
@@ -86,7 +86,7 @@ static uint64_t g_gen_made[3] = {0, 0, 0}; /* frames by how many generated frame
  * after the worker re-recorded the single g_cmd for frame k+1 - so block k ran with block k+1's TABLES (the wrong ring
  * images for LSFG; mvcalib's slot 0 never written and its frames off by one, item 48). With a ring of CMD_RING, block
  * k's command buffer is reset only for block k + CMD_RING, after the ring waits have seen block k's marker.
- * /data/gta6-fg-onecmd goes back to the single g_cmd (the A/B, live). */
+ * /data/ps5-fg-onecmd goes back to the single g_cmd (the A/B, live). */
 #define CMD_RING 8
 static VkCommandBuffer g_cmds[CMD_RING] = {};
 static bool g_cmd_ring_ok = false;
@@ -97,7 +97,7 @@ static uint64_t g_cmd_ring_switches = 0;
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
 #if G6_MVFG
-#include "mvfg.inc" /* motion-vector frame generation (item 51), switched live by /data/gta6-fg-mvfg */
+#include "mvfg.inc" /* motion-vector frame generation (item 51), switched live by /data/ps5-fg-mvfg */
 #endif
 
 static int64_t vo_pending(int32_t handle)
@@ -223,13 +223,13 @@ static void measure_refresh(int32_t handle)
     /* the owner can force one generated frame at 120 Hz (e.g. 60 fps base): the file's existence */
     {
         struct stat st;
-        if (stat("/data/gta6-fg-x2", &st) == 0)
+        if (stat("/data/ps5-fg-x2", &st) == 0)
             gens = 1, g_period_ticks = g_vblank_ticks * 2;
     }
     g_gens = gens;
     g_gens_auto = gens;
     g_game_flip_rate = (int32_t)gens; /* the game's own rate for this base: interval gens + 1 */
-    flog("/data/gta6-worker.txt",
+    flog("/data/ps5-worker.txt",
          "refresh: handle %d wait rc 0x%08x vblank %.3f ms (%.2f Hz) -> %u generated per real frame, base %.2f fps, "
          "limiter %llu ticks, restore flip rate %d\n",
          (int)handle, (unsigned)rc, vb ? (double)vb * 1000.0 / (double)g_tsc_hz : 0.0, hz, gens,
@@ -237,8 +237,8 @@ static void measure_refresh(int32_t handle)
          (int)g_game_flip_rate);
 }
 
-/* ---- the owner's toggle: the directory /data/gta6-fg-off means off (native/tools/fg_toggle.py) ---- */
-#define FG_OFF_FLAG "/data/gta6-fg-off"
+/* ---- the owner's toggle: the directory /data/ps5-fg-off means off (native/tools/fg_toggle.py) ---- */
+#define FG_OFF_FLAG "/data/ps5-fg-off"
 static bool fg_wanted(void)
 {
     struct stat st;
@@ -253,9 +253,9 @@ static void poll_live_switches(void)
 {
     struct stat st;
     uint32_t want = g_gens_auto;
-    if (stat("/data/gta6-fg-gens0", &st) == 0)
+    if (stat("/data/ps5-fg-gens0", &st) == 0)
         want = 0;
-    else if (stat("/data/gta6-fg-gens1", &st) == 0)
+    else if (stat("/data/ps5-fg-gens1", &st) == 0)
         want = 1;
     if (want != g_gens)
     {
@@ -265,63 +265,63 @@ static void poll_live_switches(void)
         g_gens_changes++;
         if (was == 0 && g_backend)
             g_backend->Reset();
-        flog("/data/gta6-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
+        flog("/data/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
              was, want, (unsigned long long)g_period_ticks,
              g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
     }
-    /* the driver's two live switches (patch_driver_gta6flags.py): no suspend point per submission step, no
+    /* the driver's two live switches (patch_driver_ps5flags.py): no suspend point per submission step, no
      * in-stream barrier per compute dispatch - A/B levers for the ~10 ms the game loses per frame (item 39) */
     {
-        const uint32_t flags = (stat("/data/gta6-fg-nosuspend", &st) == 0 ? 1u : 0u) |
-                               (stat("/data/gta6-fg-nobarrier", &st) == 0 ? 2u : 0u);
+        const uint32_t flags = (stat("/data/ps5-fg-nosuspend", &st) == 0 ? 1u : 0u) |
+                               (stat("/data/ps5-fg-nobarrier", &st) == 0 ? 2u : 0u);
         if (flags != g_driver_flags && g_vkdevice)
         {
-            ps5vk_gta6_set_flags(g_vkdevice, flags);
-            flog("/data/gta6-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
+            ps5vk_ps5_set_flags(g_vkdevice, flags);
+            flog("/data/ps5-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
                  (flags & 1u) ? "OFF" : "on", (flags & 2u) ? "OFF" : "on");
             g_driver_flags = flags;
         }
     }
     {
-        const bool cap = stat("/data/gta6-fg-capture", &st) == 0;
+        const bool cap = stat("/data/ps5-fg-capture", &st) == 0;
         if (cap && !g_capture_flag_seen)
         {
             g_capture_index = 0;
-            int fd = open("/data/gta6-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            int fd = open("/data/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
             __atomic_store_n(&g_capture_left, CAPTURE_FRAMES, __ATOMIC_RELEASE);
-            flog("/data/gta6-worker.txt", "live: capture armed (%d frames)\n", CAPTURE_FRAMES);
+            flog("/data/ps5-worker.txt", "live: capture armed (%d frames)\n", CAPTURE_FRAMES);
         }
         g_capture_flag_seen = cap;
     }
     {
-        const bool ring = stat("/data/gta6-fg-onecmd", &st) != 0;
+        const bool ring = stat("/data/ps5-fg-onecmd", &st) != 0;
         if (ring != g_cmd_ring_on)
         {
             g_cmd_ring_on = ring;
             g_cmd_ring_switches++;
-            flog("/data/gta6-worker.txt", "live: %s\n",
+            flog("/data/ps5-worker.txt", "live: %s\n",
                  ring ? "command buffer ring ON (each block keeps its own tables)"
                       : "ONE command buffer (the old way: a block runs with the next block's tables)");
         }
     }
     {
-        const bool hide = stat("/data/gta6-fg-hidegens", &st) == 0;
+        const bool hide = stat("/data/ps5-fg-hidegens", &st) == 0;
         if (hide != g_hide_gens)
         {
             g_hide_gens = hide;
-            flog("/data/gta6-worker.txt", "live: generated frames %s\n", hide ? "HIDDEN (chains still inline)" : "shown");
+            flog("/data/ps5-worker.txt", "live: generated frames %s\n", hide ? "HIDDEN (chains still inline)" : "shown");
         }
     }
-    const bool gate = stat("/data/gta6-fg-gate", &st) == 0;
+    const bool gate = stat("/data/ps5-fg-gate", &st) == 0;
     if (gate != g_gate_wanted)
     {
         g_gate_wanted = gate;
         g_gate_on = gate;
         g_gate_run = 0;
         g_gate_off_until = 0;
-        flog("/data/gta6-worker.txt", "live: gate %s\n", gate ? "on" : "off");
+        flog("/data/ps5-worker.txt", "live: gate %s\n", gate ? "on" : "off");
     }
 #if G6_MVVIEW
     mvview_poll();
@@ -355,7 +355,7 @@ static void inline_counters_append(void); /* the inline pipeline's line (defined
 static void label_counters_append(void)
 {
     inline_counters_append();
-    flog("/data/gta6-lsfg-run.txt",
+    flog("/data/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
          g_present_thread_ok ? "on" : "OFF", (unsigned long long)g_present_jobs, (unsigned long long)g_torn_skips,
@@ -363,7 +363,7 @@ static void label_counters_append(void)
          (unsigned long long)g_queue_max, (unsigned long long)g_direct_frames,
          (unsigned long long)(g_present_last_ns / 1000), (unsigned long long)g_copies,
          (unsigned long long)(g_flush_ns / 1000000ull), (unsigned long long)(g_ntcopy_ns / 1000000ull));
-    flog("/data/gta6-lsfg-run.txt",
+    flog("/data/ps5-lsfg-run.txt",
          "multi: gens %u vblank_us %llu period_ticks %llu refresh_rc 0x%08x restore_rate %d | made by gens: 0:%llu 1:%llu "
          "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu\n"
          "pacing: tsc_hz %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu guard_waits %llu "
@@ -441,7 +441,7 @@ static bool submit_gate_wait(VkCommandBuffer cmd, uint64_t seq)
 
 /* ---- the chain INSIDE THE GAME'S COMMAND STREAM (2026-11-28, HANDOFF item 42) ----
  * worker (frame_worker): when frame k is published it records k's chain and has the driver turn it into an inline
- *         block (ps5vk_gta6_build_inline: wait for "frame k copied", the chain, ps5vk's end packets writing the chain
+ *         block (ps5vk_ps5_build_inline: wait for "frame k copied", the chain, ps5vk's end packets writing the chain
  *         marker = k) - CPU only - then, when the game has rendered k (its label), copies k into LSFG's 3-frame ring
  *         and raises the copy flag to k.
  * hook    (flip_hook, frame k+1): after k+1's label it copies k's block INTO THE GAME'S DCB (space from sceAgcCbNop),
@@ -453,9 +453,9 @@ static bool submit_gate_wait(VkCommandBuffer cmd, uint64_t seq)
  * The GPU's wait for the copy flag sits in frame k+1's DCB, ahead of frame k+2 on the same ring, so the game cannot
  * render k+2 into the buffer being copied: no torn copies by construction. The copy flag is ALWAYS raised (even
  * after a label timeout), and a fatal stop raises it to the top, so the game's stream never waits on us forever. */
-extern "C" uint32_t ps5vk_gta6_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
+extern "C" uint32_t ps5vk_ps5_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
                                             const void *wait_address, uint32_t wait_value, uint32_t *marker,
-                                            uint32_t marker_value); /* patch_driver_gta6inline.py */
+                                            uint32_t marker_value); /* patch_driver_ps5inline.py */
 /* weak: if the loader could not resolve it, the address is 0 and nothing is inlined (real frames only) */
 extern "C" uint32_t *sceAgcCbNop(void *cb, uint32_t dwords) __attribute__((weak));
 /* the AGC command buffer's head (ps5vk_private.h, struct ps5vk_agc_command_buffer) */
@@ -544,7 +544,7 @@ static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
 
 static void inline_counters_append(void)
 {
-    flog("/data/gta6-lsfg-run.txt",
+    flog("/data/ps5-lsfg-run.txt",
          "inline: %s cmd_ring %s (switches %llu) calls %llu misses %llu bad %llu build_fails %llu avg_words %llu "
          "nop_delta %lld | marker_wait_ms %llu marker_timeouts %llu | copy_flag %llu chain_marker %u\n",
          g_inline_on ? "on" : "OFF", g_cmd_ring_ok && g_cmd_ring_on ? "on" : "OFF",
@@ -554,7 +554,7 @@ static void inline_counters_append(void)
          (unsigned long long)(g_marker_wait_ns / 1000000ull), (unsigned long long)g_marker_timeouts,
          (unsigned long long)(g_copy_flag ? *g_copy_flag : 0), g_chain_marker ? (unsigned)*g_chain_marker : 0u);
 #if G6_MVFG
-    flog("/data/gta6-lsfg-run.txt",
+    flog("/data/ps5-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
          "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu\n",
          g_fg_on ? "ON" : "off (LSFG)", (int)g_fg_ready, (unsigned long long)g_fg_switches,
@@ -584,7 +584,7 @@ static volatile uint64_t g_present_started = 0; /* the last seq whose chain is o
 static void capture_image(const void *image, uint64_t seq, const char *kind, uint32_t gens, uint32_t target)
 {
     char path[96];
-    snprintf(path, sizeof(path), "/data/gta6-cap-%02llu-%llu-%s.raw", (unsigned long long)g_capture_index,
+    snprintf(path, sizeof(path), "/data/ps5-cap-%02llu-%llu-%s.raw", (unsigned long long)g_capture_index,
              (unsigned long long)seq, kind);
     const uint64_t t0 = tsc();
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -606,7 +606,7 @@ static void capture_image(const void *image, uint64_t seq, const char *kind, uin
         }
         close(fd);
     }
-    flog("/data/gta6-cap-index.txt", "%02llu seq %llu %s gens %u target %u bytes %lld write_ms %llu\n",
+    flog("/data/ps5-cap-index.txt", "%02llu seq %llu %s gens %u target %u bytes %lld write_ms %llu\n",
          (unsigned long long)g_capture_index, (unsigned long long)seq, kind, gens, target, (long long)written,
          (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     g_capture_index++;
@@ -662,7 +662,7 @@ static void present_now(const present_job &j)
     g_copyout_ns += g_present_last_ns;
     g_present_jobs++;
     if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
-        flog("/data/gta6-worker.txt", "live: capture done (%llu images)\n", (unsigned long long)g_capture_index);
+        flog("/data/ps5-worker.txt", "live: capture done (%llu images)\n", (unsigned long long)g_capture_index);
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
 }
 
@@ -789,13 +789,13 @@ static void start_present_thread(void)
         ai.commandBufferCount = CMD_RING;
         const VkResult r = g_vkdevice && g_pool ? vkAllocateCommandBuffers(g_vkdevice, &ai, g_cmds) : VK_ERROR_UNKNOWN;
         g_cmd_ring_ok = r == VK_SUCCESS;
-        flog("/data/gta6-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
+        flog("/data/ps5-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
              g_cmd_ring_ok ? "each block keeps its own tables" : "single command buffer");
     }
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
-    flog("/data/gta6-worker.txt", "inline: present thread setstack %d create %d; copy flag %p, chain marker %p\n",
+    flog("/data/ps5-worker.txt", "inline: present thread setstack %d create %d; copy flag %p, chain marker %p\n",
          rc_set, rc_create, (void *)g_copy_flag, (void *)g_chain_marker);
 }
 
@@ -877,7 +877,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #endif
         if (vkEndCommandBuffer(cmd) == VK_SUCCESS)
         {
-            const uint32_t n = ps5vk_gta6_build_inline(cmd, s.buf, INLINE_MAX_WORDS, (const void *)g_copy_flag,
+            const uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, INLINE_MAX_WORDS, (const void *)g_copy_flag,
                                                        (uint32_t)seq, (uint32_t *)g_chain_marker, (uint32_t)seq);
             if (n != 0)
             {
@@ -887,7 +887,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                 __atomic_store_n(&s.state, SLOT_READY, __ATOMIC_RELEASE);
                 built = true;
                 if (g_flips < 8)
-                    flog("/data/gta6-worker.txt", "inline: frame %llu block %u words (gens %u)\n",
+                    flog("/data/ps5-worker.txt", "inline: frame %llu block %u words (gens %u)\n",
                          (unsigned long long)seq, n, s.gens);
             }
             else
@@ -935,7 +935,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     queue_frame_job(frame_job{f, seq, target, frame, built});
 
     if (g_flips <= 60 || (g_flips % 600) == 0)
-        flog("/data/gta6-timing.txt",
+        flog("/data/ps5-timing.txt",
              "frame %llu gens %u built %d: ring-wait %llu us, copyin %llu us | inline calls %llu misses %llu bad %llu "
              "build fails %llu avg words %llu | marker wait %llu ms timeouts %llu | queue max %llu shown %llu real-only "
              "%llu\n",

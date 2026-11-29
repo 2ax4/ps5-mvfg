@@ -26,7 +26,7 @@ layout(push_constant) uniform PC
     float t1;
     float t;     // resolve: this one's time
     uint half_;  // resolve / pyramid: which time (0, 1)
-    uint hud_mask; // resolve: bit 0 = the fixed HUD rectangles are not interpolated (/data/gta6-fg-nohudmask turns it
+    uint hud_mask; // resolve: bit 0 = the fixed HUD rectangles are not interpolated (/data/ps5-fg-nohudmask turns it
                    //   off); bit 1 = the display buffers are 10-bit (HDR output): see px()
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT

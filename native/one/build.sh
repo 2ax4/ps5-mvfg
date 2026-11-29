@@ -1,11 +1,11 @@
 #!/bin/bash
-# Build the one payload (gta6fg.c + m2inj.c + m3b3c.c + an embedded module). Run from WSL.
-#   default (VARIANT=120): gta6-fg.elf, 40->120 - the module the last m3b3 mvfg build left in m3b3/vk.bin
+# Build the one payload (ps5fg.c + m2inj.c + m3b3c.c + an embedded module). Run from WSL.
+#   default (VARIANT=120): ps5-fg.elf, 40->120 - the module the last m3b3 mvfg build left in m3b3/vk.bin
 #     (G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1 build-m3b3c.sh; motion-vector frame generation, LSFG by flag)
-#   VARIANT=60: gta6-fg-60.elf, 30->60 with Lossless Scaling only - the exact module of the proven m3b3c.elf
-#     9ee710a7 (HANDOFF item 38; vk.bin 6d88f290 = 8377191b with its one game-name log string patched to the same length, extracted to one/v60/vk.bin), run with the game at 30 (no 40 fps patch)
+#   VARIANT=60: ps5-fg-60.elf, 30->60 with Lossless Scaling only - the exact module of the proven m3b3c.elf
+#     9ee710a7 (HANDOFF item 38; vk.bin f7d27026 = 8377191b with its internal /data names and one log string rewritten to ps5 in place (same lengths), extracted to one/v60/vk.bin), run with the game at 30 (no 40 fps patch)
 #   TESTER=1 (either variant): <name>-tester.elf for other consoles - no Lossless.dll inside (the player copies their own
-#     Lossless Scaling 3.2.2.0 Lossless.dll to /data/gta6-lsfg; checked before anything else). All builds check the
+#     Lossless Scaling 3.2.2.0 Lossless.dll to /data/ps5-lsfg; checked before anything else). All builds check the
 #     game's code fingerprint (fingerprint.h) before the launch hook writes anything (HANDOFF item 57).
 #   DIAG=1 (item 58): <name>-diag.elf - a fingerprint mismatch is a logged warning (with the differing bytes) instead
 #     of a stop, to get logs from a tester's different build. The per-write guards stay hard; it may still crash their game.
@@ -31,7 +31,7 @@ M2R="$(cd "$HERE/../m2r" && pwd)"
 VARIANT=${VARIANT:-120}
 TESTER=${TESTER:-0}
 DIAG=${DIAG:-0}
-# MODULE_FROM=<a built gta6-fg*.elf / m3b3c*.elf>: take the embedded module out of that payload (its
+# MODULE_FROM=<a built ps5-fg*.elf / m3b3c*.elf>: take the embedded module out of that payload (its
 # _binary_vk_bin_start/_end symbols) instead of the last m3b3 build's - for building the loader without the module
 # toolchain. It becomes m3b3/vk.bin (VARIANT=120) or one/v60/vk.bin (VARIANT=60).
 if [ -n "${MODULE_FROM:-}" ]; then
@@ -64,13 +64,13 @@ fi
 if [ "$VARIANT" = 60 ]; then
   sum=$(sha256sum "$HERE/v60/vk.bin" | cut -c1-8)
   # (a module taken from a tester payload is the scrubbed copy, so its hash is not the pinned one)
-  [ "$sum" = 6d88f290 ] || [ -n "${MODULE_FROM:-}" ] || { echo "v60/vk.bin is $sum, not the 30->60 module 6d88f290"; exit 1; }
+  [ "$sum" = f7d27026 ] || [ -n "${MODULE_FROM:-}" ] || { echo "v60/vk.bin is $sum, not the 30->60 module f7d27026"; exit 1; }
   (cd "$HERE/v60" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
-  VKBIN="$HERE/v60/vk.bin"; VKO="$HERE/v60/vk_blob.o"; OUT=gta6-fg-60.elf; DEFS=-DONE_60=1
+  VKBIN="$HERE/v60/vk.bin"; VKO="$HERE/v60/vk_blob.o"; OUT=ps5-fg-60.elf; DEFS=-DONE_60=1
 elif [ "$VARIANT" = 120 ]; then
   grep -aq 'mvfg: descriptor sets' "$M3/vk.bin" || { echo "m3b3/vk.bin is not an mvfg module: run the mvfg build first"; exit 1; }
   [ "$M3/vk_blob.o" -nt "$M3/vk.bin" ] || { echo "vk_blob.o is older than vk.bin: rebuild m3b3"; exit 1; }
-  VKBIN="$M3/vk.bin"; VKO="$M3/vk_blob.o"; OUT=gta6-fg.elf; DEFS=-DONE_60=0
+  VKBIN="$M3/vk.bin"; VKO="$M3/vk_blob.o"; OUT=ps5-fg.elf; DEFS=-DONE_60=0
 else
   echo "VARIANT must be 120 or 60"; exit 1
 fi
@@ -96,7 +96,7 @@ fi
 if [ "${CONTROL:-0}" = 1 ]; then OUT="${OUT%.elf}-control.elf"; DEFS="$DEFS -DONE_CONTROL=1 -DNBUF=0 -DNO_LATE_ALLOC=1"; fi
 rm -f "$HERE/$OUT"
 "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 $DEFS -I"$M2R" -I"$M3" -I"$M2" -o "$HERE/$OUT" \
-  "$HERE/gta6fg.c" "$HERE/part_m2inj.c" "$HERE/part_m3b3c.c" "$VKO" "${DLLO[@]}" \
+  "$HERE/ps5fg.c" "$HERE/part_m2inj.c" "$HERE/part_m3b3c.c" "$VKO" "${DLLO[@]}" \
   2>&1 | grep -v 'no version information' || true
 test -s "$HERE/$OUT" || { echo "BUILD FAILED: $OUT"; exit 1; }
 if [ "$TESTER" = 1 ]; then python3 "$HERE/scrub.py" --check "$HERE/$OUT" "$(whoami)" || { rm -f "$HERE/$OUT"; exit 1; }; fi

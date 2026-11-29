@@ -1,7 +1,7 @@
 """Trigger one of mvview.inc's captures over FTP: make its flag directory, wait until the module logs that it is over
 (polled), then remove the directory so the next mkdir re-arms it.
-  default         /data/gta6-mv-capture (10 half-res motion/depth/luma captures; "mvview: capture done|cancelled")
-  --calib         /data/gta6-mv-calib (phase 1: 5 consecutive full-res frames; "mvcalib: saved|giving up|unavailable")
+  default         /data/ps5-mv-capture (10 half-res motion/depth/luma captures; "mvview: capture done|cancelled")
+  --calib         /data/ps5-mv-calib (phase 1: 5 consecutive full-res frames; "mvcalib: saved|giving up|unavailable")
 usage: python -I mv_capture.py [--calib] [--host <console-ip>] [--max 60]
 """
 import argparse
@@ -19,7 +19,7 @@ ap.add_argument("--max", type=float, default=60.0)
 ap.add_argument("--calib", action="store_true")
 a = ap.parse_args()
 a.host = localcfg.require_host(a.host)
-flag = "/data/gta6-mv-calib" if a.calib else "/data/gta6-mv-capture"
+flag = "/data/ps5-mv-calib" if a.calib else "/data/ps5-mv-capture"
 prefix = "mvcalib:" if a.calib else "mvview:"
 done_re = re.compile(r"mvcalib: (saved|try \d+ incomplete .* giving up|buffer .* unavailable)" if a.calib
                      else r"mvview: capture (done|cancelled)")
@@ -36,7 +36,7 @@ def connect():
 def worker_lines():
     f = connect()
     buf = io.BytesIO()
-    f.retrbinary("RETR /data/gta6-worker.txt", buf.write)
+    f.retrbinary("RETR /data/ps5-worker.txt", buf.write)
     f.quit()
     return [l for l in buf.getvalue().decode("utf-8", "replace").splitlines() if l.startswith(prefix)]
 

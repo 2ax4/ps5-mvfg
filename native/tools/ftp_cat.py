@@ -1,5 +1,5 @@
 """Print a text file from the console's /data over FTP (read-only), optionally only lines matching a regex or the last N.
-usage: python -I ftp_cat.py gta6-worker.txt [--grep REGEX] [--tail N] [--host <console-ip>]
+usage: python -I ftp_cat.py ps5-worker.txt [--grep REGEX] [--tail N] [--host <console-ip>]
 """
 import argparse
 import ftplib

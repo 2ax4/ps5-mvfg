@@ -1,4 +1,4 @@
-/* inputs_report.inc (included by gta6fg.c) - after the module is in: what the game hands its upscaler each frame
+/* inputs_report.inc (included by ps5fg.c) - after the module is in: what the game hands its upscaler each frame
  * (HANDOFF item 55). The module's apply hook publishes the 0xb0-byte inputs at base+0xe7c5500 (mvview.inc, struct
  * mv_pub). This reads them and follows each pointer from OUTSIDE the game - an mdbg read of a bad address just fails,
  * where the game itself would fault - and logs the image descriptors it finds, among them the three images item 44

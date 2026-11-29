@@ -4,7 +4,7 @@ module, so no Vulkan extension plumbing is needed) that wraps an EXISTING direct
 - already mapped for the CPU and the GPU by its owner, e.g. a display buffer the m2r injector
 registered - as a VkDeviceMemory:
 
-  VkResult ps5vk_gta6_memory_at(VkDevice device, void *address, uint64_t bytes, VkDeviceMemory *out);
+  VkResult ps5vk_ps5_memory_at(VkDevice device, void *address, uint64_t bytes, VkDeviceMemory *out);
 
 Images bound to it (vkBindImageMemory, offset 0) live AT that address: LSFG's frame images become
 our real-frame display buffers and its outputs our generated-frame ones, so the module's CPU
@@ -24,7 +24,7 @@ if TAG in text:
     sys.exit(0)
 
 release_old = "   ps5vk_direct_mapping_destroy(&memory->direct);\n   vk_device_memory_destroy(&device->vk, allocator, &memory->vk);\n"
-release_new = ("   /* " + TAG + ": a borrowed mapping (start -1 with an address, ps5vk_gta6_memory_at)\n"
+release_new = ("   /* " + TAG + ": a borrowed mapping (start -1 with an address, ps5vk_ps5_memory_at)\n"
                "    * belongs to someone else - nothing to unmap or release */\n"
                "   if (!(memory->direct.start < 0 && memory->direct.address != NULL))\n"
                "      ps5vk_direct_mapping_destroy(&memory->direct);\n"
@@ -38,7 +38,7 @@ text += r'''
  * (mapped for the CPU and the GPU by its owner, e.g. a registered display buffer). An image bound
  * to it at offset 0 lives at that address. Borrowed: ps5vk_device_memory_release leaves it alone. */
 VkResult
-ps5vk_gta6_memory_at(VkDevice _device, void *address, uint64_t bytes, VkDeviceMemory *pMemory)
+ps5vk_ps5_memory_at(VkDevice _device, void *address, uint64_t bytes, VkDeviceMemory *pMemory)
 {
    VK_FROM_HANDLE(ps5vk_device, device, _device);
    if (device == NULL || address == NULL || bytes == 0 || pMemory == NULL)
@@ -64,4 +64,4 @@ ps5vk_gta6_memory_at(VkDevice _device, void *address, uint64_t bytes, VkDeviceMe
 }
 '''
 open(path, "w").write(text)
-print(f"patched {path}: ps5vk_gta6_memory_at (borrowed device memory)")
+print(f"patched {path}: ps5vk_ps5_memory_at (borrowed device memory)")

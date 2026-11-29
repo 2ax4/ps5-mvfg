@@ -71,10 +71,10 @@ _dy = np.array([detile4_y(int(y)) for y in range(128)], dtype=np.int64)[_ys & 12
 INDEX = ((_ys >> 7)[:, None] * (W4 // 128) * 65536 + (_xs >> 7)[None, :] * 65536 + (_dx[None, :] ^ _dy[:, None])) >> 2
 
 frames, mvs, depths = {}, {}, {}
-for p in glob.glob(os.path.join(run, "gta6-cal-frame-*.raw")):
+for p in glob.glob(os.path.join(run, "ps5-cal-frame-*.raw")):
     seq = int(re.search(r"-(\d+)\.raw$", p).group(1))
     frames[seq] = np.fromfile(p, dtype=np.uint32)[INDEX].view(np.uint8).reshape(H4, W4, 4)[..., :3].astype(np.float32)
-for p in glob.glob(os.path.join(run, "gta6-cal-mv-*.bin")):
+for p in glob.glob(os.path.join(run, "ps5-cal-mv-*.bin")):
     seq = int(re.search(r"-(\d+)\.bin$", p).group(1))
     raw = np.fromfile(p, dtype=np.uint32).reshape(HR, WR, 2)
     if not raw.any():

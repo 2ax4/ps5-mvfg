@@ -7,7 +7,7 @@ anchor = 'python3 "$root/tooling/psbc/patch-descriptor-types.py" "$tree"\n'
 add = anchor + '''
 # Stage trace (the game bring-up, M3c): the title refuses dup2, so the compiler's
 # stderr trace is unreachable inside it; debug_stage also appends fd-level to
-# /data/gta6-lsfg-dbg.txt so a compiler crash localises to one stage in one run.
+# /data/ps5-lsfg-dbg.txt so a compiler crash localises to one stage in one run.
 python3 "$root/tooling/psbc/patch-stage-trace.py" "$tree"
 '''
 n = t.count(anchor)

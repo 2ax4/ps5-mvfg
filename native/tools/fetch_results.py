@@ -16,11 +16,11 @@ host = sys.argv[sys.argv.index("--host") + 1] if "--host" in sys.argv else local
 runs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "m3b3", "runs")
 os.makedirs(runs, exist_ok=True)
 
-NAMES = ["gta6-lsfg-run.txt", "gta6-lsfg-agc.txt", "gta6-lsfg-err.txt", "gta6-probe.txt", "gta6-probe-img.txt",
-         "gta6-golden.txt", "gta6-replica.txt", "gta6-chain.txt", "gta6-worker.txt", "gta6-timing.txt",
-         "gta6-hang.txt", "gta6-hang.bin", "gta6-isa.txt", "gta6-isa-all.txt"]
-SHOW = {"gta6-lsfg-run.txt", "gta6-lsfg-agc.txt", "gta6-replica.txt", "gta6-chain.txt", "gta6-worker.txt",
-        "gta6-timing.txt"}
+NAMES = ["ps5-lsfg-run.txt", "ps5-lsfg-agc.txt", "ps5-lsfg-err.txt", "ps5-probe.txt", "ps5-probe-img.txt",
+         "ps5-golden.txt", "ps5-replica.txt", "ps5-chain.txt", "ps5-worker.txt", "ps5-timing.txt",
+         "ps5-hang.txt", "ps5-hang.bin", "ps5-isa.txt", "ps5-isa-all.txt"]
+SHOW = {"ps5-lsfg-run.txt", "ps5-lsfg-agc.txt", "ps5-replica.txt", "ps5-chain.txt", "ps5-worker.txt",
+        "ps5-timing.txt"}
 
 f = ftplib.FTP()
 f.connect(host, 2121, timeout=20)
@@ -33,7 +33,7 @@ for name in NAMES:
     except ftplib.all_errors as e:
         print(f"{name}: not fetched ({e})")
         continue
-    out = os.path.join(runs, f"{label}-{name.replace('gta6-', '')}")
+    out = os.path.join(runs, f"{label}-{name.replace('ps5-', '')}")
     with open(out, "wb") as fh:
         fh.write(buf.getvalue())
     print(f"{name}: {len(buf.getvalue())} bytes -> {os.path.relpath(out)}")

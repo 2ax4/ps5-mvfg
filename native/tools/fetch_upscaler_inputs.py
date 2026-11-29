@@ -1,5 +1,5 @@
-"""Fetch M4b's dumps of the game's upscaler inputs (/data/gta6-up-tex0..2.bin, the first 256 KiB of each texture, and
-/data/gta6-up-capture.txt) over FTP and print what the values look like:
+"""Fetch M4b's dumps of the game's upscaler inputs (/data/ps5-up-tex0..2.bin, the first 256 KiB of each texture, and
+/data/ps5-up-capture.txt) over FTP and print what the values look like:
   tex0 colour (RGBA16F), tex1 depth (32-bit float), tex2 motion vectors (RG16F) - all 2560x1440, tiled.
 Statistics do not depend on the tiling. Also writes a picture of tex2's first four 64 KiB tiles (128x128 texels each,
 64KB_R_X like the display images, detile_frames.py's mapping) as motion magnitude.
@@ -30,7 +30,7 @@ f.connect(a.host, 2121, timeout=60)
 f.login()
 f.set_pasv(True)
 blobs = {}
-for name in ("gta6-up-tex0.bin", "gta6-up-tex1.bin", "gta6-up-tex2.bin", "gta6-up-capture.txt"):
+for name in ("ps5-up-tex0.bin", "ps5-up-tex1.bin", "ps5-up-tex2.bin", "ps5-up-capture.txt"):
     buf = io.BytesIO()
     f.retrbinary("RETR /data/" + name, buf.write)
     blobs[name] = buf.getvalue()
@@ -43,11 +43,11 @@ def pct(x, qs=(0, 1, 5, 25, 50, 75, 95, 99, 100)):
     return " ".join(f"p{q}={np.percentile(x, q):.4g}" for q in qs) if x.size else "no finite values"
 
 
-c = np.frombuffer(blobs["gta6-up-tex0.bin"], dtype=np.float16).astype(np.float32).reshape(-1, 4)
+c = np.frombuffer(blobs["ps5-up-tex0.bin"], dtype=np.float16).astype(np.float32).reshape(-1, 4)
 print(f"tex0 colour RGBA16F, {len(c)} texels: R {pct(c[:, 0])}\n   G {pct(c[:, 1])}\n   B {pct(c[:, 2])}\n   A {pct(c[:, 3])}")
-d = np.frombuffer(blobs["gta6-up-tex1.bin"], dtype=np.float32)
+d = np.frombuffer(blobs["ps5-up-tex1.bin"], dtype=np.float32)
 print(f"tex1 depth F32, {len(d)} texels: {pct(d)} | exactly 0: {np.mean(d == 0):.3f}, exactly 1: {np.mean(d == 1):.3f}")
-mv = np.frombuffer(blobs["gta6-up-tex2.bin"], dtype=np.float16).astype(np.float32).reshape(-1, 2)
+mv = np.frombuffer(blobs["ps5-up-tex2.bin"], dtype=np.float16).astype(np.float32).reshape(-1, 2)
 mag = np.hypot(mv[:, 0], mv[:, 1])
 print(f"tex2 motion RG16F, {len(mv)} texels: x {pct(mv[:, 0])}\n   y {pct(mv[:, 1])}\n   |mv| {pct(mag)} | "
       f"exactly zero: {np.mean(mag == 0):.3f}")

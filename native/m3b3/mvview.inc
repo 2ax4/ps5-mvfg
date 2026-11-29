@@ -6,18 +6,18 @@
  *     the render targets it reads) at mv_apply_hook, which copies the three 32-byte image descriptors - colour
  *     (inputs +0x00), depth (+0x08), motion vectors (+0x28), each obj->+8->+0x28->+0x18 as the game reads them - and
  *     forwards the call unchanged. Builds a compute pipeline (mvview.comp), three 8x8 dummy images as the views the
- *     game's descriptors are installed on (driver: ps5vk_gta6_set_raw_view, patch_driver_gta6rawview.py) and a
+ *     game's descriptors are installed on (driver: ps5vk_ps5_set_raw_view, patch_driver_ps5rawview.py) and a
  *     CPU-mapped 1280x720 float4 buffer.
- *  2. /data/gta6-mv-capture appears (polled with the live switches): MV_CAPTURES captures, MV_SPACING frames apart.
+ *  2. /data/ps5-mv-capture appears (polled with the live switches): MV_CAPTURES captures, MV_SPACING frames apart.
  *     The worker adds one dispatch to that frame's chain (the block runs inside the game's DCB at the next flip):
  *     every 2nd texel of motion, depth and luma, decompressed through the game's descriptors, into the buffer.
- *  3. The present thread, once that chain's marker is reached, saves the buffer as /data/gta6-mv-NN-<seq>.bin and a
- *     line in /data/gta6-mv-index.txt (the descriptor words and the frame's input floats). Writing 14.7 MB stalls
+ *  3. The present thread, once that chain's marker is reached, saves the buffer as /data/ps5-mv-NN-<seq>.bin and a
+ *     line in /data/ps5-mv-index.txt (the descriptor words and the frame's input floats). Writing 14.7 MB stalls
  *     presentation ~0.1 s per capture. native/tools/fetch_mvview.py fetches and draws them.
  * The vtable slot stays hooked for the session (a pass-through: it copies 112 bytes a frame). */
 
 #include "mvview_spv.h"
-extern "C" void ps5vk_gta6_set_raw_view(VkImageView view, const uint32_t *words); /* patch_driver_gta6rawview.py */
+extern "C" void ps5vk_ps5_set_raw_view(VkImageView view, const uint32_t *words); /* patch_driver_ps5rawview.py */
 
 #define MV_ACTIVE_ADDR (GAME_BASE + 0xb3d2138ull)  /* the active upscaler */
 #define MV_OBJ_FALLBACK (GAME_BASE + 0xb3d2db0ull) /* the fallback upscaler (PSSR is stubbed off on 13.00) */
@@ -45,7 +45,7 @@ static uint64_t g_mv_in[22];
  * The same test here, before the call (the apply then overwrites +0xa0), counts the real frames that start a cut. */
 static volatile uint64_t g_mv_cuts = 0, g_mv_cuts_flag = 0, g_mv_cuts_fov = 0;
 
-/* the inputs, published for the loader (gta6fg.c reads them from outside the game, where chasing an unknown pointer
+/* the inputs, published for the loader (ps5fg.c reads them from outside the game, where chasing an unknown pointer
  * cannot fault): the free .bss after m4b's probe data (item 44: 0xe7c5500..0xe7c6000, unused since) */
 #define MV_PUB_ADDR (GAME_BASE + 0xe7c5500ull)
 #define MV_PUB_MAGIC 0x3142555056554d47ull /* "GMUVPUB1" */
@@ -175,7 +175,7 @@ static bool mv_install_hook(void)
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
     const uint64_t vptr = active ? *(volatile uint64_t *)(uintptr_t)active : 0;
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MV_APPLY_SLOT;
-    flog("/data/gta6-worker.txt", "mvview: active upscaler %#llx (%s, vptr %#llx), apply slot %#llx -> %#llx (expected %#llx)\n",
+    flog("/data/ps5-worker.txt", "mvview: active upscaler %#llx (%s, vptr %#llx), apply slot %#llx -> %#llx (expected %#llx)\n",
          (unsigned long long)active, active == MV_OBJ_FALLBACK ? "the fallback" : "NOT the fallback",
          (unsigned long long)vptr, (unsigned long long)MV_APPLY_SLOT, (unsigned long long)cur,
          (unsigned long long)MV_APPLY_ORIG);
@@ -185,23 +185,23 @@ static bool mv_install_hook(void)
     const uint64_t page = MV_APPLY_SLOT & ~0x3fffull;
     if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3 /* PROT_READ|PROT_WRITE */) != 0)
     {
-        flog("/data/gta6-worker.txt", "mvview: mprotect refused the vtable page\n");
+        flog("/data/ps5-worker.txt", "mvview: mprotect refused the vtable page\n");
         return false;
     }
     *(volatile uint64_t *)(uintptr_t)MV_APPLY_SLOT = (uint64_t)(uintptr_t)&mv_apply_hook;
     const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
-    flog("/data/gta6-worker.txt", "mvview: apply hooked (slot now %#llx; RELRO back rc %d)\n",
+    flog("/data/ps5-worker.txt", "mvview: apply hooked (slot now %#llx; RELRO back rc %d)\n",
          (unsigned long long)*(volatile uint64_t *)(uintptr_t)MV_APPLY_SLOT, back);
     return true;
 }
 
-#include "mvcalib.inc" /* phase 1: the full-resolution calibration capture (/data/gta6-mv-calib) */
+#include "mvcalib.inc" /* phase 1: the full-resolution calibration capture (/data/ps5-mv-calib) */
 
 /* one capture to /data: the buffer as is (1280x720 float4) and its line in the index */
 static void mv_save(uint64_t seq, uint64_t index)
 {
     char path[96];
-    snprintf(path, sizeof(path), "/data/gta6-mv-%02llu-%llu.bin", (unsigned long long)index, (unsigned long long)seq);
+    snprintf(path, sizeof(path), "/data/ps5-mv-%02llu-%llu.bin", (unsigned long long)index, (unsigned long long)seq);
     const uint64_t t0 = tsc();
     int64_t written = -1;
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -228,7 +228,7 @@ static void mv_save(uint64_t seq, uint64_t index)
                  g_mv_rec_words[t][1], g_mv_rec_words[t][2], g_mv_rec_words[t][3], g_mv_rec_words[t][4],
                  g_mv_rec_words[t][5], g_mv_rec_words[t][6], g_mv_rec_words[t][7]);
     const float *fl = (const float *)&g_mv_rec_in[7]; /* +0x38.. */
-    flog("/data/gta6-mv-index.txt",
+    flog("/data/ps5-mv-index.txt",
          "%02llu seq %llu bytes %lld write_ms %llu nonzero %u/4096 | motion %s | depth %s | colour %s | in+0x38 floats "
          "%g %g %g %g %g %g %g %g %g %g\n",
          (unsigned long long)index, (unsigned long long)seq, (long long)written,
@@ -259,7 +259,7 @@ static void *mv_writer(void *arg)
         g_mv_saved++;
         __atomic_store_n(&g_mv_state, MV_IDLE, __ATOMIC_RELEASE);
         if (__atomic_load_n(&g_mv_left, __ATOMIC_ACQUIRE) == 0)
-            flog("/data/gta6-worker.txt", "mvview: capture done (%llu saved, %llu lost)\n",
+            flog("/data/ps5-worker.txt", "mvview: capture done (%llu saved, %llu lost)\n",
                  (unsigned long long)g_mv_saved, (unsigned long long)g_mv_lost);
     }
     return nullptr;
@@ -278,7 +278,7 @@ static void mv_start_writer(void)
         pthread_attr_destroy(&attr);
     }
     g_mv_writer_ok = rc_create == 0;
-    flog("/data/gta6-worker.txt", "mvview: writer thread setstack %d create %d\n", rc_set, rc_create);
+    flog("/data/ps5-worker.txt", "mvview: writer thread setstack %d create %d\n", rc_set, rc_create);
 }
 
 static VkImageView mv_dummy_view(VkDevice device, VmaAllocator allocator, VkFormat format)
@@ -308,13 +308,13 @@ static VkImageView mv_dummy_view(VkDevice device, VmaAllocator allocator, VkForm
         vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         r = vkCreateImageView(device, &vci, nullptr, &view);
     }
-    flog("/data/gta6-worker.txt", "mvview: dummy view format %d -> %d\n", (int)format, (int)r);
+    flog("/data/ps5-worker.txt", "mvview: dummy view format %d -> %d\n", (int)format, (int)r);
     return r == VK_SUCCESS ? view : VK_NULL_HANDLE;
 }
 
 static void mvview_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/gta6-worker.txt";
+    const char *const L = "/data/ps5-worker.txt";
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smi.codeSize = g_mvview_spv_words * 4;
     smi.pCode = g_mvview_spv;
@@ -430,7 +430,7 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
     cal_init(device, allocator);
     mv_start_writer();
     g_mv_ready = true;
-    flog(L, "mvview: ready (mkdir /data/gta6-mv-capture for %d captures, %d frames apart; writer thread %s)\n",
+    flog(L, "mvview: ready (mkdir /data/ps5-mv-capture for %d captures, %d frames apart; writer thread %s)\n",
          MV_CAPTURES, MV_SPACING, g_mv_writer_ok ? "on" : "OFF - the present thread saves");
 }
 
@@ -440,10 +440,10 @@ static bool g_mv_arm_pending = false; /* the worker takes the misses baseline at
 static void mvview_poll(void)
 {
     struct stat st;
-    const bool want = stat("/data/gta6-mv-capture", &st) == 0;
+    const bool want = stat("/data/ps5-mv-capture", &st) == 0;
     if (want && !g_mv_flag_seen && g_mv_ready)
     {
-        int fd = open("/data/gta6-mv-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        int fd = open("/data/ps5-mv-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (fd >= 0)
             close(fd);
         if (__atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) == MV_IDLE)
@@ -454,7 +454,7 @@ static void mvview_poll(void)
         g_mv_fail_run = 0;
         g_mv_arm_pending = true;
         __atomic_store_n(&g_mv_left, MV_CAPTURES, __ATOMIC_RELEASE);
-        flog("/data/gta6-worker.txt", "mvview: capture armed (%d, hook calls so far %llu)\n", MV_CAPTURES,
+        flog("/data/ps5-worker.txt", "mvview: capture armed (%d, hook calls so far %llu)\n", MV_CAPTURES,
              (unsigned long long)g_mv_calls);
     }
     g_mv_flag_seen = want;
@@ -468,7 +468,7 @@ static void mvview_record(VkCommandBuffer cmd, uint64_t seq, uint64_t misses_now
     {
         g_mv_arm_pending = false;
         g_mv_arm_misses = misses_now;
-        flog("/data/gta6-worker.txt", "mvview: inline misses at arming %llu (seq %llu)\n", (unsigned long long)misses_now,
+        flog("/data/ps5-worker.txt", "mvview: inline misses at arming %llu (seq %llu)\n", (unsigned long long)misses_now,
              (unsigned long long)seq);
     }
     /* the calibration capture has the frame to itself while it runs */
@@ -486,7 +486,7 @@ static void mvview_record(VkCommandBuffer cmd, uint64_t seq, uint64_t misses_now
     if (!mv_snapshot(g_mv_rec_words, g_mv_rec_in))
         return;
     for (int i = 0; i < 3; i++)
-        ps5vk_gta6_set_raw_view(g_mv_views[i], g_mv_rec_words[i]);
+        ps5vk_ps5_set_raw_view(g_mv_views[i], g_mv_rec_words[i]);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mv_pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mv_playout, 0, 1, &g_mv_set, 0, nullptr);
     vkCmdDispatch(cmd, MV_W / 8u, MV_H / 8u, 1);
@@ -518,7 +518,7 @@ static void mvview_after_chain(uint64_t seq, bool ran, bool chained, int slot_st
         g_mv_next_seq = seq + MV_SPACING;
         g_mv_fail_run = 0;
         const int left = __atomic_sub_fetch(&g_mv_left, 1, __ATOMIC_ACQ_REL);
-        flog("/data/gta6-worker.txt",
+        flog("/data/ps5-worker.txt",
              "mvview: seq %llu ran -> saving (nonzero %u/4096, %llu ms after recording, misses +%llu since recording, "
              "+%llu since armed; %d to go)\n",
              (unsigned long long)seq, nz, age_ms, (unsigned long long)(misses_now - g_mv_rec_misses),
@@ -536,7 +536,7 @@ static void mvview_after_chain(uint64_t seq, bool ran, bool chained, int slot_st
     /* its block was missed, or the frame went out without a chain: try again on a later frame - but a capture that
      * keeps failing must not cost every frame's generated frames, so 8 in a row cancel it */
     g_mv_lost++;
-    flog("/data/gta6-worker.txt",
+    flog("/data/ps5-worker.txt",
          "mvview: seq %llu LOST (recorded for %llu; chained %d, slot %d, ran %d; %llu ms after recording, misses +%llu "
          "since recording)\n",
          (unsigned long long)seq, (unsigned long long)g_mv_rec_seq, (int)chained, slot_state, (int)ran, age_ms,
@@ -544,7 +544,7 @@ static void mvview_after_chain(uint64_t seq, bool ran, bool chained, int slot_st
     if (++g_mv_fail_run >= 8)
     {
         __atomic_store_n(&g_mv_left, 0, __ATOMIC_RELEASE);
-        flog("/data/gta6-worker.txt", "mvview: capture cancelled after 8 lost in a row (%llu saved)\n",
+        flog("/data/ps5-worker.txt", "mvview: capture cancelled after 8 lost in a row (%llu saved)\n",
              (unsigned long long)g_mv_saved);
     }
     __atomic_store_n(&g_mv_state, MV_IDLE, __ATOMIC_RELEASE);

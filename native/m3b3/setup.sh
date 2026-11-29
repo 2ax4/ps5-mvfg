@@ -53,14 +53,14 @@ fi
 #      only pays once two chains can be in flight (or the chain runs inside the game's own DCB).
 G6_RING3=${G6_RING3:-0}
 # 2b6. G6_INLINE=1 (with G6_MULTIGEN=1): the chain runs INSIDE THE GAME'S DCB (loop_label_inline.inc, the driver's
-#      ps5vk_gta6_build_inline, HANDOFF item 42); it needs the 3-frame ring too.
+#      ps5vk_ps5_build_inline, HANDOFF item 42); it needs the 3-frame ring too.
 G6_INLINE=${G6_INLINE:-0}
 if [ "$G6_MULTIGEN" = 1 ] && { [ "$G6_RING3" = 1 ] || [ "$G6_INLINE" = 1 ]; }; then
   python3 "$M3/patch_lsfg_ring3.py"
 fi
 # 2b7. G6_MVVIEW=1 (with G6_INLINE=1): the motion-vector view (mvview.inc, HANDOFF item 45) - hooks the game's upscaler
-#      apply for its texture descriptors and, on /data/gta6-mv-capture, saves its motion/depth/luma read through them.
-#      Needs the driver with ps5vk_gta6_set_raw_view (patch_driver_gta6rawview.py).
+#      apply for its texture descriptors and, on /data/ps5-mv-capture, saves its motion/depth/luma read through them.
+#      Needs the driver with ps5vk_ps5_set_raw_view (patch_driver_ps5rawview.py).
 G6_MVVIEW=${G6_MVVIEW:-0}
 # 2b8. G6_MVFG=1: motion-vector frame generation (mvfg.inc, mvfg.comp -> mvfg_spv.h, HANDOFF item 51); it uses
 #      mvview's upscaler hook and raw views, so it turns G6_MVVIEW on; the backend gets Advance/FrameView/OutputView.

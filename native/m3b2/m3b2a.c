@@ -42,7 +42,7 @@
 #define VA_DATA 0xe7c7000u
 #define VA_EBOOT_END 0xe7c8000u
 #define THREAD_ENTRY_OFF 0x200u
-#define MARKER_PATH "/data/gta6-m3b2-ran.txt"
+#define MARKER_PATH "/data/ps5-m3b2-ran.txt"
 #define MARKER_MSG "M3b2a fresh exec memory works\n"
 #define ALLOC_SIZE 0x1000u /* one page is plenty for the 92-byte marker blob */
 

@@ -22,7 +22,7 @@ Built and tested against one title so far (PPSA38500). Moving to another game me
 
 - **The hooks' addresses** - the display-buffer registration hook and its code cave (`native/m2r/m2inj.c`), the
   flip hook (`native/m3b3/m3b3c.c`), the upscaler call the motion vectors and depth are read from
-  (`native/m3b3/mvview.inc`), the world-wait stub and the code fingerprint (`native/one/gta6fg.c`,
+  (`native/m3b3/mvview.inc`), the world-wait stub and the code fingerprint (`native/one/ps5fg.c`,
   `native/one/fingerprint.h` from `native/tools/eboot_fingerprint.py`), and the title ID.
 - **The motion-vector frame generation's calibration** (`native/m3b3/mvfg.comp`): the motion-vector convention and
   scale, the depth model (reversed-Z, near/far), and the fixed HUD rectangles.
@@ -54,11 +54,11 @@ To add one:
    `python tester-package/tools/send_payload.py <ip> fwprobe.elf`), launch the game when the notification says so,
    and wait for the `fwprobe: done` notification (~2 min). It writes nothing into the game. It reports the firmware,
    the game check, the allocator slot at the hook's arm moment, and where the memory functions are, in
-   `/data/gta6-fwprobe-<date>-<time>.txt` (one per run; `/data/gta6-fwprobe.txt` = the latest).
+   `/data/ps5-fwprobe-<date>-<time>.txt` (one per run; `/data/ps5-fwprobe.txt` = the latest).
 3. Run it a second time: it ends with a row for `fw_profiles.h`, and sets the allocator fallback only if both runs
    saw the same address (otherwise `0`, always safe).
 4. If the game check fails (a different backport), the probe saves the checked bytes to
-   `/data/gta6-fwprobe-regions.txt`. `native/tools/fp_solve.c` finds the patch that makes them match `FP_HASH`, and a
+   `/data/ps5-fwprobe-regions.txt`. `native/tools/fp_solve.c` finds the patch that makes them match `FP_HASH`, and a
    match proves everything else is identical (that is how "PSSR off" was found). Apply it, then probe again for
    PASS and the fallback upscaler.
 5. Paste the row (`tested = 0`), run a session, then set `tested = 1`.

@@ -1,13 +1,13 @@
-"""One-time console setup for the gta6-fg tester builds, over the console's FTP server:
-  - copies YOUR Lossless.dll (Lossless Scaling 3.2.2.0, from your Steam copy) to /data/gta6-lsfg/Lossless.dll
+"""One-time console setup for the ps5-fg tester builds, over the console's FTP server:
+  - copies YOUR Lossless.dll (Lossless Scaling 3.2.2.0, from your Steam copy) to /data/ps5-lsfg/Lossless.dll
     (checked here first: other versions are refused - the payload checks it again),
-  - sets the settings the 40->120 build expects (folders in /data): gta6-fg-mvfg (its own motion-vector frame
-    generation; without it the 120 build runs Lossless Scaling), gta6-fg-nosuspend (a driver speed switch),
-    gta6-fg-flow75 (Lossless Scaling's quality setting). The 30->60 build ignores them.
+  - sets the settings the 40->120 build expects (folders in /data): ps5-fg-mvfg (its own motion-vector frame
+    generation; without it the 120 build runs Lossless Scaling), ps5-fg-nosuspend (a driver speed switch),
+    ps5-fg-flow75 (Lossless Scaling's quality setting). The 30->60 build ignores them.
 
 usage: python setup_console.py <console-ip> <path to Lossless.dll> [--port 2121]
        python setup_console.py <console-ip> --flags list | set NAME | clear NAME
-       python setup_console.py <console-ip> --uninstall     (removes /data/gta6-* : the DLL, settings and logs)
+       python setup_console.py <console-ip> --uninstall     (removes /data/ps5-* : the DLL, settings and logs)
 """
 import ftplib, io, sys
 
@@ -42,11 +42,11 @@ def data_entries(f):
 
 if args[1] == "--flags":
     f = connect()
-    present = sorted(n for t, n in data_entries(f) if t == "d" and n.startswith("gta6-fg-"))
+    present = sorted(n for t, n in data_entries(f) if t == "d" and n.startswith("ps5-fg-"))
     if len(args) < 3 or args[2] == "list":
         print("settings:", " ".join(p[8:] for p in present) or "(none)")
     elif args[2] in ("set", "clear") and len(args) > 3:
-        name = "gta6-fg-" + args[3]
+        name = "ps5-fg-" + args[3]
         if args[2] == "set":
             print(name + ": already set" if name in present else f.sendcmd("MKD /data/" + name))
         else:
@@ -59,7 +59,7 @@ if args[1] == "--flags":
 if args[1] == "--uninstall":
     f = connect()
     for t, n in data_entries(f):
-        if not n.startswith("gta6-"):
+        if not n.startswith("ps5-"):
             continue
         path = "/data/" + n
         if t == "d":
@@ -88,12 +88,12 @@ if len(dll) != DLL_SIZE or fnv(dll) != DLL_FNV:
 print("Lossless.dll: Lossless Scaling 3.2.2.0 - OK")
 f = connect()
 names = [n for t, n in data_entries(f)]
-if "gta6-lsfg" not in names:
-    f.sendcmd("MKD /data/gta6-lsfg")
-f.storbinary("STOR /data/gta6-lsfg/Lossless.dll", io.BytesIO(dll))
-print("copied to /data/gta6-lsfg/Lossless.dll")
+if "ps5-lsfg" not in names:
+    f.sendcmd("MKD /data/ps5-lsfg")
+f.storbinary("STOR /data/ps5-lsfg/Lossless.dll", io.BytesIO(dll))
+print("copied to /data/ps5-lsfg/Lossless.dll")
 for fl in FLAGS:
-    n = "gta6-fg-" + fl
+    n = "ps5-fg-" + fl
     print(n + ": already set" if n in names else (f.sendcmd("MKD /data/" + n), n + ": set")[1])
 f.quit()
 print("done - see README.md for how to start it")

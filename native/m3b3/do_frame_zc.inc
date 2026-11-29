@@ -1,7 +1,7 @@
 /* do_frame_zc.inc - spliced into loop_label.inc in place of the copying do_frame (splice script:
  * the Python block in the zero-copy step). The frame step with two paths:
  *
- * ZERO-COPY (patch_lsfg_zerocopy.py + the driver's ps5vk_gta6_memory_at, set up in module_start):
+ * ZERO-COPY (patch_lsfg_zerocopy.py + the driver's ps5vk_ps5_memory_at, set up in module_start):
  *   LSFG's frames[p] is our real-frame display buffer of pair p (our_bufs[2p+1]) and its output target
  *   p our generated one (our_bufs[2p]); frame `count` uses pair p = count & 1. Per frame: ONE copy
  *   (the game's frame into real p, non-temporal stores, nothing to flush after), the chain generates
@@ -22,7 +22,7 @@ static uint64_t g_copy_ns = 0;
 
 extern "C" void ps5vk_flush_cpu_cache_nofence(const void *address, size_t bytes);
 /* the driver's borrowed-memory entry point (patch_driver_memory_at.py) */
-extern "C" VkResult ps5vk_gta6_memory_at(VkDevice device, void *address, uint64_t bytes, VkDeviceMemory *out);
+extern "C" VkResult ps5vk_ps5_memory_at(VkDevice device, void *address, uint64_t bytes, VkDeviceMemory *out);
 
 static void note_flip(int32_t index)
 {
@@ -252,7 +252,7 @@ static void do_frame(const label_slot &f, int mode)
         g_total_max = total;
     g_total_acc += total;
     if (g_flips <= 60)
-        flog("/data/gta6-timing.txt",
+        flog("/data/ps5-timing.txt",
              "frame %llu label %u mode %d made %d zc %d: guard+copyin %llu us, chain %llu us, present %llu us, "
              "real_rc %d, guard_waits %llu\n",
              (unsigned long long)g_flips, f.label, mode, made ? 1 : 0, g_zero_copy ? 1 : 0,

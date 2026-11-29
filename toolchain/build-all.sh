@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the in-game module (40->120, motion-vector frame generation) and the one-file tester payload with the local
-# toolchain (toolchain/setup.sh first; PS5SX2=<checkout> in the environment). Output: native/one/gta6-fg-tester.elf.
+# toolchain (toolchain/setup.sh first; PS5SX2=<checkout> in the environment). Output: native/one/ps5-fg-tester.elf.
 set -euo pipefail
 TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/native/m3b3"
 (

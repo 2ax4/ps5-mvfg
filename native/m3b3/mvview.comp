@@ -1,7 +1,7 @@
 #version 450
 // mvview.comp - the game motion-vector view (2026-11-28, AI-assisted; mvview.inc, HANDOFF item 45).
 // Reads the game's own render targets through the game's own image descriptors (the module installs them with
-// ps5vk_gta6_set_raw_view on the three dummy views bound here): motion vectors (RG16F), depth (R32F, HTILE) and the
+// ps5vk_ps5_set_raw_view on the three dummy views bound here): motion vectors (RG16F), depth (R32F, HTILE) and the
 // pre-upscale colour (RGBA16F), all 2560x1440. Writes every 2nd texel of each as (mv.x, mv.y, depth, luma) floats
 // into a linear 1280x720 buffer the CPU saves to /data; native/tools/fetch_mvview.py draws them.
 #extension GL_EXT_samplerless_texture_functions : require

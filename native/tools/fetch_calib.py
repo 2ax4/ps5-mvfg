@@ -1,9 +1,9 @@
 """MVFG phase 1 (MVFG-DESIGN.md, HANDOFF item 48): fetch the calibration capture (mvcalib.inc) and work out the game's
 motion-vector convention from it.
 
-Fetches /data/gta6-cal-index.txt and the files it lists - per slot i (the chain recorded for frame seq_i):
-  gta6-cal-mv-i-seq.bin     2560x1440 x (uint32 half2 motion, uint32 float depth), exact
-  gta6-cal-frame-i-seq.raw  frame seq_i as shown, 3840x2176 RGBA8 in 64KB_R_X tiles
+Fetches /data/ps5-cal-index.txt and the files it lists - per slot i (the chain recorded for frame seq_i):
+  ps5-cal-mv-i-seq.bin     2560x1440 x (uint32 half2 motion, uint32 float depth), exact
+  ps5-cal-frame-i-seq.raw  frame seq_i as shown, 3840x2176 RGBA8 in 64KB_R_X tiles
 into native/m3b3/runs/calib-<stamp>/ (kept: phase 2's prototype works on them), then tests, by backward-warping the
 previous final frame onto the next one with the vectors (F_cur(p) ~ F_prev(p + s * m(p / 1.5))):
   - the pairing: the slot's vectors belong to frame seq_i + 1 (expected: the chain runs at the next flip) or seq_i;
@@ -45,10 +45,10 @@ if not a.dir:
     f.login()
     f.set_pasv(True)
     idx = io.BytesIO()
-    f.retrbinary("RETR /data/gta6-cal-index.txt", idx.write)
+    f.retrbinary("RETR /data/ps5-cal-index.txt", idx.write)
     open(os.path.join(out, "index.txt"), "wb").write(idx.getvalue())
     for m in re.finditer(r"^(\d+) seq (\d+) ", idx.getvalue().decode(errors="replace"), re.M):
-        for name in (f"gta6-cal-mv-{m.group(1)}-{m.group(2)}.bin", f"gta6-cal-frame-{m.group(1)}-{m.group(2)}.raw"):
+        for name in (f"ps5-cal-mv-{m.group(1)}-{m.group(2)}.bin", f"ps5-cal-frame-{m.group(1)}-{m.group(2)}.raw"):
             with open(os.path.join(out, name), "wb") as fh:
                 f.retrbinary("RETR /data/" + name, fh.write)
             print("fetched", name)
@@ -88,12 +88,12 @@ INDEX = ((ys >> 7)[:, None] * (W4 // 128) * 65536 + (xs >> 7)[None, :] * 65536 +
 
 frames, mvs, depths = {}, {}, {}
 for s in slots:
-    raw = open(os.path.join(out, f"gta6-cal-frame-{s['i']}-{s['seq']}.raw"), "rb").read()
+    raw = open(os.path.join(out, f"ps5-cal-frame-{s['i']}-{s['seq']}.raw"), "rb").read()
     img = np.frombuffer(raw, dtype=np.uint32)[INDEX].view(np.uint8).reshape(H4, W4, 4)[..., :3]
     frames[s["seq"]] = img
     Image.fromarray(np.ascontiguousarray(img)).resize((W4 // 2, H4 // 2), Image.LANCZOS).save(
         os.path.join(out, f"frame-{s['i']}-{s['seq']}.png"))
-    mv = np.frombuffer(open(os.path.join(out, f"gta6-cal-mv-{s['i']}-{s['seq']}.bin"), "rb").read(),
+    mv = np.frombuffer(open(os.path.join(out, f"ps5-cal-mv-{s['i']}-{s['seq']}.bin"), "rb").read(),
                        dtype=np.uint32).reshape(HR, WR, 2)
     mvs[s["seq"]] = np.frombuffer(mv[..., 0].tobytes(), dtype=np.float16).astype(np.float32).reshape(HR, WR, 2)
     depths[s["seq"]] = mv[..., 1].copy().view(np.float32)

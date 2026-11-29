@@ -45,7 +45,7 @@
 #define VA_DATA 0xe7c7000u
 #define VA_EBOOT_END 0xe7c8000u
 #define THREAD_ENTRY_OFF 0x200u
-#define MARKER_PATH "/data/gta6-m3b2b-ran.txt"
+#define MARKER_PATH "/data/ps5-m3b2b-ran.txt"
 #define MARKER_MSG "M3b2b: marker written by the loaded PIE\n"
 
 /* --- minimal ELF64 definitions (little-endian x86_64, as built by build-testpie.sh) --- */

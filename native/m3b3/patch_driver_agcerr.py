@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Patch the ps5vk driver's queue-lost sites to write the failing call + rc fd-level to
-/data/gta6-lsfg-agc.txt (Mesa's log does not reach the console klog inside the game, so the
+/data/ps5-lsfg-agc.txt (Mesa's log does not reach the console klog inside the game, so the
 lost reason is otherwise invisible). Anchors must match exactly once."""
 import os
 import sys
@@ -16,7 +16,7 @@ HELPER = '''
  * reach the console klog inside the title, so vk_queue_set_lost's message is invisible. */
 static void ps5vk_queue_dbg(const char *what, unsigned value)
 {
-   int fd = open("/data/gta6-lsfg-agc.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+   int fd = open("/data/ps5-lsfg-agc.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
    if (fd >= 0) {
       (void)!write(fd, what, strlen(what));
       (void)!write(fd, " 0x", 3);
@@ -71,4 +71,4 @@ sub('''      result = sceAgcSuspendPoint();
       }''')
 
 open(path, "w").write(text)
-print("patched ps5vk_queue.c: queue-lost sites write fd-level to /data/gta6-lsfg-agc.txt")
+print("patched ps5vk_queue.c: queue-lost sites write fd-level to /data/ps5-lsfg-agc.txt")

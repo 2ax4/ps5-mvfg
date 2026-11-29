@@ -2,7 +2,7 @@
  * HANDOFF item 51). Included by loop_label_inline.inc after mvview.inc (it uses mvview's upscaler hook, its
  * descriptor snapshot mv_snapshot and its two dummy views for the game's motion and depth).
  *
- * /data/gta6-fg-mvfg (live) switches the chain from LSFG to this generator; removing it switches back (LSFG's
+ * /data/ps5-fg-mvfg (live) switches the chain from LSFG to this generator; removing it switches back (LSFG's
  * history restarts). Everything else stays: the inline block, the frame ring, the output images the present thread
  * shows, the pacing. Per block j (recorded at frame j's publish, run at frame j+1's flip - item 50's command-buffer
  * ring keeps its tables and push constants alive until then):
@@ -29,11 +29,11 @@ struct fg_push
     float t0, t1, t;
     uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
 };
-/* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame; /data/gta6-fg-nohudmask turns it off */
+/* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame; /data/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
- * (mvfg_detect_hdr); /data/gta6-fg-hdr and /data/gta6-fg-sdr force it either way. LSFG's passes do not know the
+ * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
  * layout: with HDR output only the motion-vector generator shows a correct picture. */
 static volatile bool g_fg_hdr = false;
 static int g_fg_hdr_votes = 0;
@@ -67,14 +67,14 @@ static int mvfg_detect_hdr(void)
 /* menus (HANDOFF item 53): the game does not call its upscaler there, so the motion stays the last world frame's.
  * FG_STALE_RUN blocks in a row without a new apply call -> the snapshot is tagged STALE and the generated frames are the
  * nearer real frame. Two, not one: a single block without a call may be timing (the call landing a block late).
- * /data/gta6-fg-nostale turns it off. */
+ * /data/ps5-fg-nostale turns it off. */
 #define FG_STALE_RUN 2u
 static volatile bool g_fg_stale_on = true;
 static uint64_t g_fg_calls_seen = 0, g_fg_stale_blocks = 0, g_fg_call_hist[4] = {};
 static uint32_t g_fg_zero_run = 0;
 /* camera cuts (HANDOFF item 55): a real frame for which the game reset its upscaler's history (mvview's g_mv_cuts) is
  * tagged CUT; the frames generated between it and the frame before are the nearer real frame (the motion across a cut
- * is meaningless). /data/gta6-fg-nocut turns it off. */
+ * is meaningless). /data/ps5-fg-nocut turns it off. */
 static volatile bool g_fg_cut_on = true;
 static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 
@@ -220,7 +220,7 @@ struct fg_writer
 
 static void mvfg_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/gta6-worker.txt";
+    const char *const L = "/data/ps5-worker.txt";
     if (!g_mv_ready || !g_backend)
     {
         flog(L, "mvfg: needs mvview's hook (ready %d) and the backend\n", (int)g_mv_ready);
@@ -365,7 +365,7 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
                 sets = sets && g_fg_set_resolve[r][g][target];
             }
     g_fg_ready = sets;
-    flog(L, "mvfg: descriptor sets -> %s; %s (mkdir /data/gta6-fg-mvfg to switch from LSFG)\n", sets ? "ok" : "FAILED",
+    flog(L, "mvfg: descriptor sets -> %s; %s (mkdir /data/ps5-fg-mvfg to switch from LSFG)\n", sets ? "ok" : "FAILED",
          sets ? "READY" : "not available");
 }
 
@@ -373,20 +373,20 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
 static void mvfg_poll(void)
 {
     struct stat st;
-    const bool mask = stat("/data/gta6-fg-nohudmask", &st) != 0;
+    const bool mask = stat("/data/ps5-fg-nohudmask", &st) != 0;
     if (mask != g_fg_hud_mask)
     {
         g_fg_hud_mask = mask;
-        flog("/data/gta6-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
+        flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame" : "interpolated like the rest");
     }
     {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
-        if (stat("/data/gta6-fg-hdr", &st) == 0)
-            hdr = true, how = "forced by /data/gta6-fg-hdr";
-        else if (stat("/data/gta6-fg-sdr", &st) == 0)
-            hdr = false, how = "forced by /data/gta6-fg-sdr";
+        if (stat("/data/ps5-fg-hdr", &st) == 0)
+            hdr = true, how = "forced by /data/ps5-fg-hdr";
+        else if (stat("/data/ps5-fg-sdr", &st) == 0)
+            hdr = false, how = "forced by /data/ps5-fg-sdr";
         else
         {
             /* three polls in a row must agree before it changes (a black or a white screen says nothing) */
@@ -399,26 +399,26 @@ static void mvfg_poll(void)
         if (hdr != g_fg_hdr)
         {
             g_fg_hdr = hdr;
-            flog("/data/gta6-worker.txt", "live: mvfg display buffers are %s (%s)\n",
+            flog("/data/ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
                  hdr ? "10-bit (HDR output): unpacked in the resolve pass" : "8-bit (SDR output)", how);
         }
     }
-    const bool stale_on = stat("/data/gta6-fg-nostale", &st) != 0;
+    const bool stale_on = stat("/data/ps5-fg-nostale", &st) != 0;
     if (stale_on != g_fg_stale_on)
     {
         g_fg_stale_on = stale_on;
-        flog("/data/gta6-worker.txt", "live: mvfg without new motion (menus) %s\n",
+        flog("/data/ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
              stale_on ? "shows the nearer real frame" : "warps with the old motion");
     }
-    const bool cut_on = stat("/data/gta6-fg-nocut", &st) != 0;
+    const bool cut_on = stat("/data/ps5-fg-nocut", &st) != 0;
     if (cut_on != g_fg_cut_on)
     {
         g_fg_cut_on = cut_on;
-        flog("/data/gta6-worker.txt", "live: mvfg camera cuts %s\n",
+        flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
     /* with 10-bit buffers LSFG's picture is garbage, so HDR output selects this generator by itself */
-    const bool want = g_fg_ready && (stat("/data/gta6-fg-mvfg", &st) == 0 || g_fg_hdr);
+    const bool want = g_fg_ready && (stat("/data/ps5-fg-mvfg", &st) == 0 || g_fg_hdr);
     if (want == g_fg_on)
         return;
     g_fg_on = want;
@@ -426,7 +426,7 @@ static void mvfg_poll(void)
     g_fg_last_seq = ~0ull;
     if (!want && g_backend)
         g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
-    flog("/data/gta6-worker.txt", "live: %s\n",
+    flog("/data/ps5-worker.txt", "live: %s\n",
          want ? "MOTION-VECTOR frame generation (mvfg)" : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 }
 
@@ -449,8 +449,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         g_fg_last_seq = ~0ull;
         return false;
     }
-    ps5vk_gta6_set_raw_view(g_mv_views[0], words[0]);
-    ps5vk_gta6_set_raw_view(g_mv_views[1], words[1]);
+    ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
+    ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
     if (gens < 1 || gens > 2)
         gens = 1;
     fg_push pc = {};

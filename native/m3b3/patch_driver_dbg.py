@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch the ps5vk driver source with [dbg] step markers through the compute-compile path.
 Every marker goes to stderr (unbuffered) + fflush, so it survives a hard SIGSEGV and lands in
-the game's redirected stderr -> /data/gta6-lsfg-stdout.txt. Each anchor must match exactly once.
+the game's redirected stderr -> /data/ps5-lsfg-stdout.txt. Each anchor must match exactly once.
 """
 import os
 import sys

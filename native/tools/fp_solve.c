@@ -4,7 +4,7 @@
  * Shapes: a k-byte prefix overwrite (rest = the original stub bytes, or 0xcc / 0x90 / 0x00 padding):
  *   xor eax,eax; ret | mov eax,imm32; ret | xor eax,eax; inc eax; ret | mov al,imm8; ret | ret | int3 ...
  * build: gcc -O3 -march=native -o fp_solve fp_solve.c
- * usage: fp_solve gta6-fwprobe-regions.txt f0dbef4206a1328c   (6 hex lines from fwprobe; FP_HASH from fingerprint.h)
+ * usage: fp_solve ps5-fwprobe-regions.txt f0dbef4206a1328c   (6 hex lines from fwprobe; FP_HASH from fingerprint.h)
  * Assumes regions 1, 2, 4, 5, 6 match the build FP_HASH was made from: a MATCH proves that and gives region 3. */
 #include <stdint.h>
 #include <stdio.h>
@@ -16,7 +16,7 @@ static uint8_t R[6][0x1000]; static int L[6];
 static uint64_t fwd(uint64_t h, const uint8_t *b, int n) { for (int i = 0; i < n; i++) h = (h ^ b[i]) * P; return h; }
 static uint64_t back(uint64_t h, const uint8_t *b, int n, uint64_t pi) { for (int i = n - 1; i >= 0; i--) h = (h * pi) ^ b[i]; return h; }
 int main(int argc, char **argv) {
-    if (argc != 3) { fprintf(stderr, "usage: fp_solve <gta6-fwprobe-regions.txt> <expected FP_HASH hex>\n"); return 2; }
+    if (argc != 3) { fprintf(stderr, "usage: fp_solve <ps5-fwprobe-regions.txt> <expected FP_HASH hex>\n"); return 2; }
     FILE *f = fopen(argv[1], "r"); char line[16384];
     if (!f) { perror(argv[1]); return 2; }
     for (int r = 0; r < 6 && fgets(line, sizeof line, f); r++) { int n = 0; for (char *p = line; p[0] && p[1] && p[0] != '\n'; p += 2) { unsigned v; sscanf(p, "%2x", &v); R[r][n++] = (uint8_t)v; } L[r] = n; }

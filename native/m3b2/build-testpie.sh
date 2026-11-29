@@ -6,7 +6,7 @@ LLVM_BIN=${LLVM_BIN:-$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin}
 export PATH=$LLVM_BIN:$PATH
 export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-B=/tmp/gta6-testpie; rm -rf "$B"; mkdir -p "$B"
+B=/tmp/ps5-testpie; rm -rf "$B"; mkdir -p "$B"
 
 "$LLVM_BIN/clang" --target=x86_64-unknown-none-elf -O2 -fPIC -ffreestanding -fno-builtin -fno-stack-protector \
   -fno-asynchronous-unwind-tables -fno-unwind-tables -I"$HERE" -c "$HERE/testpie.c" -o "$B/testpie.o"

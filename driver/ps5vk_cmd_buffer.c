@@ -51,7 +51,7 @@ ps5vk_cmd_buffer_error(struct ps5vk_cmd_buffer *cmd_buffer, VkResult result,
       if ((size_t)n > sizeof(msg) - 2)
          n = (int)sizeof(msg) - 2;
       msg[n] = '\n';
-      int fd = open("/data/gta6-lsfg-agc.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+      int fd = open("/data/ps5-lsfg-agc.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
       if (fd >= 0) {
          (void)!write(fd, msg, (size_t)n + 1);
          close(fd);

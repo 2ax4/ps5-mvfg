@@ -12,7 +12,7 @@ M2="$(cd "$HERE/../m3b2" && pwd)"
 M2R="$(cd "$HERE/../m2r" && pwd)"  # reg_shared.h (the reghook's struct: pre-allocated module region)
 
 # 0. which build: G6_ZEROCOPY=1 = the zero-copy build (not validated) with the driver that has
-#    ps5vk_gta6_memory_at (~/drv-203/ps5vk-133r57b-dbg-zc); default = item 15's display-paced
+#    ps5vk_ps5_memory_at (~/drv-203/ps5vk-133r57b-dbg-zc); default = item 15's display-paced
 #    build with the plain debug driver (~/drv-203/ps5vk-133r57b-dbg). VK= overrides either.
 export G6_ZEROCOPY=${G6_ZEROCOPY:-0}
 # the driver archives: the owner's local drv-203 if present, else the repo's vendored copy (driver/prebuilt; BUILD.md).
@@ -33,7 +33,7 @@ bash "$HERE/build-lsfg.sh" > /dev/null
 cp /tmp/g6mod/lsfg/mod-native.elf "$HERE/vk.bin"
 (cd "$HERE" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
 
-# 2b. embed the player's Lossless.dll (written to /data/gta6-lsfg/ by the payload before loading the module)
+# 2b. embed the player's Lossless.dll (written to /data/ps5-lsfg/ by the payload before loading the module)
 cp "${LOSSLESS_DLL:-$HERE/../../Lossless.dll}" "$HERE/lossless.bin"  # your copy: the repo root, or LOSSLESS_DLL
 (cd "$HERE" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o lossless_blob.o lossless.bin)
 

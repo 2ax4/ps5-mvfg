@@ -56,7 +56,7 @@ def qw(vals):
 
 lines = []
 for i, seq in enumerate((100, 101, 102)):
-    open(os.path.join(out, f"gta6-cal-frame-{i}-{seq}.raw"), "wb").write(tile(frame(seq)))
+    open(os.path.join(out, f"ps5-cal-frame-{i}-{seq}.raw"), "wb").write(tile(frame(seq)))
     nxt = seq + 1
     if nxt in shifts:  # H1: slot seq holds frame seq+1's vectors: cur = nxt, prev = seq
         ddx = (shifts[nxt][0] - shifts[seq][0]) / 1.5
@@ -69,7 +69,7 @@ for i, seq in enumerate((100, 101, 102)):
     packed = np.zeros((HR, WR, 2), dtype=np.uint32)
     packed[..., 0] = m.view(np.uint32).reshape(HR, WR)
     packed[..., 1] = d.view(np.uint32)
-    open(os.path.join(out, f"gta6-cal-mv-{i}-{seq}.bin"), "wb").write(packed.tobytes())
+    open(os.path.join(out, f"ps5-cal-mv-{i}-{seq}.bin"), "wb").write(packed.tobytes())
     fl = lambda n: [0, 0, 0, 0, 25.0, 0, 0.05, 10000, 0.57, 0, 0.1 * (n % 3), -0.1 * (n % 2), 0, 0]
     lines.append(f"{i} seq {seq} ran 1 | motion 0 0 0 0 0 0 0 0 | depth 0 0 0 0 0 0 0 0 | flip {seq} calls {seq} tsc 1 "
                  f"in+0x28..0x5f {qw(fl(seq))} | flip {seq + 1} calls {seq + 1} tsc 2 in+0x28..0x5f {qw(fl(seq + 1))}")

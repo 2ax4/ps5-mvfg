@@ -30,7 +30,7 @@
 /* [dbg] step marker: fd-level append to /data (no stdio: the title's dup2 is refused) */
 static void ps5vk_dbg(const char *what)
 {
-   int fd = open("/data/gta6-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+   int fd = open("/data/ps5-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
    if (fd >= 0) {
       (void)!write(fd, what, strlen(what));
       (void)!write(fd, "\n", 1);
@@ -440,7 +440,7 @@ ps5vk_dispatch(struct ps5vk_cmd_buffer *cmd_buffer, uint32_t groupCountX, uint32
       static bool dumped = false;
       if (!dumped) {
          dumped = true;
-         int fd = open("/data/gta6-isa.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+         int fd = open("/data/ps5-isa.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
          if (fd >= 0) {
             char msg[128];
             int n = snprintf(msg, sizeof(msg), "pipeline %p code address %#llx local %ux%ux%u\n",
@@ -460,7 +460,7 @@ ps5vk_dispatch(struct ps5vk_cmd_buffer *cmd_buffer, uint32_t groupCountX, uint32
       }
    }
    /* the game bring-up (M3d isa-all): every pipeline's first dispatch -> its RSRC words, shape
-    * and complete ISA appended to /data/gta6-isa-all.txt (the module truncates it per run). */
+    * and complete ISA appended to /data/ps5-isa-all.txt (the module truncates it per run). */
    {
       static const void *isa_seen[256];
       static unsigned isa_seen_count = 0;
@@ -472,7 +472,7 @@ ps5vk_dispatch(struct ps5vk_cmd_buffer *cmd_buffer, uint32_t groupCountX, uint32
          }
       if (!known && isa_seen_count < 256) {
          isa_seen[isa_seen_count++] = (const void *)pipeline;
-         int fd = open("/data/gta6-isa-all.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+         int fd = open("/data/ps5-isa-all.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
          if (fd >= 0) {
             char line[256];
             int n = snprintf(line, sizeof(line),

@@ -4,7 +4,7 @@
 Backend::Create fails with VK_ERROR_OUT_OF_DEVICE_MEMORY on the first host-visible 4K image, even with
 wide memory on. The driver's reason code goes to vk_errorf (no visible sink in the game). This adds a
 fd-level log of each ps5vk_AllocateMemory: the requested size, the ceiling, wide-memory flag,
-sceKernelGetDirectMemorySize(), and the mapping result -> /data/gta6-devmem.txt (first 24 calls).
+sceKernelGetDirectMemorySize(), and the mapping result -> /data/ps5-devmem.txt (first 24 calls).
 
 Idempotent. Run in WSL:  python3 -I patch_driver_devmemlog.py ~/ps5hb-vk120/driver/ps5vk_memory.c
 """
@@ -31,7 +31,7 @@ inject = anchor + (
     "            (unsigned long long)pAllocateInfo->allocationSize, (unsigned long long)bytes,\n"
     "            (unsigned long long)ceiling, (int)ps5vk_wide_memory(),\n"
     "            (long long)sceKernelGetDirectMemorySize(), (unsigned)result, memory->direct.address);\n"
-    "         int fd = open(\"/data/gta6-devmem.txt\", O_WRONLY | O_CREAT | O_APPEND, 0777);\n"
+    "         int fd = open(\"/data/ps5-devmem.txt\", O_WRONLY | O_CREAT | O_APPEND, 0777);\n"
     "         if (fd >= 0) { (void)!write(fd, b, (size_t)n); close(fd); }\n"
     "      }\n"
     "   }\n")
@@ -45,4 +45,4 @@ if "#include <fcntl.h>" not in text:
     text = "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n" + text
 
 open(path, "w").write(text)
-print(f"patched {path}: ps5vk_AllocateMemory logs to /data/gta6-devmem.txt")
+print(f"patched {path}: ps5vk_AllocateMemory logs to /data/ps5-devmem.txt")

@@ -1,7 +1,7 @@
 /* mvcalib.inc - the game motion-vector CALIBRATION capture (MVFG-DESIGN.md phase 1, HANDOFF item 48; 2026-11-28,
  * AI-assisted). Included by mvview.inc (G6_MVVIEW=1).
  *
- * `mkdir /data/gta6-mv-calib` -> CAL_N consecutive frames, each with:
+ * `mkdir /data/ps5-mv-calib` -> CAL_N consecutive frames, each with:
  *   - the game's motion vectors + depth at FULL resolution (2560x1440, exact: half2 bits + float bits = 8 B/texel),
  *     copied by one dispatch in that frame's inline chain (mvcalib.comp) into its own slot;
  *   - the final 4K frame the present thread shows for it (the frame ring image, 64KB_R_X tiled RGBA8), memcpy'd;
@@ -66,7 +66,7 @@ static void mvview_on_flip(uint64_t n)
 /* the pipeline and sets, at module start (cheap); the buffers come with the first arm */
 static void cal_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/gta6-worker.txt";
+    const char *const L = "/data/ps5-worker.txt";
     g_cal_device = device;
     g_cal_allocator = allocator;
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -124,14 +124,14 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
     }
     if (r != VK_SUCCESS)
         g_cal_pipeline = VK_NULL_HANDLE;
-    flog(L, "mvcalib: pipeline + %d sets -> %d (mkdir /data/gta6-mv-calib for %d consecutive frames)\n", CAL_N, (int)r,
+    flog(L, "mvcalib: pipeline + %d sets -> %d (mkdir /data/ps5-mv-calib for %d consecutive frames)\n", CAL_N, (int)r,
          CAL_N);
 }
 
 /* the buffers: CAL_N motion/depth slots (GPU-written) + CAL_N final-frame slots (CPU-written), from the pool */
 static bool cal_alloc(void)
 {
-    const char *const L = "/data/gta6-worker.txt";
+    const char *const L = "/data/ps5-worker.txt";
     g_cal_alloc_tried = true;
     const uint64_t t0 = tsc();
     for (int i = 0; i < CAL_N; i++)
@@ -205,7 +205,7 @@ static void cal_reset_sequence(void)
 static void cal_poll(void)
 {
     struct stat st;
-    const bool want = stat("/data/gta6-mv-calib", &st) == 0;
+    const bool want = stat("/data/ps5-mv-calib", &st) == 0;
     if (want && !g_cal_flag_seen && g_mv_ready && g_cal_pipeline &&
         __atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE) == CAL_OFF)
     {
@@ -213,13 +213,13 @@ static void cal_poll(void)
             g_cal_alloc_ok = cal_alloc();
         if (g_cal_alloc_ok)
         {
-            int fd = open("/data/gta6-cal-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            int fd = open("/data/ps5-cal-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
             g_cal_attempts = 0;
             cal_reset_sequence();
             __atomic_store_n(&g_cal_state, CAL_ARMED, __ATOMIC_RELEASE);
-            flog("/data/gta6-worker.txt", "mvcalib: armed (%d consecutive frames)\n", CAL_N);
+            flog("/data/ps5-worker.txt", "mvcalib: armed (%d consecutive frames)\n", CAL_N);
         }
     }
     g_cal_flag_seen = want;
@@ -233,7 +233,7 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
         return;
     if (c > 0 && seq != g_cal_seq[c - 1] + 1)
     {
-        flog("/data/gta6-worker.txt", "mvcalib: sequence broken at seq %llu (slot %u had %llu) - starting over\n",
+        flog("/data/ps5-worker.txt", "mvcalib: sequence broken at seq %llu (slot %u had %llu) - starting over\n",
              (unsigned long long)seq, c - 1, (unsigned long long)g_cal_seq[c - 1]);
         cal_reset_sequence();
         c = 0;
@@ -242,8 +242,8 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
     uint64_t in[22];
     if (!mv_snapshot(words, in))
         return;
-    ps5vk_gta6_set_raw_view(g_mv_views[0], words[0]);
-    ps5vk_gta6_set_raw_view(g_mv_views[1], words[1]);
+    ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
+    ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_playout, 0, 1, &g_cal_sets[c], 0, nullptr);
     vkCmdDispatch(cmd, CAL_W / 8u, CAL_H / 8u, 1);
@@ -306,13 +306,13 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
     }
     if (empty_mask)
     {
-        flog("/data/gta6-worker.txt", "mvcalib: slots 0x%x came back ALL ZERO although their chains ran\n", empty_mask);
+        flog("/data/ps5-worker.txt", "mvcalib: slots 0x%x came back ALL ZERO although their chains ran\n", empty_mask);
         ok = false;
     }
     g_cal_attempts++;
     if (ok)
     {
-        flog("/data/gta6-worker.txt", "mvcalib: frames %llu..%llu complete (try %llu) - saving\n",
+        flog("/data/ps5-worker.txt", "mvcalib: frames %llu..%llu complete (try %llu) - saving\n",
              (unsigned long long)g_cal_seq[0], (unsigned long long)g_cal_seq[CAL_N - 1],
              (unsigned long long)g_cal_attempts);
         __atomic_store_n(&g_cal_state, CAL_SAVING, __ATOMIC_RELEASE);
@@ -323,7 +323,7 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
     for (uint32_t i = 0; i < CAL_N && n < (int)sizeof(why) - 24; i++)
         n += snprintf(why + n, sizeof(why) - (size_t)n, " %llu:h%dr%d", (unsigned long long)g_cal_seq[i],
                       (int)g_cal_have[i], (int)g_cal_ran[i]);
-    flog("/data/gta6-worker.txt", "mvcalib: try %llu incomplete (%s) - %s\n", (unsigned long long)g_cal_attempts, why,
+    flog("/data/ps5-worker.txt", "mvcalib: try %llu incomplete (%s) - %s\n", (unsigned long long)g_cal_attempts, why,
          g_cal_attempts >= CAL_TRIES ? "giving up" : "again");
     cal_reset_sequence();
     __atomic_store_n(&g_cal_state, g_cal_attempts >= CAL_TRIES ? CAL_OFF : CAL_ARMED, __ATOMIC_RELEASE);
@@ -355,9 +355,9 @@ static void cal_save(void)
     {
         ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES); /* the GPU wrote it; its lines were clean */
         char path[96];
-        snprintf(path, sizeof(path), "/data/gta6-cal-mv-%d-%llu.bin", i, (unsigned long long)g_cal_seq[i]);
+        snprintf(path, sizeof(path), "/data/ps5-cal-mv-%d-%llu.bin", i, (unsigned long long)g_cal_seq[i]);
         cal_write_file(path, g_cal_mv[i], CAL_MV_BYTES);
-        snprintf(path, sizeof(path), "/data/gta6-cal-frame-%d-%llu.raw", i, (unsigned long long)g_cal_seq[i]);
+        snprintf(path, sizeof(path), "/data/ps5-cal-frame-%d-%llu.raw", i, (unsigned long long)g_cal_seq[i]);
         cal_write_file(path, g_cal_frame[i], (size_t)g_buf_bytes);
         char line[1600];
         int n = snprintf(line, sizeof(line), "%d seq %llu ran %d | motion", i, (unsigned long long)g_cal_seq[i],
@@ -375,9 +375,9 @@ static void cal_save(void)
             for (int q = 5; q < 12; q++)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, " %016llx", (unsigned long long)f.in[q]);
         }
-        flog("/data/gta6-cal-index.txt", "%s\n", line);
+        flog("/data/ps5-cal-index.txt", "%s\n", line);
     }
-    flog("/data/gta6-worker.txt", "mvcalib: saved %d frames in %llu ms\n", CAL_N,
+    flog("/data/ps5-worker.txt", "mvcalib: saved %d frames in %llu ms\n", CAL_N,
          (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     __atomic_store_n(&g_cal_state, CAL_OFF, __ATOMIC_RELEASE);
 }

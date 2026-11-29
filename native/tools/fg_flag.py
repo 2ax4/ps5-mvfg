@@ -1,4 +1,4 @@
-"""Set or clear one of the module's live flag directories on the console (/data/gta6-fg-<name>), or list them.
+"""Set or clear one of the module's live flag directories on the console (/data/ps5-fg-<name>), or list them.
 The module polls them twice a second (loop_label_inline.inc poll_live_switches): onecmd (item 50: back to one command
 buffer), hidegens, gens0, gens1, gate, nosuspend, nobarrier, flow75/flow100 (read at start only), off (fg_toggle.py).
 usage: python -I fg_flag.py set NAME | clear NAME | list [--host <console-ip>]
@@ -19,11 +19,11 @@ f.login()
 f.set_pasv(True)
 lines = []
 f.retrlines("LIST /data", lines.append)
-present = sorted(l.split()[-1] for l in lines if l.strip() and l.split()[-1].startswith("gta6-fg-") and l.startswith("d"))
+present = sorted(l.split()[-1] for l in lines if l.strip() and l.split()[-1].startswith("ps5-fg-") and l.startswith("d"))
 if args[0] == "list":
-    print("flags:", " ".join(p[len("gta6-fg-"):] for p in present) or "(none)")
+    print("flags:", " ".join(p[len("ps5-fg-"):] for p in present) or "(none)")
 else:
-    name = "gta6-fg-" + args[1]
+    name = "ps5-fg-" + args[1]
     if args[0] == "set":
         print(f"{name}: already set" if name in present else f.sendcmd("MKD /data/" + name))
     else:

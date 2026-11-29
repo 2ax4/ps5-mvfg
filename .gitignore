@@ -62,3 +62,8 @@ __pycache__/
 /MVFG-DESIGN.md
 /GTA-VI-60fps.md
 /CLAUDE.md
+
+# local-only working files (never publish)
+/GTA VI.rar
+/tester-diag-package/
+*.pre-gta6rename

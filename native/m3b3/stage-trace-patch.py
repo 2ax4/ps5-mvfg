@@ -5,7 +5,7 @@
 
 the game bring-up (M3c): the title process refuses dup2, so the compiler's
 debug_stage trace (env-gated, printf to stderr) is unreachable inside the game.
-This patch makes debug_stage append its label to /data/gta6-lsfg-dbg.txt with
+This patch makes debug_stage append its label to /data/ps5-lsfg-dbg.txt with
 open/write/close as well -- fd-level writes work everywhere in the title's
 process (the loader's own marker files prove it), which localises a compiler
 crash to one of the existing stage labels (import-spirv-begin/end,
@@ -28,7 +28,7 @@ new_fn = """static void debug_stage(const char* label) {
     /* the game bring-up: fd-level trace into /data (the title's stderr is
      * unreachable -- its process refuses dup2), so a compiler crash is
      * localised to a stage in one run without any env var. */
-    int fd = open("/data/gta6-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+    int fd = open("/data/ps5-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd >= 0) {
         (void)!write(fd, label, strlen(label));
         (void)!write(fd, "\\n", 1);
@@ -50,4 +50,4 @@ if text.count(old_inc) != 1:
 text = text.replace(old_fn, new_fn)
 text = text.replace(old_inc, old_inc + "#include <fcntl.h>\n#include <unistd.h>\n")
 path.write_text(text)
-print(f"stage-trace: {path} now appends stage labels to /data/gta6-lsfg-dbg.txt")
+print(f"stage-trace: {path} now appends stage labels to /data/ps5-lsfg-dbg.txt")

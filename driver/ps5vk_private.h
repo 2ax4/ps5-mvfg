@@ -200,7 +200,7 @@ ps5vk_direct_mapping_create(struct ps5vk_direct_mapping *mapping, size_t bytes, 
 void
 ps5vk_direct_mapping_destroy(struct ps5vk_direct_mapping *mapping);
 /* the game 13.00: hand the driver a pre-mapped pool to bump-allocate device memory from. */
-void ps5vk_gta6_set_pool(void *base, uint64_t bytes);
+void ps5vk_ps5_set_pool(void *base, uint64_t bytes);
 
 /* Evicts the CPU cache lines of a range: before the GPU reads what the CPU
  * wrote, and before the CPU reads what the GPU wrote. */

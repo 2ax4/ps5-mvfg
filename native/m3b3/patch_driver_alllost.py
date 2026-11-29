@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Instrument EVERY vk_queue_set_lost(...) call site in the ps5vk driver: the line before
-each call writes "LOST <file>:<line>" fd-level to /data/gta6-lsfg-agc.txt. Whatever sets the
+each call writes "LOST <file>:<line>" fd-level to /data/ps5-lsfg-agc.txt. Whatever sets the
 frame loop's DEVICE_LOST will name itself."""
 import os
 import re
@@ -17,7 +17,7 @@ HELPER = '''
  * unreachable inside the title). */
 static void ps5vk_lost_dbg(const char *file, int line)
 {
-   int fd = open("/data/gta6-lsfg-agc.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+   int fd = open("/data/ps5-lsfg-agc.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
    if (fd >= 0) {
       char msg[96];
       int n = snprintf(msg, sizeof(msg), "LOST %s:%d\\n", file, line);

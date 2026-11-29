@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """patch_lsfg_zerocopy.py - the game M3d zero-copy: LSFG's two frame images and two output images can
-live IN our registered display buffers (memory from the driver's ps5vk_gta6_memory_at, handed over
+live IN our registered display buffers (memory from the driver's ps5vk_ps5_memory_at, handed over
 in lsfg::g_bind_frames / g_bind_outputs before Backend::Create):
   - frames[i] bound to the real-frame buffer of pair i: the module's copy-in writes the game's frame
     straight into what it then flips (no second copy of the real frame);

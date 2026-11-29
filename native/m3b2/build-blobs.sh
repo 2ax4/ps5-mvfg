@@ -7,7 +7,7 @@ LLVM_BIN=${LLVM_BIN:-$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin}
 export PATH=$LLVM_BIN:$PATH
 export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-B=/tmp/gta6-m3b2; rm -rf "$B"; mkdir -p "$B"
+B=/tmp/ps5-m3b2; rm -rf "$B"; mkdir -p "$B"
 
 blob() { # <src.c> <ld> <array-name> <placeholder-hex-le-or-none> <out.h>
   local src=$1 ld=$2 name=$3 ph=$4 out=$5

@@ -2,15 +2,15 @@
  *
  * It never writes into the game, never stops it and installs nothing: every access to the game is an mdbg read.
  * The only files it writes are its own, in /data: the logs above (collect_logs.py picks them up) and
- * gta6-fwprobe-history.txt (the allocator address per run, so a second run can tell whether it is stable), and,
- * when the game check fails, gta6-fwprobe-regions.txt (the checked code bytes, for native/tools/fp_solve.c).
+ * ps5-fwprobe-history.txt (the allocator address per run, so a second run can tell whether it is stable), and,
+ * when the game check fails, ps5-fwprobe-regions.txt (the checked code bytes, for native/tools/fp_solve.c).
  * It works on any firmware - also one fw_profiles.h has no row for - and ends with a row to paste there.
  *
  * Standalone: no PC needed. Close the game, run fwprobe.elf from your payload manager (or send it to port 9021),
  * launch the game within 5 minutes when the notification says so, and wait for the "fwprobe: done" notification
  * (about 4 minutes after the launch: load your save into the world meanwhile). The game runs normally; nothing is added to it. Results stay on the console:
- *   /data/gta6-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
- *   /data/gta6-fwprobe.txt                a copy of the latest run
+ *   /data/ps5-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
+ *   /data/ps5-fwprobe.txt                a copy of the latest run
  * (stdout too, for send_payload.py / a loader that shows output).
  *
  * What it answers:
@@ -55,9 +55,9 @@
 #define VA_OBJ_FALLBACK 0xb3d2db0u     /* the fallback upscaler (13.00: PSSR stubbed off by the backport) */
 #define VA_VT_FALLBACK 0xa34c4e0u      /* its vtable */
 #define VA_PSSR_STUB 0x8f67550u        /* the PSSR availability check's PLT stub (fingerprinted) */
-#define LOG_PATH "/data/gta6-fwprobe.txt" /* the latest run */
-#define REGIONS_PATH "/data/gta6-fwprobe-regions.txt" /* the fingerprinted bytes, one hex line per region */
-#define HISTORY_PATH "/data/gta6-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
+#define LOG_PATH "/data/ps5-fwprobe.txt" /* the latest run */
+#define REGIONS_PATH "/data/ps5-fwprobe-regions.txt" /* the fingerprinted bytes, one hex line per region */
+#define HISTORY_PATH "/data/ps5-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 300 /* from the payload menu to the game by hand */
 #define WATCH_S 240 /* long enough to load a save into the world: the upscaler is chosen for world rendering */
@@ -88,7 +88,7 @@ static void notify(const char *fmt, ...) {
     (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
 
-static char g_run_path[96]; /* /data/gta6-fwprobe-<date>-<time>.txt */
+static char g_run_path[96]; /* /data/ps5-fwprobe-<date>-<time>.txt */
 static void append(const char *path, const char *line) {
     const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd >= 0) {
@@ -390,7 +390,7 @@ int main(void) {
         const time_t t = time(NULL);
         struct tm tm;
         localtime_r(&t, &tm);
-        snprintf(g_run_path, sizeof(g_run_path), "/data/gta6-fwprobe-%04d%02d%02d-%02d%02d%02d.txt",
+        snprintf(g_run_path, sizeof(g_run_path), "/data/ps5-fwprobe-%04d%02d%02d-%02d%02d%02d.txt",
                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     }
     out("fwprobe: read-only firmware probe for the game frame generation (writes nothing into the game)\n");

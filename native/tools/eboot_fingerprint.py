@@ -25,7 +25,7 @@ REGIONS = [
     (0x62eae60, 0x800, "the upscaler's apply (mvview's hook, the world wait)"),
 ]
 # the cave m2inj and m3b3c write into: past the text's file end, the zero-filled rest of its last page (m4b measured
-# it all zero) - checked separately as "one repeated byte", like gta6fg.c's stub gap check
+# it all zero) - checked separately as "one repeated byte", like ps5fg.c's stub gap check
 CAVE = (0x8f6a000, 0x2000)
 
 data = open(a.elf, "rb").read()

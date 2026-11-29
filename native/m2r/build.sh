@@ -7,7 +7,7 @@ export PATH=$LLVM_BIN:$PATH
 export LLVM_CONFIG=$LLVM_BIN/llvm-config
 export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-B=/tmp/gta6-m2r; rm -rf "$B"; mkdir -p "$B"
+B=/tmp/ps5-m2r; rm -rf "$B"; mkdir -p "$B"
 
 "$LLVM_BIN/clang" --target=x86_64-unknown-none-elf -O2 -fPIC -ffreestanding -fno-builtin -fno-stack-protector \
   -fno-jump-tables -mno-red-zone -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -25,7 +25,7 @@ import hashlib, sys
 b = open(sys.argv[1], 'rb').read()
 ph = (0x5a5a4d52425a5a5a).to_bytes(8, 'little')
 assert b.count(ph) >= 1, f"placeholder x{b.count(ph)} (need >=1)"
-# native/one's world-wait stub goes at cave + 0xf80 (gta6fg.c VA_STUB): the blob must end before it
+# native/one's world-wait stub goes at cave + 0xf80 (ps5fg.c VA_STUB): the blob must end before it
 assert len(b) <= 0xf80, f"reghook blob is {len(b)} bytes, over the 0xf80 the cave leaves before the stub"
 # the sources this blob was built from (line endings normalised); native/one/build.sh refuses a stale blob
 src = hashlib.sha256(b"".join(open(p, 'rb').read().replace(b"\r", b"") for p in sys.argv[3:5])).hexdigest()[:16]
