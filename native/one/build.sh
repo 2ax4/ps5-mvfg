@@ -3,7 +3,7 @@
 #   default (VARIANT=120): gta6-fg.elf, 40->120 - the module the last m3b3 mvfg build left in m3b3/vk.bin
 #     (G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1 build-m3b3c.sh; motion-vector frame generation, LSFG by flag)
 #   VARIANT=60: gta6-fg-60.elf, 30->60 with Lossless Scaling only - the exact module of the proven m3b3c.elf
-#     9ee710a7 (HANDOFF item 38; vk.bin 8377191b, extracted to one/v60/vk.bin), run with the game at 30 (no 40 fps patch)
+#     9ee710a7 (HANDOFF item 38; vk.bin 6d88f290 = 8377191b with its one game-name log string patched to the same length, extracted to one/v60/vk.bin), run with the game at 30 (no 40 fps patch)
 #   TESTER=1 (either variant): <name>-tester.elf for other consoles - no Lossless.dll inside (the player copies their own
 #     Lossless Scaling 3.2.2.0 Lossless.dll to /data/gta6-lsfg; checked before anything else). All builds check the
 #     game's code fingerprint (fingerprint.h) before the launch hook writes anything (HANDOFF item 57).
@@ -64,7 +64,7 @@ fi
 if [ "$VARIANT" = 60 ]; then
   sum=$(sha256sum "$HERE/v60/vk.bin" | cut -c1-8)
   # (a module taken from a tester payload is the scrubbed copy, so its hash is not the pinned one)
-  [ "$sum" = 8377191b ] || [ -n "${MODULE_FROM:-}" ] || { echo "v60/vk.bin is $sum, not the 30->60 module 8377191b"; exit 1; }
+  [ "$sum" = 6d88f290 ] || [ -n "${MODULE_FROM:-}" ] || { echo "v60/vk.bin is $sum, not the 30->60 module 6d88f290"; exit 1; }
   (cd "$HERE/v60" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$HERE/v60/vk.bin"; VKO="$HERE/v60/vk_blob.o"; OUT=gta6-fg-60.elf; DEFS=-DONE_60=1
 elif [ "$VARIANT" = 120 ]; then
