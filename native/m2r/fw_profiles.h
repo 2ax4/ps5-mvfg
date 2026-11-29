@@ -32,9 +32,10 @@ static const struct fw_profile FW_PROFILES[] = {
     /* 13.00's library address does not apply, the rest is 13.00's recipe (which its comments say behaves "exactly
      * like 11.40" under the backport shim). fwprobe on a PS5 Pro, 11.60 (2026-11-29, 2 runs): the allocator slot is
      * already resolved when m2inj arms (0x8003146c0 both runs), so no fallback is needed; 0x800299610 is mapped but
-     * none of the memory functions. Blocker there: that console's backport leaves the PSSR check unpatched, the
-     * game picks another upscaler (eboot+0xb3d2b70, vtable +0xa34c440) instead of the fallback the frame generation
-     * reads (+0xb3d2db0), and the game check fails on the same code. Code cave empty without VI-Patch. */
+     * none of the memory functions. That console's backport leaves the PSSR check (0x8f67550) alone, so the game
+     * picks another upscaler (eboot+0xb3d2b70) instead of the fallback the frame generation reads (+0xb3d2db0), and
+     * the game check fails. fp_solve on its dumped bytes: the 13.00 backport writes 31 c0 c3 there and every other
+     * checked byte is identical - so the "PSSR off" patch in patches/PPSA38500.xml makes 11.60 match 13.00. */
     {0x11600000u, "11.60", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
