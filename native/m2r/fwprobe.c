@@ -7,7 +7,7 @@
  *
  * Standalone: no PC needed. Close the game, run fwprobe.elf from your payload manager (or send it to port 9021),
  * launch the game within 5 minutes when the notification says so, and wait for the "fwprobe: done" notification
- * (about 2 minutes after the launch). The game runs normally; nothing is added to it. Results stay on the console:
+ * (about 4 minutes after the launch: load your save into the world meanwhile). The game runs normally; nothing is added to it. Results stay on the console:
  *   /data/gta6-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
  *   /data/gta6-fwprobe.txt                a copy of the latest run
  * (stdout too, for send_payload.py / a loader that shows output).
@@ -49,11 +49,16 @@
 #define VA_SF_STUB 0x8f69210u  /* m3b3c.c */
 #define VA_SF_GOT 0xa3eb6c0u
 #define ALLOC2_13_00 UINT64_C(0x800299610)
+/* the upscaler the frame generation reads its motion vectors from (native/m3b3/mvview.inc) */
+#define VA_ACTIVE_UPSCALER 0xb3d2138u  /* pointer to the upscaler the game uses */
+#define VA_OBJ_FALLBACK 0xb3d2db0u     /* the fallback upscaler (13.00: PSSR stubbed off by the backport) */
+#define VA_VT_FALLBACK 0xa34c4e0u      /* its vtable */
+#define VA_PSSR_STUB 0x8f67550u        /* the PSSR availability check's PLT stub (fingerprinted) */
 #define LOG_PATH "/data/gta6-fwprobe.txt" /* the latest run */
 #define HISTORY_PATH "/data/gta6-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 300 /* from the payload menu to the game by hand */
-#define WATCH_S 90
+#define WATCH_S 240 /* long enough to load a save into the world: the upscaler is chosen for world rendering */
 
 typedef struct app_info {
     uint32_t app_id;
@@ -374,7 +379,24 @@ int main(void) {
     out("[2] game check (the one payload's, before it writes anything):\n");
     const int gc = game_check(pid, base);
     out("  -> %s\n", gc ? "PASS: this is the build the addresses are for" : "FAIL: the payload would stop here");
-    notify("fwprobe: game detected, game check %s.\nKeep playing - about %d s left.", gc ? "PASS" : "FAIL", WATCH_S);
+    notify("fwprobe: game detected, game check %s.\nLoad your save into the world - about %d s left.", gc ? "PASS" : "FAIL", WATCH_S);
+    {
+        uint8_t st[16];
+        uint64_t tgt = 0;
+        rd(pid, base + VA_PSSR_STUB, st, 16);
+        if (st[0] == 0xff && st[1] == 0x25) {
+            int32_t d;
+            memcpy(&d, st + 2, 4);
+            const uintptr_t slot = base + VA_PSSR_STUB + 6 + (intptr_t)d;
+            rd(pid, slot, &tgt, 8);
+            out("  PSSR check: an UNPATCHED import stub -> GOT %#lx = %#lx (%s): the game asks the system whether PSSR "
+                "is available\n", (unsigned long)slot, (unsigned long)tgt,
+                !tgt ? "empty" : (tgt >= base && tgt < base + REG_VA_EBOOT_END) ? "not linked yet" : "a system library");
+        } else {
+            out("  PSSR check: patched (first bytes %02x %02x %02x %02x), as the 13.00 backport does\n", st[0], st[1],
+                st[2], st[3]);
+        }
+    }
     out("  RegisterBuffers2 stub -> its GOT: %s; SetFlip stub -> its GOT: %s\n",
         stub_ok(pid, base, VA_REG_STUB, VA_REG_GOT) ? "ok" : "MISMATCH",
         stub_ok(pid, base, VA_SF_STUB, VA_SF_GOT) ? "ok" : "MISMATCH");
@@ -405,8 +427,29 @@ int main(void) {
         slot_kind(v_arm, base));
     uint64_t last = v_arm;
     int changes = 0;
+    uint64_t up_last = UINT64_C(-1);
+    int up_fallback = 0, up_other = 0;
+    long t_up = 0;
     const long tw = now_ms();
     while (now_ms() - tw < WATCH_S * 1000L && proc_alive(pid)) {
+        if (now_ms() - t_up >= 1000) { /* [6] the active upscaler, once a second */
+            t_up = now_ms();
+            uint64_t up = 0, vp = 0;
+            if (rd(pid, base + VA_ACTIVE_UPSCALER, &up, 8) == 0) {
+                if (up)
+                    (void)rd(pid, up, &vp, 8);
+                if (up != up_last) {
+                    out("  [6] +%ld ms: active upscaler %#lx (%s, vtable %#lx%s)\n", now_ms() - t_arm, (unsigned long)up,
+                        !up ? "none yet" : up == base + VA_OBJ_FALLBACK ? "the FALLBACK, as on 13.00" : "NOT the fallback",
+                        (unsigned long)vp, vp == base + VA_VT_FALLBACK ? " = the fallback's" : "");
+                    up_last = up;
+                }
+                if (up && up == base + VA_OBJ_FALLBACK)
+                    up_fallback++;
+                else if (up)
+                    up_other++;
+            }
+        }
         uint64_t v = 0;
         if (rd(pid, base + REG_VA_GOT2, &v, 8) == 0 && v != last) {
             const char *n = sym_name(v);
@@ -430,6 +473,11 @@ int main(void) {
     out("SUMMARY\n");
     out("  firmware row: %s\n", p ? p->name : "none");
     out("  game check: %s\n", gc ? "PASS" : "FAIL");
+    out("  upscaler: %s\n", up_fallback && !up_other ? "the fallback (where frame generation reads motion vectors): OK"
+                             : up_other && !up_fallback
+                                 ? "NOT the fallback (PSSR?): frame generation's motion vectors and world wait need it"
+                             : up_other ? "switched between the fallback and another one"
+                                        : "never set during the watch (stay in the game longer next time)");
     if (!lazy_arm)
         out("  slot resolved at arm: m2inj arms hook2 with it directly (no fallback is ever used)\n");
     else if (p && p->alloc2_fallback)
@@ -489,8 +537,9 @@ int main(void) {
             "session works)\n");
     }
     out("results: %s (and %s)\nfwprobe: done\n", g_run_path, LOG_PATH);
-    notify("fwprobe: done.\nfirmware %s, game check %s, allocator slot %s.\nSaved %s",
+    notify("fwprobe: done.\nfirmware %s, game check %s, upscaler %s, allocator slot %s.\nSaved %s",
            p ? p->name : "UNKNOWN", gc ? "PASS" : "FAIL",
+           up_fallback && !up_other ? "fallback (OK)" : up_other ? "NOT fallback" : "not seen",
            !lazy_arm ? "linked at start" : (last && !(last >= base && last < base + REG_VA_EBOOT_END)) ? "linked later"
                                                                                                     : "never linked",
            g_run_path);

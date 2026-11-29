@@ -29,8 +29,11 @@ struct fw_profile {
 static const struct fw_profile FW_PROFILES[] = {
     /* the author's console: PS5 Pro, 13.00, backport shim - the values the original code had */
     {0x13000000u, "13.00", 1, UINT64_C(0x800299610), 4, 12, 0},
-    /* same game build and backport; 13.00's library address does not apply, the rest is 13.00's recipe (which its
-     * comments say behaves "exactly like 11.40" under the backport shim) */
+    /* 13.00's library address does not apply, the rest is 13.00's recipe (which its comments say behaves "exactly
+     * like 11.40" under the backport shim). fwprobe on a PS5 Pro, 11.60 (2026-11-29, 2 runs): the allocator slot is
+     * already resolved when m2inj arms (0x8003146c0 both runs), so no fallback is needed; 0x800299610 is mapped but
+     * none of the memory functions. The game check FAILED there (code cave not empty, PSSR check unpatched by that
+     * console's backport) - open, see the PR. */
     {0x11600000u, "11.60", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
