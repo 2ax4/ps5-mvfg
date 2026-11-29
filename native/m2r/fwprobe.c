@@ -1,12 +1,16 @@
 /* fwprobe.c - READ-ONLY firmware probe: what a new row in fw_profiles.h needs to know, measured on the console.
  *
  * It never writes into the game, never stops it and installs nothing: every access to the game is an mdbg read.
- * The only files it writes are its own, in /data: the log gta6-fwprobe.txt (collect_logs.py picks it up) and
+ * The only files it writes are its own, in /data: the logs above (collect_logs.py picks them up) and
  * gta6-fwprobe-history.txt (the allocator address per run, so a second run can tell whether it is stable).
  * It works on any firmware - also one fw_profiles.h has no row for - and ends with a row to paste there.
  *
- * Owner flow: close the game, send fwprobe.elf (port 9021), launch the game within 2 minutes, wait for "fwprobe: done"
- * (about 2 minutes after the launch). The game runs normally; nothing is added to it.
+ * Standalone: no PC needed. Close the game, run fwprobe.elf from your payload manager (or send it to port 9021),
+ * launch the game within 5 minutes when the notification says so, and wait for the "fwprobe: done" notification
+ * (about 2 minutes after the launch). The game runs normally; nothing is added to it. Results stay on the console:
+ *   /data/gta6-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
+ *   /data/gta6-fwprobe.txt                a copy of the latest run
+ * (stdout too, for send_payload.py / a loader that shows output).
  *
  * What it answers:
  *   1. the firmware as the payloads see it (kernel_get_fw_version) and the fw_profiles.h row it selects;
@@ -45,10 +49,10 @@
 #define VA_SF_STUB 0x8f69210u  /* m3b3c.c */
 #define VA_SF_GOT 0xa3eb6c0u
 #define ALLOC2_13_00 UINT64_C(0x800299610)
-#define LOG_PATH "/data/gta6-fwprobe.txt"
+#define LOG_PATH "/data/gta6-fwprobe.txt" /* the latest run */
 #define HISTORY_PATH "/data/gta6-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
 #define POLL_MS 30
-#define WAIT_LAUNCH_S 120
+#define WAIT_LAUNCH_S 300 /* from the payload menu to the game by hand */
 #define WATCH_S 90
 
 typedef struct app_info {
@@ -60,6 +64,31 @@ typedef struct app_info {
 } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
+/* on-screen notification (ps5-payload-sdk samples/hello_world) */
+typedef struct notify_request {
+    char useless1[45];
+    char message[3075];
+} notify_request_t;
+int sceKernelSendNotificationRequest(int, notify_request_t *, size_t, int);
+static void notify(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void notify(const char *fmt, ...) {
+    notify_request_t req;
+    memset(&req, 0, sizeof(req));
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(req.message, sizeof(req.message), fmt, ap);
+    va_end(ap);
+    (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+}
+
+static char g_run_path[96]; /* /data/gta6-fwprobe-<date>-<time>.txt */
+static void append(const char *path, const char *line) {
+    const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd >= 0) {
+        (void)write(fd, line, strlen(line));
+        close(fd);
+    }
+}
 static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void out(const char *fmt, ...) {
     char line[1024];
@@ -70,11 +99,9 @@ static void out(const char *fmt, ...) {
     fputs(line, stdout);
     fflush(stdout);
     klog_printf("fwprobe: %s", line);
-    const int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
-    if (fd >= 0) {
-        (void)write(fd, line, strlen(line));
-        close(fd);
-    }
+    append(LOG_PATH, line);
+    if (g_run_path[0])
+        append(g_run_path, line);
 }
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
@@ -240,6 +267,13 @@ static const char *sym_name(uint64_t a) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);
+    {
+        const time_t t = time(NULL);
+        struct tm tm;
+        localtime_r(&t, &tm);
+        snprintf(g_run_path, sizeof(g_run_path), "/data/gta6-fwprobe-%04d%02d%02d-%02d%02d%02d.txt",
+                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    }
     out("fwprobe: read-only firmware probe for the game frame generation (writes nothing into the game)\n");
     raise_rights();
 
@@ -251,11 +285,13 @@ int main(void) {
         p && !p->tested ? " (untested)" : "");
 
     if (find_game() > 0) {
-        out("the game is already running: close it, send this again, then launch it (the arm-time reading needs the "
+        out("the game is already running: close it, run this again, then launch it (the arm-time reading needs the "
             "launch). Nothing done.\nfwprobe: done\n");
+        notify("fwprobe: the game is already running.\nClose it, run fwprobe again, then launch the game.");
         return 1;
     }
     out("close the game if it is open, then launch it now (waiting up to %d s)...\n", WAIT_LAUNCH_S);
+    notify("fwprobe (read-only) is ready.\nLaunch the game now (within %d minutes).", WAIT_LAUNCH_S / 60);
 
     /* wait for the launch and for the moment m2inj would arm: RegisterBuffers2's GOT linked */
     pid_t pid = 0;
@@ -274,6 +310,7 @@ int main(void) {
         }
         if (!proc_alive(pid)) {
             out("the game process ended before it linked\nfwprobe: done\n");
+            notify("fwprobe: the game closed before it started. Nothing measured.");
             return 1;
         }
         base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
@@ -288,6 +325,7 @@ int main(void) {
     if (!t_arm) {
         out("%s within %d s\nfwprobe: done\n", pid ? "the game never linked RegisterBuffers2" : "no the game launch",
             WAIT_LAUNCH_S);
+        notify("fwprobe: %s. Run it again.", pid ? "the game did not finish starting" : "the game was not launched in time");
         return 1;
     }
     out("game pid %d, eboot base %#lx; RegisterBuffers2 linked %ld ms after the process appeared (= m2inj's arm "
@@ -301,6 +339,7 @@ int main(void) {
     out("[2] game check (the one payload's, before it writes anything):\n");
     const int gc = game_check(pid, base);
     out("  -> %s\n", gc ? "PASS: this is the build the addresses are for" : "FAIL: the payload would stop here");
+    notify("fwprobe: game detected, game check %s.\nKeep playing - about %d s left.", gc ? "PASS" : "FAIL", WATCH_S);
     out("  RegisterBuffers2 stub -> its GOT: %s; SetFlip stub -> its GOT: %s\n",
         stub_ok(pid, base, VA_REG_STUB, VA_REG_GOT) ? "ok" : "MISMATCH",
         stub_ok(pid, base, VA_SF_STUB, VA_SF_GOT) ? "ok" : "MISMATCH");
@@ -414,6 +453,11 @@ int main(void) {
         out("  (4, 12, 0 = 13.00's buffers / memory type / no early region, copied: set tested = 1 only after a full "
             "session works)\n");
     }
-    out("fwprobe: done\n");
+    out("results: %s (and %s)\nfwprobe: done\n", g_run_path, LOG_PATH);
+    notify("fwprobe: done.\nfirmware %s, game check %s, allocator slot %s.\nSaved %s",
+           p ? p->name : "UNKNOWN", gc ? "PASS" : "FAIL",
+           !lazy_arm ? "linked at start" : (last && !(last >= base && last < base + REG_VA_EBOOT_END)) ? "linked later"
+                                                                                                    : "never linked",
+           g_run_path);
     return 0;
 }

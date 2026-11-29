@@ -44,9 +44,11 @@ Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_pro
 To add one:
 
 1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
-2. On the console: close the game, send `fwprobe.elf` (`python tester-package/tools/send_payload.py <ip> fwprobe.elf`),
-   launch the game, wait for `fwprobe: done`. It writes nothing into the game. It reports the firmware, the game
-   check, the allocator slot at the hook's arm moment, and where the memory functions are.
+2. On the console, no PC needed: close the game, run `fwprobe.elf` from your payload manager (or
+   `python tester-package/tools/send_payload.py <ip> fwprobe.elf`), launch the game when the notification says so,
+   and wait for the `fwprobe: done` notification (~2 min). It writes nothing into the game. It reports the firmware,
+   the game check, the allocator slot at the hook's arm moment, and where the memory functions are, in
+   `/data/gta6-fwprobe-<date>-<time>.txt` (one per run; `/data/gta6-fwprobe.txt` = the latest).
 3. Run it a second time: it ends with a row for `fw_profiles.h`, and sets the allocator fallback only if both runs
    saw the same address (otherwise `0`, always safe).
 4. Paste the row (`tested = 0`), run a session, then set `tested = 1`.
