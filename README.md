@@ -41,6 +41,12 @@ Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_pro
 | 13.00 | tested (the original values) |
 | 11.60 | untested: same recipe, without 13.00's hardcoded system-library address |
 
+**11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
+the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in
+`patches/PPSA38500.xml`, or `native/patch/pssroff.elf` (build: `bash native/patch/build.sh`): send it once before
+starting the game. It stays running and patches every launch, like the VI-Patch payload. Both write `31 c0 c3` at
+`eboot+0x8f67550`, which is what the 13.00 backport writes.
+
 To add one:
 
 1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
