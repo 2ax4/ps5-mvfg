@@ -556,14 +556,14 @@ static void inline_counters_append(void)
 #if G6_MVFG
     flog("/data/gta6-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
-         "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu | hdr %s\n",
+         "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu\n",
          g_fg_on ? "ON" : "off (LSFG)", (int)g_fg_ready, (unsigned long long)g_fg_switches,
          (unsigned long long)g_fg_blocks, (unsigned long long)g_fg_gen_blocks, g_fg_stale_on ? "on" : "OFF",
          (unsigned long long)g_fg_stale_blocks, (unsigned long long)g_mv_calls,
          (unsigned long long)g_fg_call_hist[0], (unsigned long long)g_fg_call_hist[1],
          (unsigned long long)g_fg_call_hist[2], (unsigned long long)g_fg_call_hist[3], g_fg_cut_on ? "on" : "OFF",
          (unsigned long long)g_mv_cuts, (unsigned long long)g_mv_cuts_flag, (unsigned long long)g_mv_cuts_fov,
-         (unsigned long long)g_fg_cut_blocks, g_hdr ? "ON (10-bit)" : "off");
+         (unsigned long long)g_fg_cut_blocks);
 #endif
 }
 
@@ -867,13 +867,10 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     if (vkResetCommandBuffer(cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS)
     {
 #if G6_MVFG
-        /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
-         * item 61: in HDR, LSFG's shaders would write 8-bit pixels into a 10-bit display - its path presents real
-         * frames only (has_gens false -> s.gens 0); mvfg packs a 10-bit output and runs as usual. */
-        const bool has_gens = g_fg_on ? mvfg_record(cmd, seq, gens, target)
-                                      : (g_hdr ? false : g_backend->Record(cmd, gens, target));
+        /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images */
+        const bool has_gens = g_fg_on ? mvfg_record(cmd, seq, gens, target) : g_backend->Record(cmd, gens, target);
 #else
-        const bool has_gens = g_hdr ? false : g_backend->Record(cmd, gens, target);
+        const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
 #if G6_MVVIEW
         mvview_record(cmd, seq, g_inline_misses); /* a capture's one dispatch, after the chain, in the same block */

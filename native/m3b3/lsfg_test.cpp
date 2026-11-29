@@ -23,12 +23,6 @@ extern "C" void ps5vk_gta6_set_pool(void *base, uint64_t bytes);
 #define LSFG_W 3840u
 #define LSFG_H 2160u
 #define LSFG_FORMAT VK_FORMAT_R8G8B8A8_UNORM
-/* HDR (HANDOFF item 61): /data/gta6-fg-hdr at bring-up -> the input frames are created 10-bit (A2B10G10R10_UNORM).
- * The game's HDR display buffers are 2_10_10_10, 32 bits per pixel like SDR's 8_8_8_8, so the raw copy-in and
- * copy-out and every size and tiling stay as they are. The output images stay 8-bit RGBA (ps5vk has no 10-bit
- * storage images): mvfg.comp packs the 10-bit pixel into their four bytes. LSFG's own shaders cannot, so in HDR the
- * LSFG path presents real frames only (loop_label_inline.inc). Read once: the frames' format is fixed at creation. */
-static bool g_hdr = false;
 
 static int write_marker(const char *s)
 {
@@ -1831,22 +1825,12 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     flog("/data/gta6-worker.txt", "lsfg: LSFG 3.1 performance shader set\n");
 #endif
     /* global, never freed: the module and its frame loop live for the process */
-    /* item 61: HDR - the frames' format, fixed here for the session */
-    {
-        struct stat hst;
-        g_hdr = stat("/data/gta6-fg-hdr", &hst) == 0;
-        flog("/data/gta6-worker.txt", "hdr: %s\n",
-             g_hdr ? "ON (/data/gta6-fg-hdr): frames 10-bit A2B10G10R10, mvfg packs 10-bit output, LSFG path -> real "
-                     "frames only"
-                   : "off (8-bit frames)");
-    }
-    const VkFormat frame_format = g_hdr ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : LSFG_FORMAT;
     g_backend = new lsfg::Backend();
     /* wide_flow: -1 = auto (probe the driver's storage-image support; ps5vk takes no
      * R8_UNORM storage image, so the flow images go into R32_SFLOAT with the shaders'
      * r8 storage declarations retyped - the port's designed path). 0 forced the R8
      * path and vkCreateImage refused it (VK_ERROR_FORMAT_NOT_SUPPORTED). */
-    bool created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, frame_format, g_flow, error, -1);
+    bool created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
 #if G6_ZEROCOPY
     if (!created && zc_wanted)
     {
@@ -1858,7 +1842,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         zc_wanted = false;
         error.clear();
         g_backend = new lsfg::Backend();
-        created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, frame_format, g_flow, error, -1);
+        created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
     }
 #endif
     if (!created)
