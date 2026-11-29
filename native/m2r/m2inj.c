@@ -246,6 +246,8 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
     uint64_t v2 = 0;
     (void)rd(pid, base + 0xa3eb400u, &v2, 8);
     s.fn_alloc2 = (v2 == 0 || v2 == (uint64_t)(base + 0x8f68c96u)) ? UINT64_C(0x800299610) : v2;
+    out("second allocator: slot holds %#llx -> using %#llx (%s)\n", (unsigned long long)v2,
+        (unsigned long long)s.fn_alloc2, s.fn_alloc2 == v2 ? "its resolved value" : "the 13.00 address: slot not resolved");
     s.fn_mprotect = fmp;
     s.got2 = base + 0xa3eb400u;
     s.hook2_addr = base + VA_CAVE + 0xC00u;
@@ -341,9 +343,13 @@ int main(void) {
     out("module region (pre-allocated early, mem_type %lu): virt %#lx bytes %#lx alloc_rc %#lx map_rc %#lx\n",
         (unsigned long)s.mod_mem_type, (unsigned long)s.mod_region, (unsigned long)s.mod_region_bytes,
         (unsigned long)(uint64_t)s.mod_alloc_rc, (unsigned long)(uint64_t)s.mod_map_rc);
-    out("dms probe: dms %#llx (%lld MiB) avail_rc %#lx avail_size %#llx (%lld MiB) avail_phys %#llx\n",
+    /* sceKernelAvailableDirectMemorySize(start, end, align, &phys, &size): the hooks store the first out value in
+     * avail_size and the second in avail_phys, so the names are swapped - avail_size holds where the largest free run
+     * starts and avail_phys how long it is (it starts right after our buffers and ends at dms). */
+    out("dms probe: dms %#llx (%lld MiB) avail_rc %#lx; largest free run after our buffers: at phys %#llx, %#llx bytes "
+        "(%lld MiB)\n",
         (unsigned long long)s.dms, (long long)(s.dms >> 20), (unsigned long)(uint64_t)s.avail_rc,
-        (unsigned long long)s.avail_size, (long long)(s.avail_size >> 20), (unsigned long long)s.avail_phys);
+        (unsigned long long)s.avail_size, (unsigned long long)s.avail_phys, (long long)(s.avail_phys >> 20));
     out("top placement: top_use %#llx; pool at %#llx phys %#llx\n", (unsigned long long)s.top_use,
         (unsigned long long)s.pool_base, (unsigned long long)s.pool_phys);
     out("second-allocator hook: installed %lu got2 %#lx -> hook2 %#lx (fn %#llx, mprotect %#lx)\n",
