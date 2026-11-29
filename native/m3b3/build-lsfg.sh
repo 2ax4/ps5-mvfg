@@ -10,7 +10,12 @@ CC="$NAT/tooling/prospero-clang18"
 LLD=${LLD:-ld.lld-18}
 OBJCOPY=${OBJCOPY:-llvm-objcopy-18}
 TOOL=${TOOL:-/tmp/g6mod/ps5-native-tool}
-VK=${VK:-$HOME/drv-203/ps5vk-133r57b-dbg}   # instrumented libps5vk (compile-path [dbg] markers) + shipped other archives
+# the driver archives: the owner's locally built drv-203 if present, else the repo's vendored copy (driver/prebuilt).
+# Override VK to point at your own build. (BUILD.md)
+VK_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/driver/prebuilt"
+if [ -z "${VK:-}" ]; then
+  if [ -d "$HOME/drv-203/ps5vk-133r57b-dbg/lib" ]; then VK="$HOME/drv-203/ps5vk-133r57b-dbg"; else VK="$VK_REPO"; fi
+fi
 VULKAN_INC=$HOME/build-328/3rdparty/vulkan/include
 LSFG_DIR=/tmp/lsfg-src
 HERE="/tmp"

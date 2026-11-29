@@ -42,3 +42,8 @@ __pycache__/
 /native/mod/
 # your console address and local paths for the PC tools (native/tools/localcfg.py)
 /native/tools/local.json
+# raw game code bytes for the diagnostic build (regenerate with native/tools/eboot_fingerprint.py)
+/native/one/fingerprint_bytes.h
+# vendored prebuilt driver archives (GPL-3.0) - tracked despite the *.a / *.o rules above
+!/driver/prebuilt/lib/*.a
+!/driver/prebuilt/lib/mesa-util/*.o

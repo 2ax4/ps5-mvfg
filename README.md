@@ -2,13 +2,17 @@
 
 Frame generation injected into a PS5 game on a jailbroken PS5 Pro: 40 -> 120 fps with its own motion-vector frame
 generation (the game's motion vectors and depth, like FSR 3 / DLSS frame generation), and 30 -> 60 with Lossless
-Scaling's frame generation. Private research code.
+Scaling's frame generation. Research code.
 
-- `MVFG-DESIGN.md` - the motion-vector frame generation design.
+**License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
+(`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
+
+- `MVFG-DESIGN.md` - the motion-vector frame generation design; `BUILD.md` - how to build it.
 - `native/one/` - the one-file payload (`build.sh`: `VARIANT=120|60`, `TESTER=1`).
 - `native/m3b3/` - the in-game module (frame generation, `mvfg.comp`) and its loader `m3b3c.c`.
 - `native/m2r/` - the launch-time injector; `native/m3b2/` - the loader's shared structs and in-game blobs.
 - `native/tool/` - ps5-native-tool (the module link step); `native/tools/` - PC-side tools.
+- `driver/` - the PS5 Vulkan driver source (GPL-3.0, Mihawk-99); `driver/prebuilt/` - its prebuilt archives (what the module links).
 - `tester-package/` - the readme and scripts for testers (the payloads themselves are built, not stored).
 
 ## What is tied to the game
@@ -24,6 +28,6 @@ Built and tested against one title so far (PPSA38500). Moving to another game me
 - **Where motion vectors exist at all:** a game without an upscaler that takes them needs another source (or the
   Lossless Scaling path, which needs only the flip hook).
 
-Not tied to the game: the Vulkan driver, the Lossless Scaling port, the frame pacing and the presentation loop.
+Not tied to the game: the Vulkan driver (`driver/`), the Lossless Scaling port, the frame pacing and the presentation loop.
 
 Not included: Lossless.dll (a paid app - each user needs their own copy), builds, frame captures, working notes.
