@@ -55,7 +55,10 @@ mkdir -p "$O/driver"
 cp "$VK/lib/libps5vk.ps5.a" "$O/driver/libps5vk.ps5.a"
 "$OBJCOPY" --redefine-sym vkGetInstanceProcAddr=ps5vk_driver_vkGetInstanceProcAddr "$O/driver/libps5vk.ps5.a"
 
-STUBS=$(find "$SDK/target/lib" -maxdepth 1 -name '*.so' ! -name 'libScePosixForWebKit.so' ! -name 'libSceGLSlimVSH.so' | sort)
+# STUB_DIR: the import stubs (default the SDK's); EXTRA_LIBS: more inputs for the pie link (e.g. libps5platform.a
+# when the tooling's app_crt calls ps5_fp_ieee). Both for building against an SDK without the AGC stubs.
+STUB_DIR=${STUB_DIR:-$SDK/target/lib}
+STUBS=$(find "$STUB_DIR" -maxdepth 1 -name '*.so' ! -name 'libScePosixForWebKit.so' ! -name 'libSceGLSlimVSH.so' | sort)
 # shellcheck disable=SC2086
 "$LLD" -m elf_x86_64 -pie -z max-page-size=0x4000 -mllvm -emulated-tls --hash-style=gnu \
   -T "$NAT/tooling/native/ps5-pie.ld" -T "$HERE_ORBIS/orbis-shims/ehframe.ld" --eh-frame-hdr \
@@ -72,11 +75,11 @@ STUBS=$(find "$SDK/target/lib" -maxdepth 1 -name '*.so' ! -name 'libScePosixForW
   --no-whole-archive \
   --as-needed $STUBS -L "$SDK/target/lib" \
   "$SDK/target/lib/libc++.a" "$SDK/target/lib/libc++abi.a" \
-  "$SDK/target/lib/libunwind.a" "$SDK/target/lib/libc.a" -lpthread
+  "$SDK/target/lib/libunwind.a" ${EXTRA_LIBS:-} "$SDK/target/lib/libc.a" -lpthread
 
 echo "=== native link ==="
 "$TOOL" link --in "$O/llvm-pie.elf" --out "$O/mod-native.elf" \
-  --stub-dir "$SDK/target/lib" --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name "lsfg_test.prx"
+  --stub-dir "$STUB_DIR" --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name "lsfg_test.prx"
 
 echo "=== built $O/mod-native.elf ==="
 ls -la "$O/mod-native.elf"
