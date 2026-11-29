@@ -57,7 +57,11 @@ To add one:
    `/data/gta6-fwprobe-<date>-<time>.txt` (one per run; `/data/gta6-fwprobe.txt` = the latest).
 3. Run it a second time: it ends with a row for `fw_profiles.h`, and sets the allocator fallback only if both runs
    saw the same address (otherwise `0`, always safe).
-4. Paste the row (`tested = 0`), run a session, then set `tested = 1`.
+4. If the game check fails (a different backport), the probe saves the checked bytes to
+   `/data/gta6-fwprobe-regions.txt`. `native/tools/fp_solve.c` finds the patch that makes them match `FP_HASH`, and a
+   match proves everything else is identical (that is how "PSSR off" was found). Apply it, then probe again for
+   PASS and the fallback upscaler.
+5. Paste the row (`tested = 0`), run a session, then set `tested = 1`.
 
 Check the table and the hook with the host test (gcc or clang, no console needed):
 
