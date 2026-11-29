@@ -1,6 +1,9 @@
 import os
 import re
+# the pristine source: the owner's local checkout if present, else the copy setup.sh just staged (third_party/lsfg-vk)
 src = os.path.expanduser("~/build-328/ps5/coreorbis/orbis-shims/lsfg/lsfg_backend.cpp")
+if not os.path.exists(src):
+    src = "/tmp/lsfg-src/lsfg_backend.cpp"
 text = open(src).read()
 
 # declare the marker at the top of the Create function's namespace (after #include block)
