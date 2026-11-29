@@ -202,6 +202,41 @@ static int game_check(pid_t pid, uintptr_t base) {
     }
     out("  code fingerprint %016lx (expected %016lx), code cave %s\n", (unsigned long)h, (unsigned long)FP_HASH,
         cave_ok ? "empty" : "NOT EMPTY");
+    if (!cave_ok) {
+        /* who is in the cave: the used ranges (non-zero bytes, gaps under 16 merged), named when they match a known
+         * other mod that writes there (VI-Patch for 01.002.001, github.com/ZiZc3/VI-Patch src/patches.h) */
+        static const struct { uint32_t va, len; const char *who; } KNOWN[] = {
+            {0x8f6a220, 76, "VI-Patch Ultrawide 21:9 / 32:9"},
+            {0x8f6a270, 302, "VI-Patch FOV (payload)"},
+            {0x8f6a400, 506, "VI-Patch Weather fix"},
+            {0x8f6b880, 79, "VI-Patch Unlock hidden settings (payload)"},
+            {0x8f6bfa8, 80, "VI-Patch FOV (payload)"},
+        };
+        static uint8_t cave[FP_CAVE_LEN];
+        if (rd(pid, base + FP_CAVE_VA, cave, sizeof(cave)) == 0) {
+            uint32_t i = 0;
+            while (i < FP_CAVE_LEN) {
+                if (!cave[i]) {
+                    i++;
+                    continue;
+                }
+                uint32_t j = i, zeros = 0;
+                for (uint32_t k = i; k < FP_CAVE_LEN && zeros < 16; k++) {
+                    zeros = cave[k] ? 0 : zeros + 1;
+                    if (cave[k])
+                        j = k + 1;
+                }
+                const char *who = 0;
+                for (size_t k = 0; k < sizeof(KNOWN) / sizeof(KNOWN[0]); k++)
+                    if (FP_CAVE_VA + i < KNOWN[k].va + KNOWN[k].len && KNOWN[k].va < FP_CAVE_VA + j)
+                        who = KNOWN[k].who;
+                out("    in use: %#x..%#x (%u bytes)%s%s\n", FP_CAVE_VA + i, FP_CAVE_VA + j, j - i, who ? " = " : "",
+                    who ? who : " (unknown)");
+                i = j;
+            }
+            out("    another mod uses the code area frame generation needs: turn that patch off to use frame generation\n");
+        }
+    }
     if (h != FP_HASH) {
         /* per region, so a mismatch says which part differs (e.g. only the backport's patch) */
         for (size_t r = 0; r < sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]); r++) {
