@@ -147,12 +147,15 @@ struct snap {
     uint64_t got2;
 };
 static void take(struct snap *x) {
+    /* the two counters the new hook adds (the original has no such fields): not part of the comparison */
+    g_shared->expand_count = 0;
+    g_shared->expand_first_rc = 0;
     memcpy(x->page, g_page, sizeof(g_page));
     memcpy(x->log, g_log, sizeof(g_log));
     x->got2 = g_got2;
 }
 
-/* 13.00: old and new must do the same thing. n_allocs <= 53 so the old one's log does not overrun. */
+/* 13.00: old and new must do the same thing. n_allocs <= 52 so neither log runs past the page. */
 static void same_as_old(const char *name, uint64_t fn_alloc2, uint64_t got_val, int n_allocs) {
     static struct snap a, b;
     arm(fn_alloc2, got_val, 12);
@@ -216,7 +219,7 @@ int main(void) {
     same_as_old("slot resolved at arm time", lib13, lib13, 10);
     same_as_old("slot lazy at arm, fallback address armed", lib13, lazy_value(), 10);
     same_as_old("no second allocator (fn_alloc2 = 0, slot empty)", 0, 0, 10);
-    same_as_old("53 allocations (the old log's last safe entry)", lib13, lib13, 53);
+    same_as_old("52 allocations (the last entry inside the page)", lib13, lib13, 52);
 
     printf("4. 11.60\n");
     {
@@ -248,7 +251,33 @@ int main(void) {
         printf("  in-eboot slot value: ignored\n");
     }
 
-    printf("5. hook2's log stays in its page\n");
+    printf("5. the game registers its display buffers twice (measured on 11.60)\n");
+    {
+        /* launch registration, then the game's second one (same handle, set 0, start 0, count 2) */
+        arm(lib13, lib13, 12);
+        new_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        new_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        const int two6 = strstr(g_log, "count6") && strstr(strstr(g_log, "count6") + 1, "count6");
+        CHECK(two6 && !strstr(g_log, "count2"), "both registrations must include ours (count 6):\n%s", g_log);
+        CHECK(g_shared->expanded == 1 && g_shared->expand_count == 2 && g_shared->our_start == 2 &&
+                  g_shared->final_count == 6,
+              "after the second: expanded %lu count %lu start %lu final %lu", (unsigned long)g_shared->expanded,
+              (unsigned long)g_shared->expand_count, (unsigned long)g_shared->our_start,
+              (unsigned long)g_shared->final_count);
+        int allocs = 0; /* log lines that start with "alloc " (fake sceKernelAllocateDirectMemory calls) */
+        for (const char *q = g_log; *q; q = strchr(q, '\n') ? strchr(q, '\n') + 1 : q + strlen(q))
+            allocs += !strncmp(q, "alloc ", 6);
+        CHECK(allocs == 4, "our 4 buffers must be allocated once, not again (%d allocations)", allocs);
+        printf("  new: both registrations carry ours (count 6), buffers allocated once, ours stay at index 2\n");
+        arm(lib13, lib13, 12);
+        old_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        old_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        printf("  original: second registration %s\n", strstr(g_log, "count2") ? "has the game's 2 only (ours dropped)"
+                                                                                : "still has ours");
+        CHECK(strstr(g_log, "count2") != 0, "the original is expected to drop ours on the second registration");
+    }
+
+    printf("6. hook2's log stays in its page\n");
     {
         static unsigned char canary[sizeof(g_page) - REG_SHARED_PAGE];
         memset(canary, 0xa5, sizeof(canary));

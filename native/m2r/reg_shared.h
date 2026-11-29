@@ -131,6 +131,12 @@ struct reg_shared {
     uint64_t h2_n;
     uint64_t h2_total;      /* sum of sizes seen by hook2 (to trigger after the type-11 total) */
     uint64_t late_done;     /* hook2 has attempted the post-big-block allocation */
+    /* The game may register its display buffers more than once (11.60: a second RegisterBuffers2 on the same handle,
+     * set 0, start 0, count 2, before the world - which dropped ours, and every flip to them failed with 0x8029000a).
+     * Our buffers are appended to every registration; these count the combined calls and keep the last rc. Placed
+     * before h2[] so the struct's used part stays in its page (h2 gives up one entry). */
+    uint64_t expand_count;  /* combined (game + ours) registrations made */
+    int64_t expand_first_rc; /* rc of the first one (expand_rc holds the latest) */
     struct h2_ent {
         uint64_t size, start, end, phys;
         int32_t type;

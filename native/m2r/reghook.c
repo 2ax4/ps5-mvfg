@@ -164,10 +164,11 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         uint64_t data, meta, r0, r1;
     };
 
-    if (s->want_expand && s->alloc_done && !s->expanded && attr) {
+    if (s->want_expand && s->alloc_done && attr) {
         /* Register the game's buffers AND ours in the game's own single call: copy the game's records, append ours,
          * and call RegisterBuffers2 once with the larger count. This is the normal multi-buffer path (not a second
-         * registration), so the system accepts it. */
+         * registration), so the system accepts it. Done on EVERY registration, not only the first: a game that
+         * registers again (11.60) would otherwise drop ours, and our indices would no longer exist. */
         const struct vbuf *gb = (const struct vbuf *)(uintptr_t)buffers;
         uint64_t gc = count > 8 ? 8 : count;
         uint64_t n = s->nbuf > 6 ? 6 : s->nbuf;
@@ -193,6 +194,8 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         const int32_t rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index, ext,
                                                       (int32_t)(gc + n), (void *)(uintptr_t)attr, (int32_t)a7,
                                                       (void *)(uintptr_t)a8);
+        if (s->expand_count++ == 0)
+            s->expand_first_rc = rc;
         s->expand_rc = rc;
         s->our_start = start_index + gc;
         s->final_count = gc + n;
@@ -201,7 +204,9 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
             s->expanded = 1;
             return (uint64_t)(int64_t)rc;
         }
-        /* Combined call failed: fall back to the game's own call so the game still has its buffers. */
+        /* Combined call failed: fall back to the game's own call so the game still has its buffers. Ours are not
+         * registered now, so expanded goes back to 0 (the loader and the module refuse to use them). */
+        s->expanded = 0;
         s->fallback = 1;
     }
     const int32_t game_rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index,
