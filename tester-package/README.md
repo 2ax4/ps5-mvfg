@@ -15,7 +15,7 @@ It changes the running game's memory only. Nothing on the console is modified ex
 
 - A **jailbroken PS5**, with an ELF loader on port 9021 and an FTP server on port 2121.
   Tested only on a **PS5 Pro on firmware 13.00** with the backport setup. **11.60** is supported but not yet
-  tested in a full session (please report). On any other firmware the payload stops before touching the game.
+  tested cleanly (frame generation runs; flicker and FPS drops are known, please report). On any other firmware the payload stops before touching the game.
 - **On 11.60** (backports that keep PSSR): the **"PSSR off"** patch, every launch: either its PS Patch System entry
   (`patches/PPSA38500.xml`) or `pssroff.elf` sent before the game. Without it the game check fails and the game uses
   an upscaler the frame generation can't read.

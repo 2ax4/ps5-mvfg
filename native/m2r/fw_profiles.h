@@ -36,7 +36,9 @@ static const struct fw_profile FW_PROFILES[] = {
      * picks another upscaler (eboot+0xb3d2b70) instead of the fallback the frame generation reads (+0xb3d2db0), and
      * the game check fails. fp_solve on its dumped bytes: the 13.00 backport writes 31 c0 c3 there and every other
      * checked byte is identical. With "PSSR off" (native/patch/pssroff.elf) the same console passes the game
-     * check (FP_HASH exactly) and uses the fallback upscaler. A full frame generation session is still to be run. */
+     * check (FP_HASH exactly) and uses the fallback upscaler. In a 40 -> 120 session the game registered its display
+     * buffers twice (fixed in reghook.c); frame generation then ran, with flicker and FPS drops still to solve, so
+     * tested stays 0. */
     {0x11600000u, "11.60", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
