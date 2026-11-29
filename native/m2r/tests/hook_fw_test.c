@@ -65,10 +65,11 @@ static int32_t f_map(void **v, uint64_t len, int32_t prot, int32_t fl, int64_t p
     return 0;
 }
 static int64_t f_dms(void) { return INT64_C(0x380000000); }
-static int32_t f_avail(int64_t a, int64_t b, uint64_t al, uint64_t *sz, int64_t *ph) {
+static int32_t f_avail(int64_t a, int64_t b, uint64_t al, int64_t *ph, uint64_t *sz) {
+    /* the kernel's order: sceKernelAvailableDirectMemorySize(start, end, align, &phys, &size) */
     (void)a, (void)b, (void)al;
-    *sz = 0x40000000;
     *ph = 0x200000000;
+    *sz = 0x40000000;
     return 0;
 }
 static int f_mprotect(void *p, uint64_t n, int prot) {
@@ -147,9 +148,18 @@ struct snap {
     uint64_t got2;
 };
 static void take(struct snap *x) {
-    /* the two counters the new hook adds (the original has no such fields): not part of the comparison */
+    /* the counters/fields the new hook adds (the original has no such fields): not part of the comparison */
     g_shared->expand_count = 0;
     g_shared->expand_first_rc = 0;
+    g_shared->first_handle = g_shared->first_set = g_shared->first_start = 0;
+    memset(g_shared->attr0, 0, sizeof(g_shared->attr0));
+    memset(g_shared->attr1, 0, sizeof(g_shared->attr1));
+    g_shared->first_attr_seen = 0;
+    g_shared->top_use = 0; /* the old hook sizes the (unused) early block here; the new defers to hook2 */
+    /* the h2[] diagnostic ring is bounded by the struct page, so the new hook logs fewer entries than
+     * the old when the page fills; check 6 validates the ring and the canary on its own */
+    g_shared->h2_n = g_shared->h2_seq = g_shared->h2_total = 0;
+    memset(g_shared->h2, 0, sizeof(g_shared->h2));
     memcpy(x->page, g_page, sizeof(g_page));
     memcpy(x->log, g_log, sizeof(g_log));
     x->got2 = g_got2;
@@ -165,6 +175,15 @@ static void same_as_old(const char *name, uint64_t fn_alloc2, uint64_t got_val, 
     run_game(new_reg_entry, new_hook2, n_allocs);
     take(&b);
     const int same = memcmp(&a, &b, sizeof(a)) == 0;
+    if (!same) {
+        const unsigned char *pa = (const unsigned char *)&a, *pb = (const unsigned char *)&b;
+        for (size_t i = 0; i < sizeof(a); i++)
+            if (pa[i] != pb[i]) {
+                const char *what = i < sizeof(a.page) ? "page" : (i < sizeof(a.page) + sizeof(a.log) ? "log" : "got2");
+                printf("  first diff at snap+%zu (%s): %02x vs %02x\n", i, what, pa[i], pb[i]);
+                break;
+            }
+    }
     printf("  13.00 %-44s %s\n", name, same ? "identical to the original" : "DIFFERENT");
     CHECK(same, "%s: old/new differ\n--- old:\n%s--- new:\n%s", name, a.log, b.log);
 }

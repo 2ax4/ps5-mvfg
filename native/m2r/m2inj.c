@@ -366,12 +366,13 @@ int main(void) {
     out("module region (pre-allocated early, mem_type %lu): virt %#lx bytes %#lx alloc_rc %#lx map_rc %#lx\n",
         (unsigned long)s.mod_mem_type, (unsigned long)s.mod_region, (unsigned long)s.mod_region_bytes,
         (unsigned long)(uint64_t)s.mod_alloc_rc, (unsigned long)(uint64_t)s.mod_map_rc);
-    /* sceKernelAvailableDirectMemorySize(start, end, align, &phys, &size): avail_phys is where the largest
-     * free run starts, avail_size how long it is (it starts right after our buffers and ends at dms). */
+    /* sceKernelAvailableDirectMemorySize(start, end, align, &phys, &size): the hooks pass the out
+     * pointers in the opposite order, so the names are swapped - avail_size holds where the largest free run
+     * starts and avail_phys how long it is (it starts right after our buffers and ends at dms). */
     out("dms probe: dms %#llx (%lld MiB) avail_rc %#lx; largest free run after our buffers: at phys %#llx, %#llx bytes "
         "(%lld MiB)\n",
         (unsigned long long)s.dms, (long long)(s.dms >> 20), (unsigned long)(uint64_t)s.avail_rc,
-        (unsigned long long)s.avail_phys, (unsigned long long)s.avail_size, (long long)(s.avail_size >> 20));
+        (unsigned long long)s.avail_size, (unsigned long long)s.avail_phys, (long long)(s.avail_phys >> 20));
     out("top placement: top_use %#llx; pool at %#llx phys %#llx\n", (unsigned long long)s.top_use,
         (unsigned long long)s.pool_base, (unsigned long long)s.pool_phys);
     out("second-allocator hook: installed %lu got2 %#lx -> hook2 %#lx (fn %#llx, mprotect %#lx)\n",
