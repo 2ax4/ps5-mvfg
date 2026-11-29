@@ -14,7 +14,8 @@ It changes the running game's memory only. Nothing on the console is modified ex
 ## What you need
 
 - A **jailbroken PS5**, with an ELF loader on port 9021 and an FTP server on port 2121.
-  Tested only on a **PS5 Pro on firmware 13.00** with the backport setup.
+  Tested only on a **PS5 Pro on firmware 13.00** with the backport setup. **11.60** is supported but not yet
+  tested (please report). On any other firmware the payload stops before touching the game.
 - **The target game's exact build (title PPSA38500, EUR) with the same backport.** The payload checks the
   game's code before it writes anything; on any other build it stops and tells you, without touching the game.
 - **Lossless Scaling 3.2.2.0** — your own copy from Steam. Its `Lossless.dll` is in the app's Steam folder

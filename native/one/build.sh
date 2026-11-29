@@ -31,6 +31,11 @@ elif [ "$VARIANT" = 120 ]; then
 else
   echo "VARIANT must be 120 or 60"; exit 1
 fi
+# the launch hook blob must be built from the current reghook.c + reg_shared.h (run native/m2r/build.sh after editing)
+want=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(b"".join(open(p,"rb").read().replace(b"\r",b"") for p in sys.argv[1:])).hexdigest()[:16])' \
+  "$M2R/reghook.c" "$M2R/reg_shared.h")
+grep -q "REGHOOK_SRC_HASH \"$want\"" "$M2R/reghook_blob.h" || {
+  echo "m2r/reghook_blob.h is stale (not built from the current reghook.c + reg_shared.h): run native/m2r/build.sh first"; exit 1; }
 DLLO=("$M3/lossless_blob.o")
 if [ "$TESTER" = 1 ]; then
   OUT="${OUT%.elf}-tester.elf"; DEFS="$DEFS -DONE_TESTER=1 -DM3B3C_EMBED_DLL=0"; DLLO=()

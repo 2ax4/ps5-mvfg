@@ -31,4 +31,24 @@ Built and tested against one title so far (PPSA38500). Moving to another game me
 
 Not tied to the game: the Vulkan driver (`driver/`), the Lossless Scaling port, the frame pacing and the presentation loop.
 
+## What is tied to the firmware
+
+Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_profiles.h`, picked at startup from
+`kernel_get_fw_version()`. A firmware without a row is refused before anything is written.
+
+| Firmware | Status |
+|---|---|
+| 13.00 | tested (the original values) |
+| 11.60 | untested: same recipe, without 13.00's hardcoded system-library address |
+
+To add one: add a row with `tested = 0` and `alloc2_fallback = 0` (always safe), run a session, then set
+`tested = 1`. Check the table and the hook with the host test (gcc or clang, no console needed):
+
+```
+bash native/m2r/tests/run_hook_fw_test.sh
+```
+
+It runs the original `reghook.c` (from the repo's first commit) and the current one against a simulated game and
+requires the 13.00 behaviour to stay byte-identical.
+
 Not included: Lossless.dll (a paid app - each user needs their own copy), builds, frame captures, working notes.
