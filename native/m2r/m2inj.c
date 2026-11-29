@@ -1,7 +1,7 @@
 /* m2inj.c - launch-time injector for the RegisterBuffers2 ride-along (2026-11-26, AI-assisted).
  *
  * The game restarts (new pid) on rest/wake and on display changes, so we cannot arm an already-running instance before it
- * registers. Instead: run this first. It polls fast for a the game process, and the instant one appears with its dynamic
+ * registers. Instead: run this first. It polls fast for the game process, and the instant one appears with its dynamic
  * link ready, it installs the ride-along hook - aiming to beat the game's own startup RegisterBuffers2. Then it waits for
  * that registration, reports whether our buffers appended, and restores.
  *
@@ -316,7 +316,7 @@ int main(void) {
         pid_t pid = find_game();
         const int t = pid > 0 ? try_install(pid, &data) : 0;
         if (t < 0) {
-            out("this the game is not the build these addresses were made for: nothing written\nm2inj: done\n");
+            out("this game is not the build these addresses were made for: nothing written\nm2inj: done\n");
             return 2;
         }
         if (t > 0)

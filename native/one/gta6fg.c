@@ -348,7 +348,7 @@ int main(void) {
     }
     const int m2 = m2inj_main();
     if (m2 == 2) {
-        out("This is not the the game build this was made for (see the game check above): nothing was written into the "
+        out("This is not the game build this was made for (see the game check above): nothing was written into the "
             "game. It needs the PPSA38500 build with the same backport.\ngta6-fg: done\n");
         return 1;
     }

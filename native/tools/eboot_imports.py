@@ -1,4 +1,4 @@
-"""List the the game eboot's imports per library: each import symbol (NID#lib#module), its GOT slot (from the PLT/GOT
+"""List the game eboot's imports per library: each import symbol (NID#lib#module), its GOT slot (from the PLT/GOT
 relocations), and the libraries' ids. Read-only, on the decrypted Desktop\\the game\\eboot.elf.
 
 usage: python -I eboot_imports.py [eboot.elf] [--lib libScePsml_mfsr2] [--tags]

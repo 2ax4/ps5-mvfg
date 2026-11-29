@@ -1,4 +1,4 @@
-"""Find the code in the the game eboot that takes the address of something: rip-relative lea/mov/cmp (any [rip+disp32]
+"""Find the code in the game eboot that takes the address of something: rip-relative lea/mov/cmp (any [rip+disp32]
 operand whose target is the address). Read-only.
 
 usage: python -I eboot_xrefs.py <addr_hex> [<addr_hex> ...] [--elf eboot.elf]

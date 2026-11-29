@@ -1,4 +1,4 @@
-"""Find where the the game eboot refers to a function by address: RELATIVE relocations whose addend is it (vtables,
+"""Find where the game eboot refers to a function by address: RELATIVE relocations whose addend is it (vtables,
 function-pointer tables) and raw 8-byte copies in the data segments. Read-only.
 
 usage: python -I eboot_refs.py <addr_hex> [<addr_hex> ...] [--elf eboot.elf]

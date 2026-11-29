@@ -1,4 +1,4 @@
-"""Find the call sites of imported functions in the the game eboot: the PLT stubs (jmp [rip+x]) that go through the given
+"""Find the call sites of imported functions in the game eboot: the PLT stubs (jmp [rip+x]) that go through the given
 GOT slots, and every direct call (call rel32 to a stub, or call [rip+x] on the slot). Read-only.
 
 usage: python -I eboot_callsites.py <got_hex> [<got_hex> ...] [--elf eboot.elf]

@@ -5,7 +5,7 @@ not mapped. Everything else from patch_lsfg_host.py stays (the output image is s
 host-visible; FrameMapped() then returns nullptr and the module skips its copy-in).
 
 Why: the hung dispatch is the mipmaps pass (run 220429), and the frame image it samples
-(4K, tiled 64KB_R_X) is the one pass-0 input the the game build changed.
+(4K, tiled 64KB_R_X) is the one pass-0 input the game build changed.
 
 Run AFTER patch_lsfg_host.py, on the /tmp work copy. setup.sh runs it when
 G6_FRAMES_DEVICE_LOCAL=1."""
