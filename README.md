@@ -13,6 +13,7 @@ Scaling's frame generation. Research code.
 - `native/m2r/` - the launch-time injector; `native/m3b2/` - the loader's shared structs and in-game blobs.
 - `native/tool/` - ps5-native-tool (the module link step); `native/tools/` - PC-side tools.
 - `driver/` - the PS5 Vulkan driver source (GPL-3.0, Mihawk-99); `driver/prebuilt/` - its prebuilt archives (what the module links).
+- `third_party/lsfg-vk/` - the Lossless Scaling frame-gen backend (GPL-3.0, third-party: lsfg-vk + Eden Emulator Project).
 - `tester-package/` - the readme and scripts for testers (the payloads themselves are built, not stored).
 
 ## What is tied to the game

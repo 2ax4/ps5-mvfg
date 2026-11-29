@@ -6,10 +6,13 @@
 # Run from WSL before build-lsfg.sh (or let build-m3b3c.sh do it).
 set -euo pipefail
 
-LSFG_REF="$HOME/build-328/ps5/coreorbis/orbis-shims/lsfg"
 NATIVE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 M3="$NATIVE/m3b3"
 M2="$NATIVE/m3b2"
+# the LSFG backend sources: the owner's local checkout if present, else the repo's vendored copy
+# (third_party/lsfg-vk, GPL-3.0, lsfg-vk + Eden Emulator Project). Override LSFG_REF to point elsewhere.
+LSFG_LOCAL="$HOME/build-328/ps5/coreorbis/orbis-shims/lsfg"
+LSFG_REF=${LSFG_REF:-$([ -d "$LSFG_LOCAL" ] && echo "$LSFG_LOCAL" || echo "$NATIVE/../third_party/lsfg-vk")}
 
 mkdir -p /tmp/lsfg-src
 # 1. LSFG sources (headers + cpp) -> /tmp/lsfg-src

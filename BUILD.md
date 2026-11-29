@@ -17,6 +17,8 @@ per-file `Copyright` / `SPDX-License-Identifier` headers intact in anything you 
 | The payload (launch hook, loader, module) | `native/` | the code this project is about |
 | PS5 Vulkan driver — source | `driver/*.c`, `driver/*.h`, `driver/Makefile` | 27 files, GPL-3.0 (Mihawk-99). A Mesa-derived Vulkan driver |
 | PS5 Vulkan driver — prebuilt archives | `driver/prebuilt/lib/*.a`, `.../mesa-util/*.o` | ~46 MB; what the module links. Build from `driver/` on firmware 13.00 |
+| LSFG frame-gen backend | `third_party/lsfg-vk/` | GPL-3.0, **third-party** (lsfg-vk + Eden Emulator Project), not this project's code |
+| VKLoader + VMA | `native/m3b3/vkloader/` | the Vulkan loader shim and AMD VMA (MIT) |
 | ps5-native-tool source | `native/tool/` | the module's SCE link step |
 
 The `mesa-util` objects (`u_thread.o`, `anon_file.o`, `os_file.o`) are compiled from **Mesa** (MIT); the driver is
@@ -31,13 +33,13 @@ None of these are ours to redistribute — get them from their own sources and p
    (override both).
 2. **The module toolchain**, for `native/m3b3/build-m3b3c.sh`: a prospero `clang++`/`ld.lld`/`llvm-objcopy` (the
    scripts default to the `-18` toolchain and `sdk285`; override `CC`, `LLD`, `OBJCOPY`, `PS5_PAYLOAD_SDK`).
-3. **Vulkan headers** (Khronos) at `VULKAN_INC` (default `$HOME/build-328/3rdparty/vulkan/include`), plus VKLoader +
-   VMA (AMD, MIT), staged by `native/m3b3/setup.sh`.
-4. **The LSFG frame-generation backend sources** that `setup.sh` stages into `/tmp/lsfg-src` (it reads them from a
-   path under `$HOME/build-328/...`). The module compiles these for the switchable Lossless Scaling path. **These
-   are not in this repo** — see "Not included" below.
-5. **Lossless Scaling 3.2.2.0** — your own `Lossless.dll`, for the module's shaders. Put it at the repo root (the
+3. **Vulkan headers** (Khronos) at `VULKAN_INC` (default `$HOME/build-328/3rdparty/vulkan/include`). VKLoader + VMA
+   (AMD, MIT) are in the repo (`native/m3b3/vkloader/`), staged by `native/m3b3/setup.sh`.
+4. **Lossless Scaling 3.2.2.0** — your own `Lossless.dll`, for the module's shaders. Put it at the repo root (the
    module build reads `$LOSSLESS_DLL`, default `<repo>/Lossless.dll`). It is a paid app; it is never committed.
+
+The **LSFG backend sources** are now in the repo (`third_party/lsfg-vk/`, GPL-3.0, third-party); `setup.sh` uses
+them automatically unless you override `LSFG_REF`.
 
 ## Build order
 
@@ -65,8 +67,6 @@ Mesa-derived layout.
 
 ## Not included (and why)
 
-- **The LSFG backend sources** (`setup.sh`'s `/tmp/lsfg-src`): needed to build the module today, but outside this
-  commit's scope. Add them under the path `setup.sh` expects, or adjust `setup.sh`.
 - **The SDK / toolchain / Vulkan headers**: third-party or SDK material, not ours to ship.
 - **`Lossless.dll`**: a paid app.
 - **The full driver build tree** (~11 GB) and frame captures: too large and not needed to link the payload.
