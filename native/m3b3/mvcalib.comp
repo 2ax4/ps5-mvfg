@@ -1,0 +1,25 @@
+#version 450
+// mvcalib.comp - the game motion-vector calibration capture (2026-11-28, AI-assisted; mvview.inc, HANDOFF item 48,
+// MVFG-DESIGN.md phase 1). Copies the game's motion vectors and depth at FULL resolution (2560x1440), exactly:
+// .x = the two half floats of the motion vector as stored (packHalf2x16 of values fetched from an RG16F texture is
+// lossless), .y = the depth's float bits. Read through the game's own descriptors (ps5vk_gta6_set_raw_view).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform texture2D motion_tex;
+layout(set = 0, binding = 1) uniform texture2D depth_tex;
+layout(std430, set = 0, binding = 2) writeonly buffer Out { uvec2 px[]; } outb;
+
+const uint W = 2560u;
+const uint H = 1440u;
+
+void main()
+{
+    const uvec2 o = gl_GlobalInvocationID.xy;
+    if (o.x >= W || o.y >= H)
+        return;
+    const ivec2 s = ivec2(o);
+    const vec2 mv = texelFetch(motion_tex, s, 0).xy;
+    const float d = texelFetch(depth_tex, s, 0).x;
+    outb.px[o.y * W + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
+}

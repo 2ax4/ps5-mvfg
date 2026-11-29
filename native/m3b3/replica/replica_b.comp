@@ -1,0 +1,52 @@
+// replica_b.comp - the game M3d bisect: the LSFG mipmaps pass's full ingredient list, as the
+// hang dump shows its table: a uniform buffer, a sampler + the 4K source, and five R32F
+// storage outputs 3840x2160 .. 240x135, reduced level by level through a 4 KiB shared tile
+// with a barrier per level. 32x32 workgroup, dispatched 60x34x1 (each thread covers a 2x2
+// block of the 4K source, so one group writes 64x64 / 32x32 / 16x16 / 8x8 / 4x4).
+#version 450
+layout(local_size_x = 32, local_size_y = 32, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform Constants { vec4 weights; } constants;
+layout(set = 0, binding = 1) uniform sampler2D source_image;
+layout(set = 0, binding = 2, r32f) uniform writeonly image2D mip0; // 3840x2160
+layout(set = 0, binding = 3, r32f) uniform writeonly image2D mip1; // 1920x1080
+layout(set = 0, binding = 4, r32f) uniform writeonly image2D mip2; // 960x540
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D mip3; // 480x270
+layout(set = 0, binding = 6, r32f) uniform writeonly image2D mip4; // 240x135
+shared float tile[32][32];
+
+void main()
+{
+    ivec2 l = ivec2(gl_LocalInvocationID.xy);
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    vec2 inv = 1.0 / vec2(textureSize(source_image, 0));
+    float sum = 0.0;
+    for (int dy = 0; dy < 2; dy++)
+        for (int dx = 0; dx < 2; dx++)
+        {
+            ivec2 p = g * 2 + ivec2(dx, dy);
+            float v = dot(textureLod(source_image, (vec2(p) + 0.5) * inv, 0.0).rgb, constants.weights.rgb);
+            imageStore(mip0, p, vec4(v));
+            sum += v;
+        }
+    sum *= 0.25;
+    imageStore(mip1, g, vec4(sum));
+    tile[l.y][l.x] = sum;
+    barrier();
+    for (int level = 1; level <= 3; level++)
+    {
+        int step = 1 << level;
+        int h = step >> 1;
+        if ((l.x % step) == 0 && (l.y % step) == 0)
+        {
+            float a = (tile[l.y][l.x] + tile[l.y][l.x + h] + tile[l.y + h][l.x] + tile[l.y + h][l.x + h]) * 0.25;
+            tile[l.y][l.x] = a;
+            if (level == 1)
+                imageStore(mip2, g / 2, vec4(a));
+            else if (level == 2)
+                imageStore(mip3, g / 4, vec4(a));
+            else
+                imageStore(mip4, g / 8, vec4(a));
+        }
+        barrier();
+    }
+}

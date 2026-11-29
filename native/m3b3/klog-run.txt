@@ -1,0 +1,1018 @@
+=1328, memoryBudget=0, mmapAddr=880000000, bufferNum=2
+<118>[libSceSaveData] api_id: 90, userId=0x13208fad, dirName=sce_sdmemory, blocks=48, systemBlocks=0, mountMode=0x00000001(0x00000001)
+[PFS] mount [0x000021e66f21e95c] finished 1 1 1 1 0 3 0 1
+<118>[libSceSaveData] Mounted > userId=0x13208fad, dirName=sce_sdmemory, mountPoint=/savedata2
+<118>[libSceSaveData] api_id: 10, param_type=0
+<118>[libSceSaveData] api_id: 92, mode=0x0, mountPoint=/savedata2, userId=0x13208fad, dirName=sce_sdmemory, mountMode=0x00000001(0x00000001), resource=-1
+[PFS] umount[0x000021e66f21e95c] finished 0
+<118>[libSceSaveData] api_id: 90, userId=0x13208fad, dirName=sce_sdmemory, blocks=48, systemBlocks=0, mountMode=0x00000001(0x00000001)
+[PFS] mount [0x000021e63e016970] finished 1 1 1 1 0 3 0 1
+<118>[libSceSaveData] Mounted > userId=0x13208fad, dirName=sce_sdmemory, mountPoint=/savedata2
+<118>[libSceSaveData] api_id: 10, param_type=0
+<118>[libSceSaveData] api_id: 92, mode=0x0, mountPoint=/savedata2, userId=0x13208fad, dirName=sce_sdmemory, mountMode=0x00000001(0x00000001), resource=-1
+[PFS] umount[0x000021e63e016970] finished 0
+<118>[libSceSaveData] api_id: 88, size=0
+<118>[libSceSaveData] api_id: 4, userId=0x13208fad, titleId=, dirName=SAVEDATA00
+<118>[libSceSaveData] api_id: 90, userId=0x13208fad, dirName=SAVEDATA00, blocks=48, systemBlocks=48, mountMode=0x00000020(0x0000002e)
+[PFS] mount [0x000021e66f21e95c] finished 0 1 1 1 0 3 0 1
+<118>[libSceSaveData] Mounted > userId=0x13208fad, dirName=SAVEDATA00, mountPoint=/savedata2
+<118>[libSceSaveData] api_id: 101, mountPoint=/savedata2, resource=6146, prepareMode=0
+<118>[libSceSaveData] Update has started. > SAVEDATA00
+<118>[libSceSaveData] api_id: 90, userId=0x13208fad, dirName=SAVEDATA00, blocks=48, systemBlocks=48, mountMode=0x00000001(0x0000000a)
+<118>[libSceSaveData] Failed to mount SAVEDATA00(0x809f8032)
+<118>[libSceSaveData] GetResult : ExecResult : 0x809f8032(api_id=90) 3 [90,101,90,4,88,92,10,90,92,10]
+<118>[libSceSaveData] api_id: 4, userId=0x13208fad, titleId=, dirName=SAVEDATA00
+<118>[libSceSaveData] GetResult : ExecResult : 0x809f8032(api_id=4) 3 [4,90,101,90,4,88,92,10,90,92]
+<118>[libSceSaveData] api_id: 89, resource=6146
+<118>[libSceSaveData] ServerExecNoJob : ServerExecNoJob : 0x809f8801(api_id=89)
+<118>[SceShellCore] VM Stats: RSS 318.4 1354.7, kernel 404.3 128.6, wire count 588.8 157.3, swap out 0.0, page table CPU 6608/9216 GPU 215/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.5/ 148.0 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.5/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.3   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.4 1354.9, kernel 404.3 128.6, wire count 590.0 157.3, swap out 0.0, page table CPU 6610/9216 GPU 216/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.5/ 148.0 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.6/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[libSceSaveData] Update time exceeds 15 sec. > SAVEDATA00
+<118>[SceSystemStateMgr] No user input for 60 seconds
+<118>[NoticeScreenSkip] NoticeScreenSkipFlag is true by App. TitleId: PPSA38500
+<118>[libSceSaveData] api_id: 88, size=0
+<118>[libSceSaveData] api_id: 4, userId=0x13208fad, titleId=, dirName=SAVEDATA00
+<118>[libSceSaveData] GetResult : ExecResult : 0x809f8032(api_id=4) 3 [4,88,89,4,90,101,90,4,88,92]
+<118>[libSceSaveData] api_id: 90, userId=0x13208fad, dirName=SAVEDATA00, blocks=48, systemBlocks=48, mountMode=0x00000020(0x0000002e)
+<118>[libSceSaveData] Failed to mount SAVEDATA00(0x809f8032)
+<118>[libSceSaveData] GetResult : ExecResult : 0x809f8032(api_id=90) 3 [90,4,88,89,4,90,101,90,4,88]
+<118>[libSceSaveData] api_id: 89, resource=23555
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[libSceSaveData] api_id: 6, userId=0x13208fad, titleId=, dirName=SAVEDATAPlayerCrossSlot
+<118>[libSceSaveData] api_id: 6, userId=0x13208fad, titleId=, dirName=SAVEDATAPlayerCrossSlot
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceLncUtil] blockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={1}
+<118>[SceLncUtil] unblockAppSuspend: name={SceNpUds}, appId={0x00000006}, refCount={0}
+<118>[SceShellCore] VM Stats: RSS 318.4 1355.1, kernel 404.3 128.6, wire count 590.0 157.3, swap out 0.0, page table CPU 6612/9216 GPU 217/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.5/ 148.0 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.4 1355.1, kernel 404.3 128.6, wire count 589.9 157.4, swap out 0.0, page table CPU 6614/9216 GPU 218/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.5/ 148.0 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4606.2 KB, trend -76.1 KB/min, peak 5611.2 KB, when 3171 [sec]
+<118>[SceShellCore] VM Stats: RSS 318.3 1355.1, kernel 404.3 128.6, wire count 590.7 157.4, swap out 0.0, page table CPU 6616/9216 GPU 219/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.5/ 148.0 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.7 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[libSceSaveData] Update time exceeds 30 sec. > SAVEDATA00
+<118>[SceShellCore] VM Stats: RSS 318.4 1355.1, kernel 404.3 128.6, wire count 589.8 157.4, swap out 0.0, page table CPU 6618/9216 GPU 220/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.6/ 148.0 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceConsoleFeatureFlagChecker] W:\Build\J03633095\vsh\shell\shell_core\console_feature_flag_checker\cffchecker.cpp(857) getCurrentTick: CFFCHECKER_RTRACE::0x80b50001
+<118>[SceShellCore] VM Stats: RSS 318.4 1355.1, kernel 404.3 128.6, wire count 590.2 157.4, swap out 0.0, page table CPU 6620/9216 GPU 221/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.6/ 148.2 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.4 1355.1, kernel 404.3 128.6, wire count 590.0 157.4, swap out 0.0, page table CPU 6622/9216 GPU 222/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.6/ 148.2 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[SceShellCore] VM Stats: RSS 318.5 1355.1, kernel 404.3 128.6, wire count 589.9 157.4, swap out 0.0, page table CPU 6624/9216 GPU 223/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.6/ 148.2 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1355.1, kernel 404.3 128.6, wire count 589.8 157.4, swap out 0.0, page table CPU 6626/9216 GPU 224/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.6/ 148.2 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.7 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  18.0/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1355.1, kernel 404.3 128.6, wire count 590.1 157.4, swap out 0.0, page table CPU 6628/9216 GPU 225/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.6/ 148.2 677.8/5658.9 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.7 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.3   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1355.0, kernel 404.3 128.7, wire count 589.8 157.4, swap out 0.0, page table CPU 6606/9216 GPU 214/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.2 677.7/5658.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<207> EXEC /system/vsh/app/NPXS40112/eboot.bin [unspecified], vm#0, dmem#0 abi=native category=unknown <3223913 msec>
+<118>[payload.elf] m3b2c: m3b2c: load a real SCE module (with imports) into the game and resolve its imports
+<118>[payload.elf] m3b2c: wrote /data/gta6-lsfg/Lossless.dll (7521280 bytes)
+<118>[payload.elf] m3b2c:   PT_LOAD: off 0x4000 vaddr 0 filesz 0x5ddfa5 memsz 0x5ddfa5 flg 0x1
+<118>[payload.elf] m3b2c:   PT_LOAD: off 0x5e4000 vaddr 0x5e0000 filesz 0xd4982f memsz 0xd4982f flg 0x4
+<118>[payload.elf] m3b2c:   PT_LOAD: off 0x1330000 vaddr 0x132c000 filesz 0x60670 memsz 0x60670 flg 0x6
+<118>[payload.elf] m3b2c:   PT_LOAD: off 0x13d4000 vaddr 0x13d0000 filesz 0xa7b8 memsz 0x2c9c8 flg 0x6
+<118>[payload.elf] m3b2c:   PT_LOAD: off 0x13e09d0 vaddr 0x13fc9d0 filesz 0x41c18 memsz 0x41c18 flg 0
+<118>[payload.elf] m3b2c: e_entry 0x1d0 min_vaddr 0 -> entry_offset 0x1d0, total_size 0x1440000
+<118>[payload.elf] m3b2c:   dynamic: strtab 0x13fc9d0 strsz 0x11d9 symtab 0x13fdbb0 rela 0x13ff578 relasz 0x3e4a8, 5 NEEDED modules
+<118>[payload.elf] m3b2c:   strtab at file 0x13e09d0, symtab at file 0x13e1bb0, rela at file 0x13e3578
+<118>[payload.elf] m3b2c:   system allocator: malloc 0x8000a9eb0 free 0x8000a9ec0 calloc 0x8000a9ed0 realloc 0x8000a9ee0 posix_memalign 0x8000a9f10
+<118>[payload.elf] m3b2c:   shared struct: 392 bytes at 0xebc7000 written
+<118>[payload.elf] m3b2c:   threadblob: 1008 bytes at 0x936b000 written
+<118>[payload.elf] m3b2c:   GOT -> one-shot hook: 8 bytes at 0xa7eb6c0 written
+<118>[payload.elf] m3b2c: thread entry at 0x936b200; waiting for its mmap...
+<118>[payload.elf] m3b2c: after 0 ms: created 1 rc 0 tid 0x880f59d40 | alloc_done 1 alloc_base 0x2080e0000 alloc_errno 0
+<118>[payload.elf] m3b2c:   init_array: 1 entries at 0x20946c380
+<118>[payload.elf] m3b2c:   segment: 6152101 bytes at 0x2080e0000 written
+<118>[payload.elf] m3b2c:   segment: 13932591 bytes at 0x2086c0000 written
+<118>[payload.elf] m3b2c:   segment: 394864 bytes at 0x20940c000 written
+<118>[payload.elf] m3b2c:   segment: 42936 bytes at 0x2094b0000 written
+<118>[payload.elf] m3b2c:   bss: 139792 bytes at 0x2094ba7b8 written
+<118>[payload.elf] m3b2c:   segment: 269336 bytes at 0x2094dc9d0 written
+<118>[SceShellCore] VM Stats: RSS 362.5 1355.0, kernel 404.5 128.8, wire count 590.0 157.6, swap out 0.0, page table CPU 6635/9216 GPU 214/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.2 677.7/5658.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+<118>[SceShellCore] FMEM  44.0/  57.1   0.0/   0.0 payload.elf
+<118>[payload.elf] m3b2c:   import sym[1] Q3VBxCXhUHs (mod libSceLibcInternal.sprx) -> 0x8000a7d50
+<118>[payload.elf] m3b2c:   import sym[2] 8zTFvBIAIN8 (mod libSceLibcInternal.sprx) -> 0x8000b8e80
+<118>[payload.elf] m3b2c:   import sym[3] L1SBTkC+Cvw (mod libSceLibcInternal.sprx) -> 0x8000b9b70
+<118>[payload.elf] m3b2c:   import sym[4] wuCroIGjt2g (mod libkernel.sprx) -> 0x80000dfa0
+<118>[payload.elf] m3b2c:   import sym[5] FN4gaPmuFV8 (mod libkernel.sprx) -> 0x80000e830
+<118>[payload.elf] m3b2c:   import sym[6] bY-PO6JhzhQ (mod libkernel.sprx) -> 0x80000dbc0
+<118>[payload.elf] m3b2c:   import sym[7] bzQExy189ZI (mod libSceLibcInternal.sprx) -> 0x8001759f0
+<118>[payload.elf] m3b2c:   import sym[8] +F7C-hdk7+E (mod libkernel.sprx) -> 0x800010e60
+<118>[payload.elf] m3b2c:   import sym[9] KiJEPEWRyUY (mod libkernel.sprx) -> 0x80000c370
+<118>[payload.elf] m3b2c:   import sym[10] wtkt-teR1so (mod libkernel.sprx) -> 0x800003ef0
+<118>[payload.elf] m3b2c:   import sym[11] -SrbXpGR1f0 (mod libkernel.sprx) -> 0x8000040f0
+<118>[payload.elf] m3b2c:   import sym[12] zHchY8ft5pk (mod libkernel.sprx) -> 0x800003af0
+<118>[payload.elf] m3b2c:   import sym[13] OxhIB8LB-PQ (mod libkernel.sprx) -> 0x800006de0
+<118>[payload.elf] m3b2c:   import sym[14] h9CcP3J0oVM (mod libkernel.sprx) -> 0x800008940
+<118>[payload.elf] m3b2c:   import sym[15] wdUufa9g-D8 (mod libkernel.sprx) -> 0x800000940
+<118>[payload.elf] m3b2c:   import sym[16] 6Z83sYWFlA8 (mod libkernel.sprx) -> 0x8000003a0
+<118>[payload.elf] m3b2c:   import sym[17] j4ViWNHEgww (mod libSceLibcInternal.sprx) -> 0x8000a84c0
+<118>[payload.elf] m3b2c:   import sym[18] +P6FRGH4LfA (mod libSceLibcInternal.sprx) -> 0x8000a7d10
+<118>[payload.elf] m3b2c:   import sym[19] YQOfxL4QfeU (mod libkernel.sprx) -> 0x800000840
+<118>[payload.elf] m3b2c:   import sym[20] U46NwOiJpys (mod libSceVideoOut.sprx) -> 0x8007e57e0
+<118>[payload.elf] m3b2c:   import sym[21] eLdDw6l0-bU (mod libSceLibcInternal.sprx) -> 0x8000a4790
+<118>[payload.elf] m3b2c:   import sym[22] pO96TwzOm5E (mod libkernel.sprx) -> 0x800017800
+<118>[payload.elf] m3b2c:   import sym[23] rTXw65xmLIA (mod libkernel.sprx) -> 0x800017ee0
+<118>[payload.elf] m3b2c:   import sym[24] L-Q3LEjIbgA (mod libkernel.sprx) -> 0x800018470
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[25] zr094EQ39Ww (mod libSceLibcInternal.sprx) -> 0x8000df1a0
+<118>[payload.elf] m3b2c:   import sym[26] 8G2LB+A3rzg (mod libSceLibcInternal.sprx) -> 0x8000bb230
+<118>[payload.elf] m3b2c:   import sym[27] uMei1W9uyNo (mod libSceLibcInternal.sprx) -> 0x8000bb640
+<118>[payload.elf] m3b2c:   import sym[28] E6ao34wPw+U (mod libkernel.sprx) -> 0x800000e40
+<118>[payload.elf] m3b2c:   import sym[29] ay3uROQAc5A (mod libSceLibcInternal.sprx) -> 0x800118a90
+<118>[payload.elf] m3b2c:   import sym[30] AV6ipCNa4Rw (mod libSceLibcInternal.sprx) -> 0x80011a8c0
+<118>[payload.elf] m3b2c:   import sym[31] lybyyKtP54c (mod libSceLibcInternal.sprx) -> 0x800118930
+<118>[payload.elf] m3b2c:   import sym[32] XepdqehVYe4 (mod libSceLibcInternal.sprx) -> 0x800118660
+<118>[payload.elf] m3b2c:   import sym[33] xeYO4u7uyJ0 (mod libSceLibcInternal.sprx) -> 0x800100fb0
+<118>[payload.elf] m3b2c:   import sym[34] lbB+UlZqVG0 (mod libSceLibcInternal.sprx) -> 0x800101240
+<118>[payload.elf] m3b2c:   import sym[35] uodLYyUip20 (mod libSceLibcInternal.sprx) -> 0x8000a4490
+<118>[payload.elf] m3b2c:   import sym[36] NLwJ3q+64bY (mod libSceLibcInternal.sprx) -> 0x80022d294
+<118>[payload.elf] m3b2c:   import sym[37] 5jNubw4vlAA (mod libSceLibcInternal.sprx) -> 0x80011b350
+<118>[payload.elf] m3b2c:   import sym[38] VkTAsrZDcJ0 (mod libkernel.sprx) -> 0x800010e70
+<118>[payload.elf] m3b2c:   import sym[39] Nd-u09VFSCA (mod libkernel.sprx) -> 0x800010e20
+<118>[payload.elf] m3b2c:   import sym[40] JZKw5+Wrnaw (mod libkernel.sprx) -> 0x80000c6a0
+<118>[payload.elf] m3b2c:   import sym[41] EotR8a3ASf4 (mod libkernel.sprx) -> 0x80000b6c0
+<118>[payload.elf] m3b2c:   import sym[42] oxMp8uPqa+U (mod libkernel.sprx) -> 0x800008360
+<118>[payload.elf] m3b2c:   import sym[43] nnoxZUHK+SA (mod libkernel.sprx) -> 0x800008180
+<118>[payload.elf] m3b2c:   import sym[44] lLMT9vJAck0 (mod libkernel.sprx) -> 0x800000fe0
+<118>[payload.elf] m3b2c:   import sym[45] ZsXLFtd2jqQ (mod libkernel.sprx) -> 0x800004610
+<118>[payload.elf] m3b2c:   import sym[46] +Pqub9HZCPo (mod libkernel.sprx) -> 0x8000044d0
+<118>[payload.elf] m3b2c:   import sym[47] CawZgCYqXWk (mod libkernel.sprx) -> 0x8000047e0
+<118>[payload.elf] m3b2c:   import sym[48] QuJYZ2KVGGQ (mod libkernel.sprx) -> 0x800001900
+<118>[payload.elf] m3b2c:   import sym[49] ih4CD9-gghM (mod libkernel.sprx) -> 0x800012900
+<118>[payload.elf] m3b2c:   import sym[50] qdlHjTa9hQ4 (mod libSceLibcInternal.sprx) -> 0x800100520
+<118>[payload.elf] m3b2c:   import sym[51] 8nY19bKoiZk (mod libkernel.sprx) -> 0x800000960
+<118>[payload.elf] m3b2c:   import sym[52] 9BcDykPmo1I (mod libkernel.sprx) -> 0x800002e00
+<118>[payload.elf] m3b2c:   import sym[53] mqQMh1zPPT8 (mod libkernel.sprx) -> 0x800000e60
+<118>[payload.elf] m3b2c:   import sym[54] AqBioC2vF3I (mod libkernel.sprx) -> 0x80000e2f0
+<118>[payload.elf] m3b2c:   import sym[55] JGMio+21L4c (mod libkernel.sprx) -> 0x800000d20
+<118>[payload.elf] m3b2c:   import sym[56] as8Od-tH1BI (mod libSceLibcInternal.sprx) -> 0x800255a50
+<118>[payload.elf] m3b2c:   import sym[57] wr23dPKyWc0 (mod libSceAgc.sprx) -> 0x800832700
+<118>[payload.elf] m3b2c:   import sym[58] 0MtUJ3BpGhE (mod libSceAgcDriver.sprx) -> 0x8008131c0
+<118>[payload.elf] m3b2c:   import sym[59] u8BkdHb1+Po (mod libSceAgcDriver.sprx) -> 0x800813450
+<118>[payload.elf] m3b2c:   import sym[60] smbQukfxYJM (mod libSceLibcInternal.sprx) -> 0x8001146a0
+<118>[payload.elf] m3b2c:   import sym[61] Ovb2dSJOAuE (mod libSceLibcInternal.sprx) -> 0x8000e3d80
+<118>[payload.elf] m3b2c:   import sym[62] g7zzzLDYGw0 (mod libSceLibcInternal.sprx) -> 0x800115930
+<118>[payload.elf] m3b2c:   import sym[63] QxmSHBCuKTk (mod libSceLibcInternal.sprx) -> 0x8001144c0
+<118>[payload.elf] m3b2c:   import sym[64] kW3GLb7QfPg (mod libSceAgc.sprx) -> 0x800839930
+<118>[payload.elf] m3b2c:   import sym[65] zqJhBxAKfsc (mod libSceLibcInternal.sprx) -> 0x800255a48
+<118>[payload.elf] m3b2c:   import sym[66] pDBDcY6uLSA (mod libSceLibcInternal.sprx) -> 0x8000df290
+<118>[payload.elf] m3b2c:   import sym[67] Q2V+iqvjgC0 (mod libSceLibcInternal.sprx) -> 0x800100430
+<118>[payload.elf] m3b2c:   import sym[68] aZK8lNei-Qw (mod libSceLibcInternal.sprx) -> 0x8000a8930
+<118>[payload.elf] m3b2c:   import sym[69] QrZZdJ8XsX0 (mod libSceLibcInternal.sprx) -> 0x8000a8670
+<118>[payload.elf] m3b2c:   import sym[70] MUjC4lbHrK4 (mod libSceLibcInternal.sprx) -> 0x8000a4540
+<118>[payload.elf] m3b2c:   import sym[71] cQke9UuBQOk (mod libkernel.sprx) -> 0x8000150f0
+<118>[payload.elf] m3b2c:   import sym[72] MBuItvba6z8 (mod libkernel.sprx) -> 0x800018340
+<118>[payload.elf] m3b2c:   import sym[73] 7H0iTOciTLo (mod libkernel.sprx) -> 0x80003d690
+<118>[payload.elf] m3b2c:   import sym[74] 2Z+PpY6CaJg (mod libkernel.sprx) -> 0x80003e710
+<118>[payload.elf] m3b2c:   import sym[75] Wi82ArQtAwg (mod libSceAgc.sprx) -> 0x80083a290
+<118>[payload.elf] m3b2c:   import sym[76] ZvwO9euwYzc (mod libSceAgc.sprx) -> 0x800834120
+<118>[payload.elf] m3b2c:   import sym[77] DfivPArhucg (mod libSceLibcInternal.sprx) -> 0x80011a660
+<118>[payload.elf] m3b2c:   import sym[78] hvUfkUIQcOE (mod libSceAgc.sprx) -> 0x800834d60
+<118>[payload.elf] m3b2c:   import sym[79] -HOOCn0JY48 (mod libSceAgc.sprx) -> 0x800834c90
+<118>[payload.elf] m3b2c:   import sym[80] n2fD4A+pb+g (mod libSceAgc.sprx) -> 0x8008328d0
+<118>[payload.elf] m3b2c:   import sym[81] tSBxhAPyytQ (mod libSceAgc.sprx) -> 0x800836cd0
+<118>[payload.elf] m3b2c:   import sym[82] GIIW2J37e70 (mod libSceAgc.sprx) -> 0x8008369f0
+<118>[payload.elf] m3b2c:   import sym[83] l4fM9K-Lyks (mod libSceAgc.sprx) -> 0x800836b80
+<118>[payload.elf] m3b2c:   import sym[84] 8N2tmT3jmC8 (mod libSceAgc.sprx) -> 0x800836c30
+<118>[payload.elf] m3b2c:   import sym[85] q88lQ+GP5Yk (mod libSceAgc.sprx) -> 0x800835310
+<118>[payload.elf] m3b2c:   import sym[86] Yw0jKSqop+E (mod libSceAgc.sprx) -> 0x800835240
+<118>[payload.elf] m3b2c:   import sym[87] 1D0H2KNjshE (mod libSceLibcInternal.sprx) -> 0x8000fa020
+<118>[payload.elf] m3b2c:   import sym[88] C6gWCWJKM+U (mod libSceLibcInternal.sprx) -> 0x8000f8ea0
+<118>[payload.elf] m3b2c:   import sym[89] mXlxhmLNMPg (mod libSceLibcInternal.sprx) -> 0x8000e7080
+<118>[payload.elf] m3b2c:   import sym[90] 8u8lPzUEq+U (mod libSceLibcInternal.sprx) -> 0x8000a7c40
+<118>[payload.elf] m3b2c:   import sym[91] 2Q0z6rnBrTE (mod libkernel.sprx) -> 0x800004150
+<118>[payload.elf] m3b2c:   import sym[92] f3dg2CSgRKY (mod libSceAgc.sprx) -> 0x80083ef70
+<118>[payload.elf] m3b2c:   import sym[93] MqAdbRMdNz4 (mod libSceAgc.sprx) -> 0x8008403f0
+<118>[payload.elf] m3b2c:   import sym[94] aRo9AhFUXcM (mod libkernel.sprx) -> 0x8000001f0
+<118>[payload.elf] m3b2c:   import sym[95] pebqbE5ws8s (mod libkernel.sprx) -> 0x800000240
+<118>[payload.elf] m3b2c:   import sym[96] kn0yiYeExgA (mod libSceLibcInternal.sprx) -> 0x8000f7750
+<118>[payload.elf] m3b2c:   import sym[97] UglJIZjGssM (mod libSceAgcDriver.sprx) -> 0x80080e960
+<118>[payload.elf] m3b2c:   import sym[98] AEJdIVZTEmo (mod libSceLibcInternal.sprx) -> 0x80010fe50
+<118>[payload.elf] m3b2c:   import sym[99] SbU3dwp80lQ (mod libSceVideoOut.sprx) -> 0x8007e5950
+<118>[payload.elf] m3b2c:   import sym[100] j6RaAUlaLv0 (mod libSceVideoOut.sprx) -> 0x8007e7630
+<118>[payload.elf] m3b2c:   import sym[101] YUeqkyT7mEQ (mod libSceAgc.sprx) -> 0x800837b70
+<118>[payload.elf] m3b2c:   import sym[102] h9z6+0hEydk (mod libSceAgc.sprx) -> 0x800838980
+<118>[payload.elf] m3b2c:   import sym[103] g0VTBxfJyu0 (mod libkernel.sprx) -> 0x800015640
+<118>[payload.elf] m3b2c:   import sym[104] 6XG4B33N09g (mod libkernel.sprx) -> 0x800001300
+<118>[payload.elf] m3b2c:   import sym[105] 1jfXLRVzisc (mod libkernel.sprx) -> 0x800015320
+<118>[payload.elf] m3b2c:   import sym[106] MpxhMh8QFro (mod libSceLibcInternal.sprx) -> 0x8000b9300
+<118>[payload.elf] m3b2c:   import sym[107] q1OvUam0BJU (mod libSceLibcInternal.sprx) -> 0x8002618e0
+<118>[payload.elf] m3b2c:   import sym[108] Fm-dmyywH9Q (mod libSceLibcInternal.sprx) -> 0x800100f90
+<118>[payload.elf] m3b2c:   import sym[109] juWbTNM+8hw (mod libkernel.sprx) -> 0x80000dec0
+<118>[payload.elf] m3b2c:   import sym[110] NN01qLRhiqU (mod libkernel.sprx) -> 0x800000c80
+<118>[payload.elf] m3b2c:   import sym[111] 7Xl257M4VNI (mod libkernel.sprx) -> 0x800007650
+<118>[payload.elf] m3b2c:   import sym[112] AEuF3F2f8TA (mod libSceLibcInternal.sprx) -> 0x800100900
+<118>[payload.elf] m3b2c:   import sym[113] YQ0navp+YIc (mod libSceLibcInternal.sprx) -> 0x8000e46a0
+<118>[payload.elf] m3b2c:   import sym[114] AHxyhN96dy4 (mod libSceLibcInternal.sprx) -> 0x8001008a0
+<118>[payload.elf] m3b2c:   import sym[115] HoLVWNanBBc (mod libkernel.sprx) -> 0x8000004e0
+<118>[payload.elf] m3b2c:   import sym[116] VAzswvTOCzI (mod libkernel.sprx) -> 0x800000480
+<118>[payload.elf] m3b2c:   import sym[117] viiwFMaNamA (mod libSceLibcInternal.sprx) -> 0x80011b4f0
+<118>[payload.elf] m3b2c:   import sym[118] ob5xAW4ln-0 (mod libSceLibcInternal.sprx) -> 0x8000a8440
+<118>[payload.elf] m3b2c:   import sym[119] zgXifHT9ErY (mod libSceVideoOut.sprx) -> 0x8007e5fe0
+<118>[payload.elf] m3b2c:   import sym[120] w0hLuNarQxY (mod libSceVideoOut.sprx) -> 0x8007e5b30
+<118>[payload.elf] m3b2c:   import sym[121] Up36PTk687E (mod libSceVideoOut.sprx) -> 0x8007e46b0
+<118>[payload.elf] m3b2c:   import sym[122] Nv8c-Kb+DUM (mod libSceVideoOut.sprx) -> 0x8007ea410
+<118>[payload.elf] m3b2c:   import sym[123] CBiu4mCE1DA (mod libSceVideoOut.sprx) -> 0x8007e5de0
+<118>[payload.elf] m3b2c:   import sym[124] PjS5uASwcV8 (mod libSceVideoOut.sprx) -> 0x8007d6c20
+<118>[payload.elf] m3b2c:   import sym[125] rKBUtgRrtbk (mod libSceVideoOut.sprx) -> 0x8007e5620
+<118>[payload.elf] m3b2c:   import sym[126] N5KDtkIjjJ4 (mod libSceVideoOut.sprx) -> 0x8007e53f0
+<118>[payload.elf] m3b2c:   import sym[127] uquVH4-Du78 (mod libSceVideoOut.sprx) -> 0x8007e61c0
+<118>[payload.elf] m3b2c:   import sym[128] fPxypibz2MY (mod libSceLibcInternal.sprx) -> 0x80010c3b0
+<118>[payload.elf] m3b2c:   import sym[129] fffwELXNVFA (mod libSceLibcInternal.sprx) -> 0x8000c2b00
+<118>[payload.elf] m3b2c:   import sym[130] wLlFkwG9UcQ (mod libSceLibcInternal.sprx) -> 0x80011c7b0
+<118>[payload.elf] m3b2c:   import sym[131] efhK-YSUYYQ (mod libSceLibcInternal.sprx) -> 0x80011c4b0
+<118>[payload.elf] m3b2c:   import sym[132] KdP-nULpuGw (mod libSceLibcInternal.sprx) -> 0x800100de0
+<118>[payload.elf] m3b2c:   import sym[133] oVkZ8W8-Q8A (mod libSceLibcInternal.sprx) -> 0x80011b5b0
+<118>[payload.elf] m3b2c:   import sym[134] 6sJWiWSRuqk (mod libSceLibcInternal.sprx) -> 0x8000b9000
+<118>[payload.elf] m3b2c:   import sym[135] 1Pk0qZQGeWo (mod libSceLibcInternal.sprx) -> 0x800105b50
+<118>[payload.elf] m3b2c:   import sym[136] Qazy8LmXTvw (mod libSceLibcInternal.sprx) -> 0x800104b30
+<118>[payload.elf] m3b2c:   import sym[137] rQFVBXp-Cxg (mod libSceLibcInternal.sprx) -> 0x800104920
+<118>[payload.elf] m3b2c:   import sym[138] Z4QosVuAsA0 (mod libkernel.sprx) -> 0x8000096c0
+<118>[payload.elf] m3b2c:   import sym[139] kiZSXIWd9vg (mod libSceLibcInternal.sprx) -> 0x80011a800
+<118>[payload.elf] m3b2c:   import sym[140] rDMyAf1Jhug (mod libSceLibcInternal.sprx) -> 0x8000ee720
+<118>[payload.elf] m3b2c:   import sym[141] -P6FNMzk2Kc (mod libSceLibcInternal.sprx) -> 0x8000ecfe0
+<118>[payload.elf] m3b2c:   import sym[142] 2WE3BTYVwKM (mod libSceLibcInternal.sprx) -> 0x8000ec010
+<118>[payload.elf] m3b2c:   import sym[143] wuAQt-j+p4o (mod libSceLibcInternal.sprx) -> 0x8000efd50
+<118>[payload.elf] m3b2c:   import sym[144] Q8pvJimUWis (mod libSceLibcInternal.sprx) -> 0x8000f0d70
+<118>[payload.elf] m3b2c:   import sym[145] dhK16CKwhQg (mod libSceLibcInternal.sprx) -> 0x8000f0d50
+<118>[payload.elf] m3b2c:   import sym[146] WkYnBHFsmW4 (mod libSceLibcInternal.sprx) -> 0x8000f0e60
+<118>[payload.elf] m3b2c:   import sym[147] fGPRa6T+Cu8 (mod libSceLibcInternal.sprx) -> 0x8000f0e40
+<118>[payload.elf] m3b2c:   import sym[148] hsi9drzHR2k (mod libSceLibcInternal.sprx) -> 0x8000e8a00
+<118>[payload.elf] m3b2c:   import sym[149] 9LCjpWyQ5Zc (mod libSceLibcInternal.sprx) -> 0x8000f9850
+<118>[payload.elf] m3b2c:   import sym[150] kA-TdiOCsaY (mod libSceLibcInternal.sprx) -> 0x8000f1c90
+<118>[payload.elf] m3b2c:   import sym[151] Q4rRL34CEeE (mod libSceLibcInternal.sprx) -> 0x8000f51d0
+<118>[payload.elf] m3b2c:   import sym[152] H8ya2H00jbI (mod libSceLibcInternal.sprx) -> 0x8000f4270
+<118>[payload.elf] m3b2c:   import sym[153] JrwFIMzKNr0 (mod libSceLibcInternal.sprx) -> 0x8000f7430
+<118>[payload.elf] m3b2c:   import sym[154] aesyjrHVWy4 (mod libSceLibcInternal.sprx) -> 0x8000a91a0
+<118>[payload.elf] m3b2c:   import sym[155] aaDMGGkXFxo (mod libSceLibcInternal.sprx) -> 0x8000f1d20
+<118>[payload.elf] m3b2c:   import sym[156] hcuQgD53UxM (mod libSceLibcInternal.sprx) -> 0x8000b91d0
+<118>[payload.elf] m3b2c:   import sym[157] WuMbPBKN1TU (mod libSceLibcInternal.sprx) -> 0x8000e7f00
+<118>[payload.elf] m3b2c:   import sym[158] Ls4tzzhimqQ (mod libSceLibcInternal.sprx) -> 0x80011a6d0
+<118>[payload.elf] m3b2c:   import sym[159] m5wN+SwZOR4 (mod libSceLibcInternal.sprx) -> 0x8001052a0
+<118>[payload.elf] m3b2c:   import sym[160] gNQ1V2vfXDE (mod libSceLibcInternal.sprx) -> 0x8000fed30
+<118>[payload.elf] m3b2c:   import sym[161] lKEN2IebgJ0 (mod libSceLibcInternal.sprx) -> 0x8000fed80
+<118>[payload.elf] m3b2c:   import sym[162] 5OqszGpy7Mg (mod libSceLibcInternal.sprx) -> 0x800114520
+<118>[payload.elf] m3b2c:   import sym[163] tcVi5SivF7Q (mod libSceLibcInternal.sprx) -> 0x800105890
+<118>[payload.elf] m3b2c:   import sym[164] NesIgTmfF0Q (mod libSceLibcInternal.sprx) -> 0x80010c410
+<118>[payload.elf] m3b2c:   import sym[165] cxqzgvGm1GI (mod libSceLibcInternal.sprx) -> 0x80024cbc8
+<118>[payload.elf] m3b2c:   import sym[166] n3y8Rn9hXJo (mod libSceLibcInternal.sprx) -> 0x8000c0d50
+<118>[payload.elf] m3b2c:   import sym[167] cqvea9uWpvQ (mod libSceLibcInternal.sprx) -> 0x80024cb98
+<118>[payload.elf] m3b2c:   import sym[168] XwLA5cTHjt4 (mod libSceLibcInternal.sprx) -> 0x8000dc800
+<118>[payload.elf] m3b2c:   import sym[169] dKjhNUf9FBc (mod libSceLibcInternal.sprx) -> 0x80024cc10
+<118>[payload.elf] m3b2c:   import sym[170] Kcb+MNSzZcc (mod libSceLibcInternal.sprx) -> 0x8000c0d50
+<118>[payload.elf] m3b2c:   import sym[171] n+aUKkC-3sI (mod libSceLibcInternal.sprx) -> 0x80024cbe0
+<118>[payload.elf] m3b2c:   import sym[172] XZzWt0ygWdw (mod libSceLibcInternal.sprx) -> 0x80024cb80
+<118>[payload.elf] m3b2c:   import sym[173] oQDS9nX05Qg (mod libSceLibcInternal.sprx) -> 0x8000c0d50
+<118>[payload.elf] m3b2c:   import sym[174] keXoyW-rV-0 (mod libSceLibcInternal.sprx) -> 0x80024cb50
+<118>[payload.elf] m3b2c:   import sym[175] Jc6E7N+dHz0 (mod libkernel.sprx) -> 0x80000e620
+<118>[payload.elf] m3b2c:   import sym[176] dnaeGXbjP6E (mod libSceLibcInternal.sprx) -> 0x8000efbe0
+<118>[payload.elf] m3b2c:   import sym[177] jbz9I9vkqkk (mod libSceLibcInternal.sprx) -> 0x8001062c0
+<118>[payload.elf] m3b2c:   import sym[178] wazw2x2m3DQ (mod libSceLibcInternal.sprx) -> 0x8000e4930
+<118>[payload.elf] m3b2c:   import sym[179] RIa6GnWp+iU (mod libSceLibcInternal.sprx) -> 0x80011b070
+<118>[payload.elf] m3b2c:   import sym[180] 9yDWMxEFdJU (mod libSceLibcInternal.sprx) -> 0x8000a88c0
+<118>[payload.elf] m3b2c:   import sym[181] mKoTx03HRWA (mod libkernel.sprx) -> 0x800006ce0
+<118>[payload.elf] m3b2c:   import sym[182] EjllaAqAPZo (mod libkernel.sprx) -> 0x800006d70
+<118>[payload.elf] m3b2c:   import sym[183] 0TyVk4MSLt0 (mod libkernel.sprx) -> 0x8000050e0
+<118>[payload.elf] m3b2c:   import sym[184] dJcuQVn6-Iw (mod libkernel.sprx) -> 0x800006d20
+<118>[payload.elf] m3b2c:   import sym[185] RXXqi4CtF8w (mod libkernel.sprx) -> 0x8000051b0
+<118>[payload.elf] m3b2c:   import sym[186] mkx2fVhNMsg (mod libkernel.sprx) -> 0x800006490
+<118>[payload.elf] m3b2c:   import sym[187] 2MOy+rUfuhQ (mod libkernel.sprx) -> 0x8000061f0
+<118>[payload.elf] m3b2c:   import sym[188] 27bAgiJmOh0 (mod libkernel.sprx) -> 0x800005d70
+<118>[payload.elf] m3b2c:   import sym[189] Op8TBGY5KHg (mod libkernel.sprx) -> 0x800005ba0
+<118>[payload.elf] m3b2c:   import sym[190] cpCOXWMgha0 (mod libSceLibcInternal.sprx) -> 0x80010f720
+<118>[payload.elf] m3b2c:   import sym[191] BPE9s9vQQXo (mod libkernel.sprx) -> 0x800012920
+<118>[payload.elf] m3b2c:   import sym[192] Oy6IpwgtYOk (mod libkernel.sprx) -> 0x800012910
+<118>[payload.elf] m3b2c:   import sym[193] UqDGjXA5yUM (mod libkernel.sprx) -> 0x800000820
+<118>[payload.elf] m3b2c:   import sym[194] M4YYbSFfJ8g (mod libSceLibcInternal.sprx) -> 0x800114850
+<118>[payload.elf] m3b2c:   import sym[195] CRJcH8CnPSI (mod libSceLibcInternal.sprx) -> 0x8001156a0
+<118>[payload.elf] m3b2c:   import sym[196] mkawd0NA9ts (mod libkernel.sprx) -> 0x800010f80
+<118>[payload.elf] m3b2c:   import sym[197] DFmMT80xcNI (mod libkernel.sprx) -> 0x800011420
+<118>[payload.elf] m3b2c:   import sym[198] Wh7HbV7JFqc (mod libkernel.sprx) -> 0x800000ee0
+<118>[payload.elf] m3b2c:   import sym[199] 3QIPIh-GDjw (mod libSceLibcInternal.sprx) -> 0x800105350
+<118>[payload.elf] m3b2c:   import sym[200] 2vDqwBlpF-o (mod libSceLibcInternal.sprx) -> 0x800106590
+<118>[payload.elf] m3b2c:   import sym[201] V02oFv+-JzA (mod libSceLibcInternal.sprx) -> 0x8000ee700
+<118>[payload.elf] m3b2c:   import sym[202] ytQULN-nhL4 (mod libkernel.sprx) -> 0x80000a4a0
+<118>[payload.elf] m3b2c:   import sym[203] 1471ajPzxh0 (mod libkernel.sprx) -> 0x80000a3a0
+<118>[payload.elf] m3b2c:   import sym[204] iGjsr1WAtI0 (mod libkernel.sprx) -> 0x80000a7e0
+<118>[payload.elf] m3b2c:   import sym[205] EgmLo6EWgso (mod libkernel.sprx) -> 0x80000b370
+<118>[payload.elf] m3b2c:   import sym[206] sIlRvQqsN2Y (mod libkernel.sprx) -> 0x80000b100
+<118>[payload.elf] m3b2c:   import sym[207] VOBg+iNwB-4 (mod libSceLibcInternal.sprx) -> 0x800114460
+<118>[payload.elf] m3b2c:   import sym[208] 4uJJNi+C9wk (mod libSceLibcInternal.sprx) -> 0x8000e4780
+<118>[payload.elf] m3b2c:   import sym[209] kHg45qPC6f0 (mod libSceLibcInternal.sprx) -> 0x80011b0c0
+<118>[payload.elf] m3b2c:   import sym[210] q0F6yS-rCms (mod libSceLibcInternal.sprx) -> 0x8000e3c70
+<118>[payload.elf] m3b2c:   import sym[211] UteVS6B1ZrU (mod libkernel.sprx) -> 0x800035d30
+<118>[payload.elf] m3b2c:   import sym[212] biY+kcVB5D4 (mod libkernel.sprx) -> 0x800035d60
+<118>[payload.elf] m3b2c:   import sym[213] oiT0vgzmW0M (mod libkernel.sprx) -> 0x800035d40
+<118>[payload.elf] m3b2c:   import sym[214] ucFJiTO1EUw (mod libkernel.sprx) -> 0x800035d50
+<118>[payload.elf] m3b2c:   import sym[215] Y5DhuDKGlnQ (mod libSceLibcInternal.sprx) -> 0x8000e80f0
+<118>[payload.elf] m3b2c:   import sym[216] kDZvoVssCgQ (mod libSceLibcInternal.sprx) -> 0x80011b880
+<118>[payload.elf] m3b2c:   import sym[217] XGnuIBmEmyk (mod libSceLibcInternal.sprx) -> 0x80011b310
+<118>[payload.elf] m3b2c:   import sym[218] 3GPpjQdAMTw (mod libSceLibcInternal.sprx) -> 0x800129ce0
+<118>[payload.elf] m3b2c:   import sym[219] tsvEmnenz48 (mod libSceLibcInternal.sprx) -> 0x8000bb390
+<118>[payload.elf] m3b2c:   import sym[220] 9rAeANT2tyE (mod libSceLibcInternal.sprx) -> 0x800129d90
+<118>[payload.elf] m3b2c:   import sym[221] 2emaaluWzUw (mod libSceLibcInternal.sprx) -> 0x800129e00
+<118>[payload.elf] m3b2c:   import sym[222] ltCfaGr2JGE (mod libkernel.sprx) -> 0x80003ce40
+<118>[payload.elf] m3b2c:   import sym[223] ttHNfU+qDBU (mod libkernel.sprx) -> 0x80003be30
+<118>[payload.elf] m3b2c:   import sym[224] dQHWEsJtoE4 (mod libkernel.sprx) -> 0x800009410
+<118>[payload.elf] m3b2c:   import sym[225] mDmgMOGVUqg (mod libkernel.sprx) -> 0x800009500
+<118>[payload.elf] m3b2c:   import sym[226] HF7lK46xzjY (mod libkernel.sprx) -> 0x8000095b0
+<118>[payload.elf] m3b2c:   import sym[227] Io9+nTKXZtA (mod libkernel.sprx) -> 0x80003c0a0
+<118>[payload.elf] m3b2c:   import sym[228] K-jXhbt2gn4 (mod libkernel.sprx) -> 0x80003d150
+<118>[payload.elf] m3b2c:   import sym[229] +U1R4WtXvoc (mod libkernel.sprx) -> 0x8000075b0
+<118>[payload.elf] m3b2c:   import sym[230] FJrT5LuUBAU (mod libkernel.sprx) -> 0x800007830
+<118>[payload.elf] m3b2c:   import sym[231] yS8U2TGCe1A (mod libkernel.sprx) -> 0x80000df50
+<118>[payload.elf] m3b2c:   import sym[232] mqULNdimTn0 (mod libkernel.sprx) -> 0x800040860
+<118>[payload.elf] m3b2c:   import sym[233] 6BpEZuDT7YI (mod libkernel.sprx) -> 0x8000409a0
+<118>[payload.elf] m3b2c:   import sym[234] 0-KXaS70xy4 (mod libkernel.sprx) -> 0x800040ed0
+<118>[payload.elf] m3b2c:   import sym[235] WrOLvHU0yQM (mod libkernel.sprx) -> 0x800040e70
+<118>[payload.elf] m3b2c:   import sym[236] QcteRwbsnV0 (mod libkernel.sprx) -> 0x80000e6a0
+<118>[payload.elf] m3b2c:   import sym[237] 7Psx1DlAyE4 (mod libSceLibcInternal.sprx) -> 0x800115920
+<118>[payload.elf] m3b2c:   import sym[238] QJ5xVfKkni0 (mod libSceLibcInternal.sprx) -> 0x800124ad0
+<118>[payload.elf] m3b2c:   import sym[239] LEbYWl9rBc8 (mod libSceLibcInternal.sprx) -> 0x800128910
+<118>[payload.elf] m3b2c:   import sym[240] 34nH7v2xvNQ (mod libSceLibcInternal.sprx) -> 0x800128920
+<118>[payload.elf] m3b2c:   import sym[241] bLPn1gfqSW8 (mod libSceLibcInternal.sprx) -> 0x80024cc28
+<118>[payload.elf] m3b2c:   import sym[241] bLPn1gfqSW8 (mod libSceLibcInternal.sprx) -> 0x80024cc28
+<118>[payload.elf] m3b2c:   import sym[242] nW9JRkciRk4 (mod libSceLibcInternal.sprx) -> 0x800114450
+<118>[payload.elf] m3b2c:   import sym[243] 7-a7sBHeUQ8 (mod libSceLibcInternal.sprx) -> 0x800125ba0
+<118>[payload.elf] m3b2c:   import sym[244] 7SXNu+0KBYQ (mod libSceLibcInternal.sprx) -> 0x8001280e0
+<118>[payload.elf] m3b2c:   import sym[245] WkkeywLJcgU (mod libSceLibcInternal.sprx) -> 0x80011ff80
+<118>[payload.elf] m3b2c:   import sym[246] d3dMyWORw8A (mod libSceLibcInternal.sprx) -> 0x8001285e0
+<118>[payload.elf] m3b2c:   import sym[247] lt0mLhNwjs0 (mod libSceLibcInternal.sprx) -> 0x80024cc70
+<118>[payload.elf] m3b2c:   import sym[248] ++ge3jYlHW8 (mod libSceLibcInternal.sprx) -> 0x8000c12c0
+<118>[payload.elf] m3b2c:   import sym[249] Azw9C8cy7FY (mod libSceLibcInternal.sprx) -> 0x80024cc40
+<118>[payload.elf] m3b2c:   import sym[250] udTM6Nxx-Ng (mod libSceLibcInternal.sprx) -> 0x80024ca90
+<118>[payload.elf] m3b2c:   import sym[251] uBlwRfRb-CM (mod libSceLibcInternal.sprx) -> 0x8000c10a0
+<118>[payload.elf] m3b2c:   import sym[252] uCRed7SvX5E (mod libSceLibcInternal.sprx) -> 0x8000dc7e0
+<118>[payload.elf] m3b2c:   import sym[253] zMCYAqNRllc (mod libSceLibcInternal.sprx) -> 0x8000c2c30
+<118>[payload.elf] m3b2c:   import sym[254] byV+FWlAnB4 (mod libSceLibcInternal.sprx) -> 0x80024d7c8
+<118>[payload.elf] m3b2c:   import sym[254] byV+FWlAnB4 (mod libSceLibcInternal.sprx) -> 0x80024d7c8
+<118>[payload.elf] m3b2c:   import sym[254] byV+FWlAnB4 (mod libSceLibcInternal.sprx) -> 0x80024d7c8
+<118>[payload.elf] m3b2c:   import sym[254] byV+FWlAnB4 (mod libSceLibcInternal.sprx) -> 0x80024d7c8
+<118>[payload.elf] m3b2c:   import sym[255] -L+-8F0+gBc (mod libSceLibcInternal.sprx) -> 0x80024cad8
+<118>[payload.elf] m3b2c:   import sym[256] RBcs3uut1TA (mod libSceLibcInternal.sprx) -> 0x80011b080
+<118>[payload.elf] m3b2c:   import sym[257] 5AYcEn7aoro (mod libSceLibcInternal.sprx) -> 0x800128d60
+<118>[payload.elf] m3b2c:   import sym[258] 3rJJb81CDM4 (mod libSceLibcInternal.sprx) -> 0x8000dc7c0
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[259] pZ9WXcClPO8 (mod libSceLibcInternal.sprx) -> 0x80024d818
+<118>[payload.elf] m3b2c:   import sym[260] XilOsTdCZuM (mod libSceLibcInternal.sprx) -> 0x8000c10a0
+<118>[payload.elf] m3b2c:   import sym[261] xENtRue8dpI (mod libSceLibcInternal.sprx) -> 0x800112c40
+<118>[payload.elf] m3b2c:   import sym[262] oe9tS0VztYk (mod libSceLibcInternal.sprx) -> 0x8000c10a0
+<118>[payload.elf] m3b2c:   import sym[263] DAbZ-Vfu6lQ (mod libSceLibcInternal.sprx) -> 0x800128d70
+<118>[payload.elf] m3b2c:   import sym[264] nJz16JE1txM (mod libSceLibcInternal.sprx) -> 0x8001234e0
+<118>[payload.elf] m3b2c:   import sym[265] 9ByRMdo7ywg (mod libSceLibcInternal.sprx) -> 0x80024d880
+<118>[payload.elf] m3b2c:   import sym[266] 2iW5Fv+kFxs (mod libSceLibcInternal.sprx) -> 0x8000bdea0
+<118>[payload.elf] m3b2c:   import sym[267] fnUEjBCNRVU (mod libSceLibcInternal.sprx) -> 0x8000e52f0
+<118>[payload.elf] m3b2c:   import sym[268] x8LHSvl5N6I (mod libSceLibcInternal.sprx) -> 0x80024cac0
+<118>[payload.elf] m3b2c:   import sym[269] wgDImKoGKCM (mod libSceLibcInternal.sprx) -> 0x8000c0d50
+<118>[payload.elf] m3b2c:   import sym[270] n88vx3C5nW8 (mod libkernel.sprx) -> 0x800000b40
+<118>[payload.elf] m3b2c:   import sym[271] DRuBt2pvICk (mod libkernel.sprx) -> 0x8000003e0
+<118>[payload.elf] m3b2c:   import sym[272] 6c3rCVE-fTU (mod libkernel.sprx) -> 0x800000420
+<118>[payload.elf] m3b2c:   import sym[273] DRGXpDDh8Ng (mod libkernel.sprx) -> 0x800000e80
+<118>[payload.elf] m3b2c:   import sym[274] NNtFaKJbPt0 (mod libkernel.sprx) -> 0x800000440
+<118>[payload.elf] m3b2c: relocations: 10318 RELATIVE, 313 imports resolved, 0 failed
+<118>[payload.elf] m3b2c:   mprotect whole region 0x2080e0000..0x209520000 RWX -> 0
+<118>[payload.elf] m3b2c:   pre-call: GOT open=0xff8548287f8b4809 write=0x840f01c5f641e675 close=0xe9ce014d00000272 | entry[0x10]=0x56415741e5894855
+<118>[payload.elf] m3b2c: called 1 call_result 0 (module_start returns 0)
+<118>[payload.elf] m3b2c: marker file exists: "LSFG backend initialized inside the game
+"
+<118>[payload.elf] m3b2c: SUCCESS: a real SCE module (with resolved imports) loaded and ran inside the game. M3b-2c done.
+<118>[payload.elf] m3b2c: GOT left to the module's frame loop (its hook restores it when done)
+m3b2c: done
+# process pid=207, payload.elf calls exit() exit_value=0.
+[KERNEL] WARNING: called fdescfree(), but remain BUDGET_FD_FILE (ret=499)
+<118>[SceShellCore] VM Stats: RSS 318.5 1355.0, kernel 404.4 128.9, wire count 590.1 157.6, swap out 0.0, page table CPU 6606/9216 GPU 214/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.2 677.7/5658.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.8/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.7 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 166.8/ 333.5 NPXS40093 SceCdlgApp
+### suspendPoint timeout 200msec (4089)
+<118>[SceConsoleFeatureFlagChecker] W:\Build\J03633095\vsh\shell\shell_core\console_feature_flag_checker\cffchecker.cpp(857) getCurrentTick: CFFCHECKER_RTRACE::0x80b50001
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[SceSystemStateMgr] No user input for 180 seconds
+<118>[SceConsoleFeatureFlagChecker] W:\Build\J03633095\vsh\shell\shell_core\console_feature_flag_checker\cffchecker.cpp(857) getCurrentTick: CFFCHECKER_RTRACE::0x80b50001
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[AppDb][AppBrowse] DisplayPeriodPollingThread()[159]: EmsPushContentRetriever::DisplayPeriodPollingThread() - sceRtcGetCurrentAdNetworkTick(): currentTickRet=[0x80b50001]

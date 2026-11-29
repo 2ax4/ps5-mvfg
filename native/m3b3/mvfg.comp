@@ -1,0 +1,261 @@
+#version 450
+// mvfg.comp - the game motion-vector frame generation (2026-11-28, AI-assisted; MVFG-DESIGN.md option B, phase 3;
+// mvfg.inc records it, HANDOFF item 51). One source, compiled once per pass with -DPASS=n (gen_mvfg_spv_h.sh).
+//
+// Convention (HANDOFF items 48/50): F_k(p) = F_{k-1}(p + 1.5 m_k(p / 1.5)) - motion in render pixels (2560x1440),
+// pointing from the current frame to the previous one; depth reversed-Z, metres = 0.05 / d. The block recorded for
+// frame j runs at frame j+1's flip, when the game's targets hold frame j+1's motion and depth: PASS 0 snapshots those
+// into a 3-slot ring (tagged j+1); the rest generate the frames between j-1 (A, t = 0) and j (B, t = 1) from slot j
+// (snapshotted by the previous block) and frame j-1's depth (slot j-1). Every pass checks the tags it needs.
+//
+// passes: 0 snap, 1 prep (3x3 nearest-depth dilation; clears), 2 scatter keys (B's texels to time t, 2x2 footprint,
+// atomicMax of depth: the nearest wins), 3 scatter motion (the winners), 4 pyramid down (farthest valid child),
+// 5 pyramid up (holes take the parent), 6 resolve (4K: two bilinear fetches, A-depth visibility, HUD keep).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const uint RW = 2560u, RH = 1440u, RN = RW * RH;
+const float S = 1.5;
+const float NEAR = 0.05;
+
+layout(push_constant) uniform PC
+{
+    uint seq;    // the frame this block is for (j)
+    uint ntimes; // generated frames (1 or 2)
+    float t0;    // their times
+    float t1;
+    float t;     // resolve: this one's time
+    uint half_;  // resolve / pyramid: which time (0, 1)
+    uint hud_mask; // resolve: 1 = the fixed HUD rectangles are not interpolated (/data/gta6-fg-nohudmask turns it off)
+    uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
+                 //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
+} pc;
+
+uint slot_of(uint frame) { return frame % 3u; }
+/* a slot whose motion is left over from the last world frame (menus, HANDOFF item 53): tagged frame | STALE */
+const uint STALE = 0x80000000u;
+/* a slot whose frame starts a camera cut (HANDOFF item 55): tagged frame | CUT. Only B's tag is tested for it: the motion
+ * from the frame before the cut to the cut frame is meaningless; the block after (A = the cut frame) is ordinary. */
+const uint CUT = 0x40000000u;
+
+#if PASS == 0 // ---------------- snap: the live motion + depth (frame j+1's) into slot j+1 ----------------
+layout(set = 0, binding = 0) uniform texture2D motion_tex;
+layout(set = 0, binding = 1) uniform texture2D depth_tex;
+layout(std430, set = 0, binding = 2) writeonly buffer Snap { uvec2 px[]; } snap;
+layout(std430, set = 0, binding = 3) buffer Tags { uint tag[4]; } tags;
+void main()
+{
+    const uvec2 o = gl_GlobalInvocationID.xy;
+    if (o.x >= RW || o.y >= RH)
+        return;
+    const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
+    const float d = texelFetch(depth_tex, ivec2(o), 0).x;
+    const uint slot = slot_of(pc.seq + 1u);
+    snap.px[slot * RN + o.y * RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
+    if (o.x == 0u && o.y == 0u)
+        tags.tag[slot] = (pc.seq + 1u) | ((pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u));
+}
+#elif PASS == 1 // ---------------- prep: dilate frame j's motion by nearest depth; clear keys + level 0 ----------------
+layout(std430, set = 0, binding = 0) readonly buffer Snap { uvec2 px[]; } snap;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dil;
+layout(std430, set = 0, binding = 2) writeonly buffer Keys { uint k[]; } keys;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl0a;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl0b;
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(RW) || o.y >= int(RH))
+        return;
+    const uint base = slot_of(pc.seq) * RN;
+    float bd = -1.0;
+    vec2 bm = vec2(0.0);
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const ivec2 q = clamp(o + ivec2(dx, dy), ivec2(0), ivec2(RW - 1u, RH - 1u));
+            const uvec2 w = snap.px[base + uint(q.y) * RW + uint(q.x)];
+            const float d = uintBitsToFloat(w.y);
+            if (d > bd)
+            {
+                bd = d;
+                bm = unpackHalf2x16(w.x);
+            }
+        }
+    imageStore(dil, o, vec4(bm, max(bd, 0.0), 1.0));
+    const uint i = uint(o.y) * RW + uint(o.x);
+    keys.k[i] = 0u;
+    keys.k[RN + i] = 0u;
+    imageStore(lvl0a, o, vec4(0.0));
+    imageStore(lvl0b, o, vec4(0.0));
+}
+#elif PASS == 2 || PASS == 3 // ---------------- scatter: B's texels to their place at time t ----------------
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D dil;
+layout(std430, set = 0, binding = 1) buffer Keys { uint k[]; } keys;
+#if PASS == 3
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D lvl0a;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl0b;
+#endif
+void splat(uint which, vec2 pos, uint key, vec4 v)
+{
+    const ivec2 f = ivec2(floor(pos));
+    for (int j = 0; j < 4; ++j)
+    {
+        const ivec2 q = f + ivec2(j & 1, j >> 1);
+        if (q.x < 0 || q.y < 0 || q.x >= int(RW) || q.y >= int(RH))
+            continue;
+        const uint i = which * RN + uint(q.y) * RW + uint(q.x);
+#if PASS == 2
+        atomicMax(keys.k[i], key);
+#else
+        if (keys.k[i] == key)
+        {
+            if (which == 0u)
+                imageStore(lvl0a, q, v);
+            else
+                imageStore(lvl0b, q, v);
+        }
+#endif
+    }
+}
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(RW) || o.y >= int(RH))
+        return;
+    const vec4 v = imageLoad(dil, o);
+    const uint key = floatBitsToUint(max(v.z, 0.0)) + 1u; // reversed-Z: larger = nearer; +1 so the sky (0) still counts
+    const vec4 w = vec4(v.xy, v.z, 1.0);
+    splat(0u, vec2(o) + (1.0 - pc.t0) * v.xy, key, w);
+    if (pc.ntimes > 1u)
+        splat(1u, vec2(o) + (1.0 - pc.t1) * v.xy, key, w);
+}
+#elif PASS == 4 // ---------------- pyramid down: each cell = its farthest valid child ----------------
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D src;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst;
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 dsz = imageSize(dst), ssz = imageSize(src);
+    if (o.x >= dsz.x || o.y >= dsz.y)
+        return;
+    vec4 best = vec4(0.0);
+    float bd = 1e30;
+    for (int j = 0; j < 4; ++j)
+    {
+        const ivec2 q = o * 2 + ivec2(j & 1, j >> 1);
+        if (q.x >= ssz.x || q.y >= ssz.y)
+            continue;
+        const vec4 v = imageLoad(src, q);
+        if (v.w > 0.5 && v.z < bd)
+        {
+            bd = v.z;
+            best = v;
+        }
+    }
+    imageStore(dst, o, best);
+}
+#elif PASS == 5 // ---------------- pyramid up: a hole takes its parent ----------------
+layout(set = 0, binding = 0, rgba16f) uniform image2D fine;
+layout(set = 0, binding = 1, rgba16f) uniform readonly image2D parent;
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = imageSize(fine);
+    if (o.x >= sz.x || o.y >= sz.y)
+        return;
+    if (imageLoad(fine, o).w > 0.5)
+        return;
+    const vec4 p = imageLoad(parent, min(o / 2, imageSize(parent) - 1));
+    if (p.w > 0.5)
+        imageStore(fine, o, vec4(p.xyz, 1.0));
+}
+#elif PASS == 6 // ---------------- resolve: the generated frame at time t, at 4K ----------------
+layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1 (t = 0)
+layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j   (t = 1)
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // motion at time t, holes filled
+layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys;
+layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
+layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[4]; } tags;
+layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
+float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 osz = imageSize(outImg);
+    if (p.x >= osz.x || p.y >= osz.y)
+        return;
+    /* a menu (owner 2026-11-28: the bottom-right button hints ghosted): the game stops calling its upscaler, so the
+     * motion is the last world frame's and would drag the menu's text along it. A or B without world motion (in the
+     * menu, entering it, leaving it): the nearer real frame, like the HUD rectangles. */
+    if (tags.tag[slot_of(pc.seq)] == (pc.seq | STALE) || tags.tag[slot_of(pc.seq - 1u)] == ((pc.seq - 1u) | STALE) ||
+        tags.tag[slot_of(pc.seq)] == (pc.seq | CUT))
+    {
+        imageStore(outImg, p, pc.t < 0.5 ? texelFetch(frameA, p, 0) : texelFetch(frameB, p, 0));
+        return;
+    }
+    if (tags.tag[slot_of(pc.seq)] != pc.seq)
+    {
+        /* frame j's motion was never snapshotted (its block did not run): show frame j rather than guess */
+        imageStore(outImg, p, texelFetch(frameB, p, 0));
+        return;
+    }
+    const vec2 fsz = vec2(textureSize(frameA, 0));
+    const ivec2 r = clamp(ivec2(vec2(p) / S), ivec2(0), ivec2(RW - 1u, RH - 1u));
+    const vec4 v = imageLoad(lvl0, r);
+    const vec2 m = v.xy * S;
+    const bool hole = keys.k[pc.half_ * RN + uint(r.y) * RW + uint(r.x)] == 0u;
+    const vec2 c = vec2(p) + 0.5;
+    const vec2 qA = c + pc.t * m;
+    const vec2 qB = c - (1.0 - pc.t) * m;
+    const vec4 cA = textureLod(frameA, qA / fsz, 0.0);
+    const vec4 cB = textureLod(frameB, qB / fsz, 0.0);
+    const vec2 lim = vec2(osz);
+    const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
+    const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
+    bool visA = inA;
+    const uint prev = pc.seq - 1u;
+    if (visA && (tags.tag[slot_of(prev)] & ~CUT) == prev)
+    {
+        /* is the point hidden in A by something nearer? (frame j-1's depth, snapshotted two blocks ago) */
+        const ivec2 ra = clamp(ivec2(qA / S), ivec2(0), ivec2(RW - 1u, RH - 1u));
+        const float dA = uintBitsToFloat(snap.px[slot_of(prev) * RN + uint(ra.y) * RW + uint(ra.x)].y);
+        /* polish round 1 (HANDOFF item 52): tighter (a car's bumper is only ~7 % nearer than the road just behind
+         * it: 0.9 / 0.15 m let it through) and two-sided (A showing something much FARTHER than the point there
+         * means the point was not there). Offline: deck frame 2851 error 17.28 -> 16.70, driving unchanged. */
+        const float zA = metres(dA), zP = metres(v.z);
+        visA = zA > zP * 0.97 - 0.05 && zA < zP * 1.3 + 1.0;
+    }
+    const bool visB = !hole && inB;
+    const float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : 1.0 - pc.t));
+    vec4 o = cA * wA + cB * (1.0 - wA);
+    /* the HUD: the same at the same place in A and B while the scene moves under it -> keep it in place */
+    const vec4 a0 = texelFetch(frameA, p, 0), b0 = texelFetch(frameB, p, 0);
+    const vec3 dd = abs(a0.rgb - b0.rgb);
+    const float du = max(dd.r, max(dd.g, dd.b)) * 255.0;
+    if (du < 3.0 && length(m) > 2.0)
+        o = (a0 + b0) * 0.5;
+    /* overlays the game's vectors do not describe (the minimap's moving map, owner 2026-11-28; HUD markers): where
+     * both warped samples are valid but clearly disagree while the same place barely changed, the same place wins.
+     * Strict on purpose: offline (mvfg_proto.py --consistency 2) it fires on 2-3.5 % of world pixels and lowers the
+     * error slightly; the loose version (14-21 %) raised it. */
+    else if (visA && visB)
+    {
+        const vec3 dwv = abs(cA.rgb - cB.rgb);
+        const float dw = max(dwv.r, max(dwv.g, dwv.b)) * 255.0;
+        if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
+            o = a0 * (1.0 - pc.t) + b0 * pc.t;
+    }
+    /* the HUD's fixed overlays, never interpolated (owner 2026-11-28: the minimap still ghosted looking left/right -
+     * it is SEE-THROUGH, so the world moves under the map and no per-pixel rule can tell them apart): the nearer real
+     * frame, so the map updates at the game's own rate, sharp. 4K rectangles from capture-20261128-183039 and
+     * calib-20261128-182035: the minimap with its icons (bottom left) and the compass bar (top centre). */
+    if (pc.hud_mask != 0u)
+    {
+        const bool minimap = p.x >= 40 && p.x < 720 && p.y >= 1720 && p.y < 2150;
+        const bool compass = p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
+        if (minimap || compass)
+            o = pc.t < 0.5 ? a0 : b0;
+    }
+    imageStore(outImg, p, vec4(o.rgb, b0.a));
+}
+#endif

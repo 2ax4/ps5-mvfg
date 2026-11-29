@@ -1,0 +1,312 @@
+/* gta6fg.c - the one payload (2026-11-29, AI-assisted; HANDOFF item 54): m2inj + wait for the world + m3b3c.
+ *
+ * Owner flow: close the game, send gta6-fg.elf, launch the game, play. Frame generation comes on by itself once the game
+ * draws its world (~5 s of it), the same moment the two-payload flow used ("in scene, send the module").
+ *
+ *   1. refuse if the game is already running: m2inj must catch the launch, and one module per launch (a second module
+ *      wedges the console, HANDOFF operational rules);
+ *   2. m2inj_main (part_m2inj.c = m2inj.c unchanged): hook the launch, append our 4 display buffers;
+ *   3. check the combined registration succeeded (reg_shared.expanded) - else stop, nothing loaded;
+ *   4. wait for the world: a 22-byte counting stub on the fallback upscaler's apply slot (vtable slot 13) - the game
+ *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
+ *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
+ *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
+ * Progress: stdout/klog ("gta6-fg:") and /data/gta6-fg-loader.txt.
+ */
+#include <fcntl.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
+
+#include <ps5/kernel.h>
+#include <ps5/klog.h>
+#include <ps5/mdbg.h>
+
+#include "reg_shared.h"
+#include "alloc_shared.h"
+
+int m2inj_main(void);
+int m3b3c_main(void);
+
+#define TITLE_ID "PPSA38500"
+#define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
+#define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
+#define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u) /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
+#define VA_APPLY_ORIG 0x62eae60u
+#define VA_STUB 0x8f6af80u                /* the cave's gap after the reghook blob (0x8f6a000 + 3749 bytes) */
+#define VA_STUB_END 0x8f6b000u            /* m3b3c's threadblob starts here */
+#define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
+#define VA_EBOOT_END 0xe7c8000u
+#define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
+#define LOG_PATH "/data/gta6-fg-loader.txt"
+#ifndef ONE_60
+#define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
+#endif
+#ifndef ONE_TESTER
+#define ONE_TESTER 0 /* build.sh TESTER=1: no Lossless.dll inside (the player brings their own) */
+#endif
+#if ONE_60
+#define ONE_NAME_V "30->60, Lossless Scaling (the module of m3b3c.elf 9ee710a7)"
+#else
+#define ONE_NAME_V "40->120, motion-vector frame generation"
+#endif
+#if ONE_TESTER
+#define ONE_NAME ONE_NAME_V ", tester build"
+#else
+#define ONE_NAME ONE_NAME_V
+#endif
+#define WORLD_SAMPLE_MS 500
+#define WORLD_MIN_CALLS 8   /* per sample: >= 16 calls/s (the game runs ~40) */
+#define WORLD_SAMPLES 10    /* in a row: 5 s of world */
+#define WORLD_MAX_S (30 * 60)
+
+_Static_assert(VA_REG_DATA + sizeof(struct reg_shared) <= VA_COUNT, "reg_shared overlaps the stub counter");
+_Static_assert(VA_ALLOC_DATA + sizeof(struct alloc_shared) <= VA_COUNT, "alloc_shared overlaps the stub counter");
+#define STUB_LEN 21u /* lock inc [counter] (8) + movabs r11, orig (10) + jmp r11 (3) */
+_Static_assert(VA_STUB + STUB_LEN <= VA_STUB_END, "stub does not fit the cave gap");
+
+typedef struct app_info {
+    uint32_t app_id;
+    uint64_t unknown1;
+    uint32_t app_type;
+    char title_id[10];
+    char unknown2[0x3c];
+} app_info_t;
+int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
+
+static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void out(const char *fmt, ...) {
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    fputs(line, stdout);
+    fflush(stdout);
+    klog_printf("gta6-fg: %s", line);
+    const int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd >= 0) {
+        (void)write(fd, line, strlen(line));
+        close(fd);
+    }
+}
+static void sleep_ms(long ms) {
+    struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+    nanosleep(&ts, NULL);
+}
+static void raise_rights(void) {
+    static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    const pid_t self = getpid();
+    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
+        (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
+        (void)kernel_set_ucred_caps(self, caps);
+    }
+}
+static pid_t find_game(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t len = 0;
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
+        return -1;
+    len += len / 4;
+    uint8_t *buf = malloc(len);
+    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
+        free(buf);
+        return -1;
+    }
+    pid_t found = 0;
+    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
+        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
+        if (ki->ki_structsize <= 0)
+            break;
+        app_info_t ai;
+        memset(&ai, 0, sizeof(ai));
+        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
+            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
+                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
+                    found = ki->ki_pid;
+        p += ki->ki_structsize;
+    }
+    free(buf);
+    return found;
+}
+static int proc_stopped(pid_t pid) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    static unsigned char buf[8192];
+    size_t len = sizeof(buf);
+    if (sysctl(mib, 4, buf, &len, NULL, 0) != 0 || len == 0 || ((struct kinfo_proc *)buf)->ki_pid != pid)
+        return -1; /* gone */
+    return ((struct kinfo_proc *)buf)->ki_stat == 4;
+}
+static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
+    memset(dst, 0, n);
+    return mdbg_copyout(pid, (intptr_t)addr, dst, n);
+}
+static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
+    uint8_t back[64];
+    if (n > sizeof(back))
+        return -1;
+    if (kernel_proc_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, back, n) == 0 && memcmp(back, src, n) == 0)
+        return 0;
+    if (mdbg_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, back, n) == 0 && memcmp(back, src, n) == 0)
+        return 0;
+    return -1;
+}
+/* an 8-byte pointer the game reads (GOT / vtable slot): written with the game stopped, as m2inj's set_got */
+static int set_ptr(pid_t pid, uintptr_t at, uint64_t value) {
+    const int stopped = (kill(pid, SIGSTOP) == 0);
+    if (stopped)
+        for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
+            sleep_ms(2);
+    const int r = wr(pid, at, &value, 8);
+    if (stopped)
+        for (int i = 0; i < 10; i++) {
+            kill(pid, SIGCONT);
+            sleep_ms(3);
+            if (proc_stopped(pid) == 0)
+                break;
+        }
+    return r;
+}
+
+#include "checks.inc"
+
+#if !ONE_60
+#include "inputs_report.inc"
+#endif
+
+/* 1 = the game is drawing its world; 0 = gave up (the game ended, timed out, or the stub could not go in) */
+static int wait_for_world(pid_t pid, uintptr_t base) {
+    const uintptr_t slot = base + VA_APPLY_SLOT, orig = base + VA_APPLY_ORIG;
+    const uintptr_t stub = base + VA_STUB, count = base + VA_COUNT;
+    uint64_t cur = 0;
+    if (rd(pid, slot, &cur, 8) != 0 || cur != orig) {
+        out("the upscaler's apply slot holds %#lx, not the original %#lx: not touching it, stopping\n",
+            (unsigned long)cur, (unsigned long)orig);
+        return 0;
+    }
+    uint8_t gap[STUB_LEN];
+    rd(pid, stub, gap, sizeof(gap));
+    for (size_t i = 1; i < sizeof(gap); i++)
+        if (gap[i] != gap[0]) {
+            out("the cave gap at %#lx is not empty padding: stopping\n", (unsigned long)stub);
+            return 0;
+        }
+    /* lock inc qword [rip + (count - (stub + 8))]; movabs r11, orig; jmp r11.
+     * The game's code pages are execute-only (m0b/build.sh refuses rip-relative blob code for this reason), so
+     * the stub reads no data from them: the first build's jmp [rip + 0] would have faulted at the first call
+     * (run 1 never got one - the game was closed first, item 54). The counter is in the data segment.
+     * r11 is a scratch register at a call boundary (no arguments in it), so the apply function sees its
+     * arguments unchanged. */
+    uint8_t code[STUB_LEN] = {0xf0, 0x48, 0xff, 0x05, 0, 0, 0, 0, 0x49, 0xbb, 0, 0, 0, 0, 0, 0, 0, 0, 0x41, 0xff, 0xe3};
+    const int64_t rel = (int64_t)count - (int64_t)(stub + 8);
+    if (rel > INT32_MAX || rel < INT32_MIN)
+        return 0;
+    const int32_t rel32 = (int32_t)rel;
+    memcpy(code + 4, &rel32, 4);
+    const uint64_t o64 = orig;
+    memcpy(code + 10, &o64, 8);
+    const uint64_t zero = 0;
+    if (wr(pid, count, &zero, 8) != 0 || wr(pid, stub, code, sizeof(code)) != 0) {
+        out("could not write the counting stub: stopping\n");
+        return 0;
+    }
+    if (set_ptr(pid, slot, stub) != 0) {
+        out("could not point the apply slot at the stub: stopping\n");
+        return 0;
+    }
+    out("waiting for the game world (counting the upscaler's calls; menus and loading do not call it)...\n");
+    uint64_t last = 0, calls = 0;
+    int run = 0, world = 0;
+    const int samples = WORLD_MAX_S * 1000 / WORLD_SAMPLE_MS;
+    for (int i = 0; i < samples; i++) {
+        sleep_ms(WORLD_SAMPLE_MS);
+        if (proc_stopped(pid) < 0) {
+            out("the game closed (or crashed) while waiting, upscaler calls %lu\n", (unsigned long)calls);
+            return 0;
+        }
+        rd(pid, count, &calls, 8);
+        run = (calls - last >= WORLD_MIN_CALLS) ? run + 1 : 0;
+        last = calls;
+        if (run >= WORLD_SAMPLES) {
+            world = 1;
+            break;
+        }
+        if (i % 20 == 19)
+            out("...still waiting for the world (%d s, upscaler calls so far %lu)\n", (i + 1) * WORLD_SAMPLE_MS / 1000,
+                (unsigned long)calls);
+    }
+    if (set_ptr(pid, slot, orig) != 0) {
+        out("WARNING: could not put the apply slot back (%#lx): not loading (mvview would refuse it)\n",
+            (unsigned long)orig);
+        return 0;
+    }
+    sleep_ms(200);
+    if (!world)
+        out("no world after %d min: stopping, nothing loaded (slot restored)\n", WORLD_MAX_S / 60);
+    else
+        out("in the world (upscaler calls %lu); slot restored -> loading frame generation\n", (unsigned long)calls);
+    return world;
+}
+
+int main(void) {
+    signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
+    (void)unlink(LOG_PATH);
+    out("gta6-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
+    raise_rights();
+#if ONE_TESTER
+    if (!tester_dll_ok()) {
+        out("gta6-fg: done\n");
+        return 1;
+    }
+#endif
+    if (find_game() > 0) {
+        out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
+            "only be added at launch). Nothing done.\ngta6-fg: done\n");
+        return 1;
+    }
+    const int m2 = m2inj_main();
+    if (m2 == 2) {
+        out("This is not the the game build this was made for (see the game check above): nothing was written into the "
+            "game. It needs the PPSA38500 build with the same backport.\ngta6-fg: done\n");
+        return 1;
+    }
+    if (m2 != 0) {
+        out("the launch hook did not complete (see the m2inj lines). Close the game and send this again.\n"
+            "gta6-fg: done\n");
+        return 1;
+    }
+    const pid_t pid = find_game();
+    const uintptr_t base = pid > 0 ? (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0) : 0;
+    struct reg_shared rs;
+    if (!base || rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || !rs.expanded) {
+        out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "
+            "frames. Close the game and send this again.\ngta6-fg: done\n",
+            (int)pid, (unsigned long)(base ? rs.expanded : 0));
+        return 1;
+    }
+    out("launch hooked: pid %d, %lu display buffers\n", (int)pid, (unsigned long)rs.final_count);
+    if (!wait_for_world(pid, base)) {
+        out("gta6-fg: done\n");
+        return 1;
+    }
+    if (find_game() != pid) {
+        out("the game restarted (pid changed): its new instance has no extra buffers. Close it, send this again.\n"
+            "gta6-fg: done\n");
+        return 1;
+    }
+    const int r = m3b3c_main();
+#if !ONE_60 /* the 30->60 module has no apply hook to publish the inputs */
+    if (r == 0)
+        report_inputs(pid, base);
+#endif
+    out("module loader returned %d\ngta6-fg: done\n", r);
+    return r;
+}

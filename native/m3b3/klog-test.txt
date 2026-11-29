@@ -1,0 +1,773 @@
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.0, kernel 400.0 123.7, wire count 585.8 152.5, swap out 0.0, page table CPU 6607/9216 GPU 214/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 673.9/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4606.8 KB, trend +1.0 KB/min, peak 5611.2 KB, when 2787 [sec]
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.0, kernel 400.0 123.8, wire count 585.7 152.5, swap out 0.0, page table CPU 6609/9216 GPU 215/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 673.9/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  40.9   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.0, kernel 400.0 123.8, wire count 585.9 152.5, swap out 0.0, page table CPU 6611/9216 GPU 216/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 673.9/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.2   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>#LOGIN MGR# Receive Event : SCE_MBUS_EVENT_DEVICE_STATUS_UPDATED [DeviceId:0x80301][type=0]
+<118>#LOGIN MGR# Battery status changed.
+<118>[Umm] processMbusEvent() event=DEVICE_STATUS_UPDATED deviceId=0x80301 deviceType=22 Info:[type=0 flag=0x00000000]
+<118>Battery status : 1
+<118>Battery level : 55
+<118>#LOGIN MGR# [ScratchData][ScratchDataResetBit] No resettings required
+<118>#LOGIN MGR# [ScratchData][ScratchDataSetBit] No settings required
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.1, kernel 400.0 123.8, wire count 585.6 152.5, swap out 0.0, page table CPU 6613/9216 GPU 217/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.4 1352.1, kernel 400.0 123.8, wire count 586.5 152.5, swap out 0.0, page table CPU 6615/9216 GPU 218/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4605.7 KB, trend +0.0 KB/min, peak 5611.2 KB, when 2818 [sec]
+<118>[SceShellCore] VM Stats: RSS 318.6 1352.1, kernel 400.0 123.8, wire count 585.9 152.5, swap out 0.0, page table CPU 6617/9216 GPU 219/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  18.0/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceConsoleFeatureFlagChecker] W:\Build\J03633095\vsh\shell\shell_core\console_feature_flag_checker\cffchecker.cpp(857) getCurrentTick: CFFCHECKER_RTRACE::0x80b50001
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.1, kernel 399.9 123.8, wire count 585.6 152.5, swap out 0.0, page table CPU 6619/9216 GPU 220/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.3   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.3, kernel 399.9 123.8, wire count 585.9 152.5, swap out 0.0, page table CPU 6621/9216 GPU 221/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.3/ 767.0 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceSystemStateMgr] No user input for 180 seconds
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.1, kernel 399.9 123.8, wire count 585.6 152.6, swap out 0.0, page table CPU 6623/9216 GPU 222/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+[IPMIMGR](1568): [0x0001881c] syscallReceivePacket(), overwrite sync res info([SceShellCoreUtil] index=0, methodId=0x00000084, tid=0x0001881d)
+<118>[SceShellCore] VM Stats: RSS 318.6 1352.1, kernel 400.0 123.8, wire count 585.8 152.6, swap out 0.0, page table CPU 6625/9216 GPU 223/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.7 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  18.0/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.1, kernel 400.0 123.8, wire count 585.8 152.6, swap out 0.0, page table CPU 6627/9216 GPU 224/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.7 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.3   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.2, kernel 400.0 123.9, wire count 585.7 152.6, swap out 0.0, page table CPU 6629/9216 GPU 225/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.1/ 766.8 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.2, kernel 400.0 123.9, wire count 585.5 152.6, swap out 0.0, page table CPU 6631/9216 GPU 226/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.1/ 766.8 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.2, kernel 400.0 123.9, wire count 585.8 152.7, swap out 0.0, page table CPU 6633/9216 GPU 227/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.1/ 766.8 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.9/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>#LOGIN MGR# Receive Event : SCE_MBUS_EVENT_DEVICE_STATUS_UPDATED [DeviceId:0x80301][type=0]
+<118>#LOGIN MGR# Battery status changed.
+<118>[Umm] processMbusEvent() event=DEVICE_STATUS_UPDATED deviceId=0x80301 deviceType=22 Info:[type=0 flag=0x00000000]
+<118>Battery status : 1
+<118>Battery level : 65
+<118>#LOGIN MGR# [ScratchData][ScratchDataResetBit] No resettings required
+<118>#LOGIN MGR# [ScratchData][ScratchDataSetBit] No settings required
+<118>[SceShellCore] VM Stats: RSS 318.5 1352.3, kernel 400.0 123.9, wire count 585.9 152.7, swap out 0.0, page table CPU 6635/9216 GPU 228/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.1/ 766.8 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[SceShellCore] VM Stats: RSS 318.4 1352.3, kernel 400.0 123.9, wire count 585.8 152.7, swap out 0.0, page table CPU 6637/9216 GPU 229/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.7/ 148.1 674.0/5655.8 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.1/ 766.8 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.0   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4606.2 KB, trend +0.4 KB/min, peak 5611.2 KB, when 2875 [sec]
+<118>[SceShellCore] VM Stats: RSS 318.3 1352.1, kernel 400.0 123.9, wire count 585.9 152.7, swap out 0.0, page table CPU 6603/9216 GPU 212/9216
+<118>[SceShellCore] FMEM   0.0/   0.0   1.8/   4.2 NPXS40095 SceSysAvControl.elf
+<118>[SceShellCore] FMEM   0.0/   0.0  15.2/ 113.5 NPXS45091 SceSysCore.elf
+<118>[SceShellCore] FMEM  28.0/  37.6  15.5/  34.2 NPXS40096 orbis_audiod.elf
+<118>[SceShellCore] FMEM   5.1/  12.3   2.8/  22.2 NPXS40135 AgcCompositor.elf
+<118>[SceShellCore] FMEM  98.7/ 739.3   0.0/   0.0 NPXS40082 SceShellCore
+<118>[SceShellCore] FMEM  28.5/ 148.0 674.0/5655.7 NPXS40087 SceShellUI
+<118>[SceShellCore] FMEM   7.3/   7.3   6.9/  27.9 NPXS40100 SceAvCapture
+<118>[SceShellCore] FMEM   3.8/   3.8  29.1/  93.6 NPXS40102 SceRemotePlay
+<118>[SceShellCore] FMEM   0.1/  25.0   2.9/   9.8 NPXS40091 SceUpdatePupUtil
+<118>[SceShellCore] FMEM   0.0/   0.3  10.4/  48.1 NPXS40142 SceGameLiveStreaming
+<118>[SceShellCore] FMEM   7.1/   7.1  36.0/ 102.7 NPXS40109 ScePartyDaemon
+<118>[SceShellCore] FMEM   1.5/  16.1   5.8/  36.0 NPXS40039 SceMediaCoreServer
+<118>[SceShellCore] FMEM   0.5/  18.0   6.7/  16.8 NPXS40153 ScePsNowClientDaemon
+<118>[SceShellCore] FMEM   0.3/  11.0   4.1/   9.7 NPXS40112 SceSpZeroConf
+<118>[SceShellCore] FMEM   0.1/  11.9   3.6/   8.4 NPXS40101 SceSocialScreenMgr
+<118>[SceShellCore] FMEM   0.0/   0.0  21.4/  85.8 NPXS40094 SceVoiceAndAgent
+<118>[SceShellCore] FMEM   0.0/   0.0   5.7/  30.8 NPXS40028 SceRedisServer
+<118>[SceShellCore] FMEM   0.1/   0.2  53.0/ 766.6 NPXS40000 SceJSCd
+<118>[SceShellCore] FMEM   0.1/   0.2  12.1/  46.8 NPXS40085 SceSystemLogger2
+<118>[SceShellCore] FMEM   0.1/   8.1   4.2/  19.6 NPXS40173 SceVrTrackerDaemon
+<118>[SceShellCore] FMEM   0.0/   0.0  11.2/ 153.7 NPXS40210 SceDiscordDaemon
+<118>[SceShellCore] FMEM   3.1/  13.7   0.0/   0.0 NPXS45093 fs_cleaner.elf
+<118>[SceShellCore] FMEM   5.2/   5.2   9.5/ 165.0 NPXS40109 webrtc_daemon.self
+<118>[SceShellCore] FMEM   2.1/  12.3  23.5/ 478.6 NPXS40039 SceVideoCore2K
+<118>[SceShellCore] FMEM  32.8/  45.9   0.0/   0.0 elfldr.elf
+<118>[SceShellCore] FMEM  10.5/  32.3   0.0/   0.0 pldmgr.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 119.4 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  54.1/ 112.0 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   3.7/  16.8   0.0/   0.0 nanodns.elf
+<118>[SceShellCore] FMEM   7.4/  20.7   0.0/   0.0 kstuff.elf
+<118>[SceShellCore] FMEM   3.6/  17.9   0.0/   0.0 ftpsrv.elf
+<118>[SceShellCore] FMEM   3.5/  16.6   0.0/   0.0 klogsrv.elf
+<118>[SceShellCore] FMEM  25.2/  39.0   0.0/   0.0 shadowmountplus.elf
+<118>[SceShellCore] FMEM   5.6/  19.3   0.0/   0.0 PrefBar
+<118>[SceShellCore] FMEM  17.8/  41.1   0.0/   0.0 ps5upload.elf
+<118>[SceShellCore] FMEM   5.6/  18.7   0.0/   0.0 patch-server.elf
+<118>[SceShellCore] FMEM   6.4/  19.6   0.0/   0.0 patch-web.elf
+<118>[SceShellCore] FMEM   0.2/  11.0  60.8/ 118.3 NPXS40087 SceNKUIProcess
+<118>[SceShellCore] FMEM   0.4/  16.1  53.4/ 112.5 NPXS40087 SceNKNetworkProcess
+<118>[SceShellCore] FMEM   2.9/  41.7 167.5/ 334.3 NPXS40093 SceCdlgApp
+<118>[SceConsoleFeatureFlagChecker] W:\Build\J03633095\vsh\shell\shell_core\console_feature_flag_checker\cffchecker.cpp(857) getCurrentTick: CFFCHECKER_RTRACE::0x80b50001
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4605.7 KB, trend +0.0 KB/min, peak 5611.2 KB, when 2906 [sec]
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(464) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client_request_for_ppr.cpp(258) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(84) Failed(ret=0x8041013d)
+<118>[PFAuthClient][ERROR]pf_auth_client.cpp(90) Notified error:(0x8041013d)
+<118>[SceConsoleFeatureFlagChecker] W:\Build\J03633095\vsh\shell\shell_core\console_feature_flag_checker\cffchecker.cpp(857) getCurrentTick: CFFCHECKER_RTRACE::0x80b50001
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4606.2 KB, trend +0.5 KB/min, peak 5611.2 KB, when 2942 [sec]
+<118>[SceHidConfigService] PERIODIC_DOWNLOAD_INTERVAL_SEC={86400} elapsed={2947} isFirstTime={1}
+<118>[SceHidConfigService] start DownloadFile
+<118>[SceHidConfigService] DownloadFile : [RevokeList]
+<118>[SceHidConfigService] ifModifiedSince={}
+<118>[SceHidConfigService] SERVER_URL={https://envelope2.np.dl.playstation.net/envelope2/hid_config/np/v00/hid_config.env}
+<118>[SceHidConfigService] PERIODIC_DOWNLOAD_INTERVAL_SEC={86400} elapsed={2947} isFirstTime={1}
+<118>[SceHidConfigService] start DownloadFile
+<118>[SceHidConfigService] DownloadFile : [M2SsdDevicelist]
+<118>[SceHidConfigService] ifModifiedSince={}
+<118>[SceHidConfigService] SERVER_URL={https://envelope2.np.dl.playstation.net/envelope2/m2ssddevicelist/np/v00/m2-ssd-devicelist.env}
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\http_client.cpp(141) Get: HCS_ISOK::0x8041013d
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\hid_config_service_manager.cpp(245) DownloadFile: HCS_ISOK::0x8041013d
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\hid_config_service_manager.cpp(375) Run: HCS_CONTINUE::0x8041013d
+<118>[SceHidConfigService] PERIODIC_CHECK_INTERVAL_SEC={420}
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\http_client.cpp(141) Get: HCS_ISOK::0x8041013d
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\hid_config_service_manager.cpp(245) DownloadFile: HCS_ISOK::0x8041013d
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\hid_config_service_manager.cpp(375) Run: HCS_CONTINUE::0x8041013d
+<118>[SceHidConfigService] PERIODIC_CHECK_INTERVAL_SEC={420}
+<118>[SceHidConfigService] PERIODIC_DOWNLOAD_INTERVAL_SEC={86400} elapsed={2947} isFirstTime={1}
+<118>[SceHidConfigService] start DownloadFile
+<118>[SceHidConfigService] DownloadFile : [PlayGo]
+<118>[SceHidConfigService] ifModifiedSince={}
+<118>[SceHidConfigService] SERVER_URL={https://envelope2.np.dl.playstation.net/envelope2/playgo/np/v01/playgo.env}
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\http_client.cpp(141) Get: HCS_ISOK::0x8041013d
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\hid_config_service_manager.cpp(245) DownloadFile: HCS_ISOK::0x8041013d
+<118>[SceHidConfigService] W:\Build\J03633095\vsh\shell\shell_core\hid_config_service\hid_config_service_manager.cpp(375) Run: HCS_CONTINUE::0x8041013d
+<118>[SceHidConfigService] PERIODIC_CHECK_INTERVAL_SEC={420}
+<118>[SceShellCore] Libc Heap Status: free 24%, in-use 4605.7 KB, trend +0.0 KB/min, peak 5611.2 KB, when 2973 [sec]

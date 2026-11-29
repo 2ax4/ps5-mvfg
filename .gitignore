@@ -1,0 +1,44 @@
+# Lossless Scaling is a paid app: never commit it, or anything extracted from it
+*.dll
+lossless.bin
+# builds (payloads, modules, objects)
+*.elf
+*.o
+*.bin
+*.prx
+*.a
+*.so
+*.img
+*.spv
+# frame captures and console logs
+runs/
+*.raw
+*.png
+# generated during the one-payload builds
+native/one/tester-obj-*/
+native/one/v60/
+# packages (shared by hand, not from here)
+*.zip
+# local
+.claude/
+__pycache__/
+/GTA
+# working notes (kept on this PC, not in the repo)
+/HANDOFF-CLAUDE.md
+/HANDOFF.md
+/HANDOFF-FOR-FRIEND.md
+/NATIVE-LSFG.md
+/GTA-VI-60fps.md
+/CLAUDE.md
+# earlier experiments, superseded by native/one + m2r + m3b2 + m3b3 (kept on this PC)
+/native/m0a/
+/native/m0b/
+/native/m2/
+/native/m2c/
+/native/m3/
+/native/m3b/
+/native/m4a/
+/native/m4b/
+/native/mod/
+# your console address and local paths for the PC tools (native/tools/localcfg.py)
+/native/tools/local.json

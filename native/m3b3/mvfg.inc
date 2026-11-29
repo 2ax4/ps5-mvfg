@@ -1,0 +1,442 @@
+/* mvfg.inc - the game MOTION-VECTOR FRAME GENERATION (G6_MVFG=1; 2026-11-28, AI-assisted; MVFG-DESIGN.md phase 3,
+ * HANDOFF item 51). Included by loop_label_inline.inc after mvview.inc (it uses mvview's upscaler hook, its
+ * descriptor snapshot mv_snapshot and its two dummy views for the game's motion and depth).
+ *
+ * /data/gta6-fg-mvfg (live) switches the chain from LSFG to this generator; removing it switches back (LSFG's
+ * history restarts). Everything else stays: the inline block, the frame ring, the output images the present thread
+ * shows, the pacing. Per block j (recorded at frame j's publish, run at frame j+1's flip - item 50's command-buffer
+ * ring keeps its tables and push constants alive until then):
+ *   pass 0  snapshot the live motion + depth (frame j+1's, items 48/50) into ring slot (j+1) % 3, tagged j+1;
+ *   then, if the previous block snapshotted frame j:
+ *   pass 1  dilate frame j's motion (nearest depth in 3x3); clear the scatter keys and level 0
+ *   pass 2,3 scatter B's texels to t (2x2, nearest depth wins: atomicMax), then their motion
+ *   pass 4,5 pyramid down (farthest valid) and up (holes take the parent), per generated frame
+ *   pass 6  resolve each generated frame at 4K into LSFG's output image (mvfg.comp has the details).
+ * The GPU checks the tags itself: a frame whose snapshot never ran is shown as itself, not guessed. */
+
+#include "mvfg_spv.h"
+
+#define FG_RW 2560u
+#define FG_RH 1440u
+#define FG_OW 3840u
+#define FG_OH 2160u
+#define FG_LEVELS 6 /* 1280x720 .. 40x23 */
+#define FG_PASSES 7
+
+struct fg_push
+{
+    uint32_t seq, ntimes;
+    float t0, t1, t;
+    uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
+};
+/* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame; /data/gta6-fg-nohudmask turns it off */
+static volatile bool g_fg_hud_mask = true;
+/* menus (HANDOFF item 53): the game does not call its upscaler there, so the motion stays the last world frame's.
+ * FG_STALE_RUN blocks in a row without a new apply call -> the snapshot is tagged STALE and the generated frames are the
+ * nearer real frame. Two, not one: a single block without a call may be timing (the call landing a block late).
+ * /data/gta6-fg-nostale turns it off. */
+#define FG_STALE_RUN 2u
+static volatile bool g_fg_stale_on = true;
+static uint64_t g_fg_calls_seen = 0, g_fg_stale_blocks = 0, g_fg_call_hist[4] = {};
+static uint32_t g_fg_zero_run = 0;
+/* camera cuts (HANDOFF item 55): a real frame for which the game reset its upscaler's history (mvview's g_mv_cuts) is
+ * tagged CUT; the frames generated between it and the frame before are the nearer real frame (the motion across a cut
+ * is meaningless). /data/gta6-fg-nocut turns it off. */
+static volatile bool g_fg_cut_on = true;
+static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
+
+static bool g_fg_ready = false;
+static volatile bool g_fg_on = false;
+static uint64_t g_fg_last_seq = ~0ull; /* the last block that recorded a snapshot (seq) */
+static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
+static VkPipeline g_fg_pipe[FG_PASSES] = {};
+static VkPipelineLayout g_fg_playout[FG_PASSES] = {};
+static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
+static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
+static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
+static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
+static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
+static VkImageView g_fg_dil = VK_NULL_HANDLE;
+static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
+static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
+static VkBuffer g_fg_snap = VK_NULL_HANDLE, g_fg_keys = VK_NULL_HANDLE, g_fg_tags = VK_NULL_HANDLE;
+static VkSampler g_fg_sampler = VK_NULL_HANDLE;
+
+static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h)
+{
+    VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    ici.extent = {w, h, 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo aci = {};
+    aci.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
+    if (vmaCreateImage(allocator, &ici, &aci, &image, &alloc, nullptr) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    VkImageViewCreateInfo vci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = image;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = ici.format;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageView view = VK_NULL_HANDLE;
+    return vkCreateImageView(device, &vci, nullptr, &view) == VK_SUCCESS ? view : VK_NULL_HANDLE;
+}
+
+static VkBuffer fg_buffer(VmaAllocator allocator, VkDeviceSize bytes, bool mapped, void **out_mapped)
+{
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = bytes;
+    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    VmaAllocationCreateInfo aci = {};
+    aci.usage = mapped ? VMA_MEMORY_USAGE_CPU_TO_GPU : VMA_MEMORY_USAGE_GPU_ONLY;
+    if (mapped)
+        aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
+    VmaAllocationInfo info = {};
+    if (vmaCreateBuffer(allocator, &bci, &aci, &buffer, &alloc, &info) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    if (out_mapped)
+        *out_mapped = info.pMappedData;
+    return buffer;
+}
+
+/* a pass: its set layout (the given descriptor types at bindings 0..n-1), the shared push-constant range, the pipeline */
+static bool fg_pass(VkDevice device, int pass, const VkDescriptorType *types, uint32_t n)
+{
+    VkDescriptorSetLayoutBinding b[8] = {};
+    for (uint32_t i = 0; i < n; i++)
+    {
+        b[i].binding = i;
+        b[i].descriptorType = types[i];
+        b[i].descriptorCount = 1;
+        b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    lci.bindingCount = n;
+    lci.pBindings = b;
+    if (vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_fg_dsl[pass]) != VK_SUCCESS)
+        return false;
+    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fg_push)};
+    VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pci.setLayoutCount = 1;
+    pci.pSetLayouts = &g_fg_dsl[pass];
+    pci.pushConstantRangeCount = 1;
+    pci.pPushConstantRanges = &range;
+    if (vkCreatePipelineLayout(device, &pci, nullptr, &g_fg_playout[pass]) != VK_SUCCESS)
+        return false;
+    VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smi.codeSize = g_mvfg_spv_words[pass] * 4;
+    smi.pCode = g_mvfg_spv[pass];
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(device, &smi, nullptr, &module) != VK_SUCCESS)
+        return false;
+    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = module;
+    ci.stage.pName = "main";
+    ci.layout = g_fg_playout[pass];
+    return vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_fg_pipe[pass]) == VK_SUCCESS;
+}
+
+/* descriptor writing: up to 8 bindings of one set */
+struct fg_writer
+{
+    VkWriteDescriptorSet w[8];
+    VkDescriptorImageInfo ii[8];
+    VkDescriptorBufferInfo bi[8];
+    uint32_t n;
+    VkDescriptorSet set;
+    void begin(VkDescriptorSet s)
+    {
+        memset(this, 0, sizeof(*this));
+        set = s;
+    }
+    void image(VkDescriptorType type, VkImageView view, VkSampler sampler = VK_NULL_HANDLE)
+    {
+        ii[n] = {sampler, view, VK_IMAGE_LAYOUT_GENERAL};
+        w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[n].dstSet = set;
+        w[n].dstBinding = n;
+        w[n].descriptorCount = 1;
+        w[n].descriptorType = type;
+        w[n].pImageInfo = &ii[n];
+        n++;
+    }
+    void buffer(VkBuffer b, VkDeviceSize bytes)
+    {
+        bi[n] = {b, 0, bytes};
+        w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[n].dstSet = set;
+        w[n].dstBinding = n;
+        w[n].descriptorCount = 1;
+        w[n].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w[n].pBufferInfo = &bi[n];
+        n++;
+    }
+    void commit(VkDevice device) { vkUpdateDescriptorSets(device, n, w, 0, nullptr); }
+};
+
+static void mvfg_init(VkDevice device, VmaAllocator allocator)
+{
+    const char *const L = "/data/gta6-worker.txt";
+    if (!g_mv_ready || !g_backend)
+    {
+        flog(L, "mvfg: needs mvview's hook (ready %d) and the backend\n", (int)g_mv_ready);
+        return;
+    }
+    const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                           ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
+                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST};
+    const uint64_t c0 = tsc();
+    const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
+                    fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
+                    fg_pass(device, 6, t6, 7);
+    flog(L, "mvfg: 7 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
+    if (!ok)
+        return;
+
+    /* resources (~230 MB from the pool) */
+    const size_t rn = (size_t)FG_RW * FG_RH;
+    void *tags_mapped = nullptr;
+    g_fg_snap = fg_buffer(allocator, rn * 8u * 3u, false, nullptr);
+    g_fg_keys = fg_buffer(allocator, rn * 4u * 2u, false, nullptr);
+    g_fg_tags = fg_buffer(allocator, 64, true, &tags_mapped);
+    g_fg_dil = fg_image(device, allocator, FG_RW, FG_RH);
+    bool res = g_fg_snap && g_fg_keys && g_fg_tags && tags_mapped && g_fg_dil;
+    for (int l = 0; l <= FG_LEVELS; l++)
+    {
+        g_fg_lvl_w[l] = l == 0 ? FG_RW : (g_fg_lvl_w[l - 1] + 1) / 2;
+        g_fg_lvl_h[l] = l == 0 ? FG_RH : (g_fg_lvl_h[l - 1] + 1) / 2;
+        for (int h = 0; h < 2; h++)
+        {
+            g_fg_lvl[h][l] = fg_image(device, allocator, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+            res = res && g_fg_lvl[h][l];
+        }
+    }
+    if (tags_mapped)
+    {
+        memset(tags_mapped, 0xff, 64); /* no frame has a snapshot yet */
+        ps5vk_flush_cpu_cache(tags_mapped, 64);
+    }
+    VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.magFilter = VK_FILTER_LINEAR;
+    sci.minFilter = VK_FILTER_LINEAR;
+    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.maxLod = 0.0f;
+    res = res && vkCreateSampler(device, &sci, nullptr, &g_fg_sampler) == VK_SUCCESS;
+    flog(L, "mvfg: buffers + images (~%zu MB) + sampler -> %s\n",
+         (rn * 8u * 3u + rn * 8u + rn * 8u * 3u + rn * 8u) >> 20, res ? "ok" : "FAILED");
+    if (!res)
+        return;
+
+    /* descriptor sets */
+    {
+        VkDescriptorPoolSize ps[4] = {{SI, 4}, {SB, 64}, {ST, 128}, {CS, 32}};
+        VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        ci.maxSets = 64;
+        ci.poolSizeCount = 4;
+        ci.pPoolSizes = ps;
+        if (vkCreateDescriptorPool(device, &ci, nullptr, &g_fg_pool) != VK_SUCCESS)
+        {
+            flog(L, "mvfg: descriptor pool FAILED\n");
+            return;
+        }
+    }
+    auto alloc_set = [&](int pass) {
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = g_fg_pool;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &g_fg_dsl[pass];
+        VkDescriptorSet s = VK_NULL_HANDLE;
+        return vkAllocateDescriptorSets(device, &ai, &s) == VK_SUCCESS ? s : VK_NULL_HANDLE;
+    };
+    const VkDeviceSize snap_bytes = rn * 8u * 3u, keys_bytes = rn * 4u * 2u;
+    fg_writer w;
+    bool sets = true;
+    g_fg_set_snap = alloc_set(0);
+    w.begin(g_fg_set_snap);
+    w.image(SI, g_mv_views[0]); /* the game's motion (raw words installed per block) */
+    w.image(SI, g_mv_views[1]); /* the game's depth */
+    w.buffer(g_fg_snap, snap_bytes);
+    w.buffer(g_fg_tags, 64);
+    w.commit(device);
+    g_fg_set_prep = alloc_set(1);
+    w.begin(g_fg_set_prep);
+    w.buffer(g_fg_snap, snap_bytes);
+    w.image(ST, g_fg_dil);
+    w.buffer(g_fg_keys, keys_bytes);
+    w.image(ST, g_fg_lvl[0][0]);
+    w.image(ST, g_fg_lvl[1][0]);
+    w.commit(device);
+    g_fg_set_scatter = alloc_set(2);
+    w.begin(g_fg_set_scatter);
+    w.image(ST, g_fg_dil);
+    w.buffer(g_fg_keys, keys_bytes);
+    w.commit(device);
+    g_fg_set_scatter2 = alloc_set(3);
+    w.begin(g_fg_set_scatter2);
+    w.image(ST, g_fg_dil);
+    w.buffer(g_fg_keys, keys_bytes);
+    w.image(ST, g_fg_lvl[0][0]);
+    w.image(ST, g_fg_lvl[1][0]);
+    w.commit(device);
+    sets = g_fg_set_snap && g_fg_set_prep && g_fg_set_scatter && g_fg_set_scatter2;
+    for (int h = 0; h < 2; h++)
+        for (int l = 0; l < FG_LEVELS; l++)
+        {
+            g_fg_set_down[h][l] = alloc_set(4);
+            w.begin(g_fg_set_down[h][l]);
+            w.image(ST, g_fg_lvl[h][l]);
+            w.image(ST, g_fg_lvl[h][l + 1]);
+            w.commit(device);
+            g_fg_set_up[h][l] = alloc_set(5);
+            w.begin(g_fg_set_up[h][l]);
+            w.image(ST, g_fg_lvl[h][l]);
+            w.image(ST, g_fg_lvl[h][l + 1]);
+            w.commit(device);
+            sets = sets && g_fg_set_down[h][l] && g_fg_set_up[h][l];
+        }
+    for (int r = 0; r < 3; r++)
+        for (int g = 0; g < 2; g++)
+            for (int target = 0; target < 2; target++)
+            {
+                const VkImageView a = g_backend->FrameView((uint64_t)((r + 2) % 3)); /* frame count - 1 */
+                const VkImageView b = g_backend->FrameView((uint64_t)r);             /* frame count */
+                const VkImageView out = g_backend->OutputView((uint32_t)g, (uint32_t)target);
+                if (!a || !b || !out)
+                {
+                    sets = false;
+                    continue;
+                }
+                g_fg_set_resolve[r][g][target] = alloc_set(6);
+                w.begin(g_fg_set_resolve[r][g][target]);
+                w.image(CS, a, g_fg_sampler);
+                w.image(CS, b, g_fg_sampler);
+                w.image(ST, g_fg_lvl[g][0]);
+                w.buffer(g_fg_keys, keys_bytes);
+                w.buffer(g_fg_snap, snap_bytes);
+                w.buffer(g_fg_tags, 64);
+                w.image(ST, out);
+                w.commit(device);
+                sets = sets && g_fg_set_resolve[r][g][target];
+            }
+    g_fg_ready = sets;
+    flog(L, "mvfg: descriptor sets -> %s; %s (mkdir /data/gta6-fg-mvfg to switch from LSFG)\n", sets ? "ok" : "FAILED",
+         sets ? "READY" : "not available");
+}
+
+/* with the live switches (the worker thread) */
+static void mvfg_poll(void)
+{
+    struct stat st;
+    const bool mask = stat("/data/gta6-fg-nohudmask", &st) != 0;
+    if (mask != g_fg_hud_mask)
+    {
+        g_fg_hud_mask = mask;
+        flog("/data/gta6-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
+             mask ? "shown from the nearer real frame" : "interpolated like the rest");
+    }
+    const bool stale_on = stat("/data/gta6-fg-nostale", &st) != 0;
+    if (stale_on != g_fg_stale_on)
+    {
+        g_fg_stale_on = stale_on;
+        flog("/data/gta6-worker.txt", "live: mvfg without new motion (menus) %s\n",
+             stale_on ? "shows the nearer real frame" : "warps with the old motion");
+    }
+    const bool cut_on = stat("/data/gta6-fg-nocut", &st) != 0;
+    if (cut_on != g_fg_cut_on)
+    {
+        g_fg_cut_on = cut_on;
+        flog("/data/gta6-worker.txt", "live: mvfg camera cuts %s\n",
+             cut_on ? "show the nearer real frame" : "are interpolated like the rest");
+    }
+    const bool want = g_fg_ready && stat("/data/gta6-fg-mvfg", &st) == 0;
+    if (want == g_fg_on)
+        return;
+    g_fg_on = want;
+    g_fg_switches++;
+    g_fg_last_seq = ~0ull;
+    if (!want && g_backend)
+        g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
+    flog("/data/gta6-worker.txt", "live: %s\n",
+         want ? "MOTION-VECTOR frame generation (mvfg)" : "LSFG frame generation (mvfg off; LSFG restarts its history)");
+}
+
+static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, const fg_push &pc, uint32_t w, uint32_t h)
+{
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fg_pipe[pass]);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fg_playout[pass], 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(cmd, g_fg_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
+}
+
+/* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target */
+static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
+{
+    const uint64_t count = g_backend->Advance();
+    uint32_t words[3][8];
+    uint64_t in[22];
+    if (!mv_snapshot(words, in))
+    {
+        g_fg_last_seq = ~0ull;
+        return false;
+    }
+    ps5vk_gta6_set_raw_view(g_mv_views[0], words[0]);
+    ps5vk_gta6_set_raw_view(g_mv_views[1], words[1]);
+    if (gens < 1 || gens > 2)
+        gens = 1;
+    fg_push pc = {};
+    pc.seq = (uint32_t)seq;
+    pc.ntimes = gens;
+    pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
+    pc.t1 = 2.0f / 3.0f;
+    pc.hud_mask = g_fg_hud_mask ? 1u : 0u;
+    /* did the game run its upscaler (new motion) since the last block? */
+    const uint64_t calls = g_mv_calls;
+    const uint64_t new_calls = calls - g_fg_calls_seen;
+    g_fg_calls_seen = calls;
+    g_fg_call_hist[new_calls < 3 ? new_calls : 3]++;
+    g_fg_zero_run = new_calls ? 0u : g_fg_zero_run + 1u;
+    const bool stale = g_fg_stale_on && g_fg_zero_run >= FG_STALE_RUN;
+    g_fg_stale_blocks += stale;
+    const uint64_t cuts = g_mv_cuts;
+    const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
+    g_fg_cuts_seen = cuts;
+    g_fg_cut_blocks += cut;
+    pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
+    const bool can = g_fg_last_seq == seq - 1 && count >= 1;
+    g_fg_last_seq = seq;
+    g_fg_blocks++;
+    if (!can)
+        return false;
+    fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
+    fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
+    fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
+    for (uint32_t h = 0; h < gens; h++)
+    {
+        for (int l = 0; l < FG_LEVELS; l++)
+            fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
+        for (int l = FG_LEVELS - 1; l >= 0; l--)
+            fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+    }
+    for (uint32_t g = 0; g < gens; g++)
+    {
+        pc.t = g == 0 ? pc.t0 : pc.t1;
+        pc.half_ = g;
+        fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
+    }
+    g_fg_gen_blocks++;
+    return true;
+}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+  <TitleID>
+    <ID>PPSA01547</ID>
+    <ID>PPSA29660</ID>
+    <ID>PPSA38500</ID>
+  </TitleID>
+  <Metadata Title="the game" Name="60 FPS" Note="Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System." Author="Criminal" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)" Note="Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch." Author="Criminal + flip-rate edit" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x048a3300" Value="be000000004531f690909090" />
+      <Line Type="bytes" Address="0x0891c8a8" Value="be000000004531f690909090" />
+      <Line Type="bytes" Address="0x08922321" Value="be000000004531ff9090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Locked 40 FPS (120 Hz)" Note="Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch." Author="Criminal + flip-rate edit" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x048a3300" Value="be020000004531f690909090" />
+      <Line Type="bytes" Address="0x0891c8a8" Value="be020000004531f690909090" />
+      <Line Type="bytes" Address="0x08922321" Value="be020000004531ff9090909090" />
+    </PatchList>
+  </Metadata>
+</Patch>
