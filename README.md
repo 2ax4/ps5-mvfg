@@ -49,6 +49,10 @@ the game's accounting stays consistent) and build the payload with `SF_POOL_BYTE
 next to the game: the driver maps its own memory). The 11.40 firmware row is in `fw_profiles.h`. The result and the
 remaining artifacts are in `docs/base-ps5-11.40/`.
 
+**HDR is off-limits for now (2026-11-30).** 10-bit (HDR) display buffers are detected, but the resolve's unpack/repack
+is wrong on this driver: generated frames come out hue-scrambled (real frames fine). Frame generation therefore stays
+**off** when 10-bit buffers are detected — play in SDR. `/data/ps5-fg-hdr` forces the experimental path for debugging.
+
 **11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
 the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in
 `patches/PPSA38500.xml`, or `native/patch/pssroff.elf` (build: `bash native/patch/build.sh`): send it once before

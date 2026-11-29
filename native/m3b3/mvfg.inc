@@ -80,6 +80,7 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
+static volatile bool g_fg_blocked = false; /* HDR detected but the 10-bit resolve is not trusted: no generation */
 static uint64_t g_fg_last_seq = ~0ull; /* the last block that recorded a snapshot (seq) */
 static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
 static VkPipeline g_fg_pipe[FG_PASSES] = {};
@@ -417,8 +418,21 @@ static void mvfg_poll(void)
         flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
-    /* with 10-bit buffers LSFG's picture is garbage, so HDR output selects this generator by itself */
-    const bool want = g_fg_ready && (stat("/data/ps5-fg-mvfg", &st) == 0 || g_fg_hdr);
+    /* tip 2026-11-30: with 10-bit display buffers the resolve's unpack/repack is WRONG on this driver (generated
+     * frames come out hue-scrambled), so HDR must not select this generator by itself any more - it stays off, and
+     * the LSFG path (which also mis-handles 10-bit) is not used either. The flag remains as the opt-in for testing. */
+    const bool mvfg_flag = stat("/data/ps5-fg-mvfg", &st) == 0;
+    const bool hdr_forced = stat("/data/ps5-fg-hdr", &st) == 0;
+    const bool hdr_block = g_fg_hdr && !hdr_forced;
+    if (hdr_block != g_fg_blocked)
+    {
+        g_fg_blocked = hdr_block;
+        flog("/data/ps5-worker.txt", "live: %s\n",
+             hdr_block ? "10-bit (HDR) display buffers: frame generation OFF (the 10-bit resolve is broken as of "
+                         "2026-11-30; /data/ps5-fg-hdr forces the experimental path)"
+                       : "8-bit (SDR) display buffers: frame generation allowed");
+    }
+    const bool want = g_fg_ready && mvfg_flag;
     if (want == g_fg_on)
         return;
     g_fg_on = want;

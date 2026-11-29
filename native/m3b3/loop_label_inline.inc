@@ -867,8 +867,11 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     if (vkResetCommandBuffer(cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS)
     {
 #if G6_MVFG
-        /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images */
-        const bool has_gens = g_fg_on ? mvfg_record(cmd, seq, gens, target) : g_backend->Record(cmd, gens, target);
+        /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
+         * g_fg_blocked: 10-bit (HDR) buffers without the opt-in flag - neither generator is trusted, so real only. */
+        const bool has_gens = g_fg_blocked ? false
+                                          : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
+                                                     : g_backend->Record(cmd, gens, target));
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
