@@ -40,6 +40,9 @@ if [ "$TESTER" = 1 ]; then
   (cd "$T" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$T/vk.bin"; VKO="$T/vk_blob.o"
 fi
+# CONTROL=1: a diagnostic - the launch hook and the world wait only: no display buffers of ours (NBUF=0), no late
+# allocation, no module. Tells whether the game survives the hook itself and what it allocates.
+if [ "${CONTROL:-0}" = 1 ]; then OUT="${OUT%.elf}-control.elf"; DEFS="$DEFS -DONE_CONTROL=1 -DNBUF=0 -DNO_LATE_ALLOC=1"; fi
 rm -f "$HERE/$OUT"
 "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 $DEFS -I"$M2R" -I"$M3" -I"$M2" -o "$HERE/$OUT" \
   "$HERE/gta6fg.c" "$HERE/part_m2inj.c" "$HERE/part_m3b3c.c" "$VKO" "${DLLO[@]}" \
