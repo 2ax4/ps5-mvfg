@@ -39,7 +39,7 @@ Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_pro
 | Firmware | Status |
 |---|---|
 | 13.00 | tested (the original values) |
-| 11.60 | untested: same recipe, without 13.00's hardcoded system-library address |
+| 11.60 | runs (one PS5 Pro, 40 → 120), with "PSSR off" on backports that keep PSSR; flicker and FPS drops not solved yet, so `tested = 0` |
 
 **11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
 the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in

@@ -325,6 +325,63 @@ static const char *sym_name(uint64_t a) {
     return 0;
 }
 
+/* ---- attached mode: the game is already running (run after the frame generation payload) ----
+ * Reads the launch hook's record (reg_shared, eboot+0xe7c6000) and watches it: how many times the game registered
+ * display buffers, what its last registration was, and where ours went. Read-only like the rest. */
+#define VA_REG_DATA 0xe7c6000u
+static void dump_reg(const struct reg_shared *r) {
+    out("  registrations seen %lu | last call: handle %#lx set %lu start %lu count %lu attr %#lx\n",
+        (unsigned long)r->seen_calls, (unsigned long)r->last[0], (unsigned long)r->last[1], (unsigned long)r->last[2],
+        (unsigned long)r->last[3], (unsigned long)r->last[4]);
+    out("  combined call: expanded %lu rc %#lx (fallback %lu) -> count %lu, ours from index %lu | game buffers %#lx %#lx\n",
+        (unsigned long)r->expanded, (unsigned long)(uint64_t)r->expand_rc, (unsigned long)r->fallback,
+        (unsigned long)r->final_count, (unsigned long)r->our_start, (unsigned long)r->game_bufs[0],
+        (unsigned long)r->game_bufs[1]);
+    for (unsigned i = 0; i < r->nbuf && i < 6; i++)
+        out("  our buffer %u: alloc rc %#lx phys %#lx map rc %#lx virt %#lx\n", i, (unsigned long)(uint64_t)r->alloc_rc[i],
+            (unsigned long)r->buf_phys[i], (unsigned long)(uint64_t)r->map_rc[i], (unsigned long)r->buf_virt[i]);
+    out("  game's buffer records (first 96 bytes):");
+    for (int i = 0; i < 12; i++)
+        out("%s%#lx", i % 4 ? " " : "\n    ", (unsigned long)r->raw_rec[i]);
+    out("\n");
+}
+static int attached(pid_t pid) {
+    const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
+    static struct reg_shared r;
+    out("[A] attached to the running game (pid %d, eboot base %#lx)\n", (int)pid, (unsigned long)base);
+    if (!base || rd(pid, base + VA_REG_DATA, &r, sizeof(r)) != 0 || r.magic != REG_MAGIC) {
+        out("  no launch hook record in this game (magic %#lx): the frame generation payload did not hook this launch.\n"
+            "  For the firmware measurements, close the game, run fwprobe, then launch it.\nfwprobe: done\n",
+            (unsigned long)r.magic);
+        notify("fwprobe: the game is running without the frame generation hook.\nClose it, run fwprobe, then launch.");
+        return 1;
+    }
+    notify("fwprobe (read-only): reading the frame generation hook for 60 s.\nKeep playing.");
+    dump_reg(&r);
+    uint64_t seen = r.seen_calls, last3 = r.last[3];
+    const long t0 = now_ms();
+    while (now_ms() - t0 < 60000 && proc_alive(pid)) {
+        sleep_ms(50);
+        if (rd(pid, base + VA_REG_DATA, &r, sizeof(r)) == 0 && (r.seen_calls != seen || r.last[3] != last3)) {
+            out("  +%ld ms: the game registered display buffers again\n", now_ms() - t0);
+            dump_reg(&r);
+            seen = r.seen_calls;
+            last3 = r.last[3];
+        }
+    }
+    out("SUMMARY (attached)\n");
+    out("  the game registered display buffers %lu time%s; ours were added to the first (%s, count %lu)\n",
+        (unsigned long)seen, seen == 1 ? "" : "s", r.expanded ? "accepted" : "REFUSED", (unsigned long)r.final_count);
+    if (seen > 1)
+        out("  -> it registered again after launch (last: %lu buffers from index %lu): if that dropped ours, flips to our "
+            "indices %lu.. fail with 0x8029000a\n", (unsigned long)r.last[3], (unsigned long)r.last[2],
+            (unsigned long)r.our_start);
+    out("results: %s (and %s)\nfwprobe: done\n", g_run_path, LOG_PATH);
+    notify("fwprobe: done.\nThe game registered display buffers %lu time%s.\nSaved %s", (unsigned long)seen,
+           seen == 1 ? "" : "s", g_run_path);
+    return 0;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);
@@ -346,11 +403,10 @@ int main(void) {
         fw & 0xffff0000u, p ? p->name : "NONE (the payload would refuse this firmware)",
         p && !p->tested ? " (untested)" : "");
 
-    if (find_game() > 0) {
-        out("the game is already running: close it, run this again, then launch it (the arm-time reading needs the "
-            "launch). Nothing done.\nfwprobe: done\n");
-        notify("fwprobe: the game is already running.\nClose it, run fwprobe again, then launch the game.");
-        return 1;
+    {
+        const pid_t running = find_game();
+        if (running > 0)
+            return attached((pid_t)running);
     }
     out("close the game if it is open, then launch it now (waiting up to %d s)...\n", WAIT_LAUNCH_S);
     notify("fwprobe (read-only) is ready.\nLaunch the game now (within %d minutes).", WAIT_LAUNCH_S / 60);

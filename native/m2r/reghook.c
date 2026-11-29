@@ -89,13 +89,13 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
          * allocation in the middle splits that run and the game aborts (int 0x41 -> SIGBUS). We
          * measure dms here, keep GAME_LOW_END + GAME_BIG_REQ free below us, and take the top. */
         typedef int64_t (*dms_t)(void);
-        typedef int32_t (*avail_t)(int64_t, int64_t, uint64_t, uint64_t *, int64_t *);
+        typedef int32_t (*avail_t)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *);
         int64_t dms = s->fn_dms ? ((dms_t)s->fn_dms)() : 0;
         s->dms = dms;
         if (dms > 0 && s->fn_avail) {
             uint64_t asz = 0;
             int64_t aphys = -1;
-            s->avail_rc = ((avail_t)s->fn_avail)(0, dms, 0x200000, &asz, &aphys);
+            s->avail_rc = ((avail_t)s->fn_avail)(0, dms, 0x200000, &aphys, &asz);
             s->avail_size = asz;
             s->avail_phys = aphys;
         }
@@ -114,8 +114,9 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
     if (s->want_expand && s->alloc_done && attr && (!s->expanded || same_as_first)) {
         /* Register the game's buffers AND ours in the game's own single call: copy the game's records, append ours,
          * and call RegisterBuffers2 once with the larger count. This is the normal multi-buffer path (not a second
-         * registration), so the system accepts it. In HDR the game does this a SECOND time after startup with only
-         * its own 2 buffers (item 62) - re-append ours then too, so indices 2..5 stay registered. */
+         * registration), so the system accepts it. Done again on every later registration of the same handle/set/
+         * start (11.60; HDR on 13.00): the game would otherwise drop ours and our indices would no longer exist.
+         * A different set is left alone. */
         const struct vbuf *gb = (const struct vbuf *)(uintptr_t)buffers;
         uint64_t gc = count > 8 ? 8 : count;
         uint64_t n = s->nbuf > 6 ? 6 : s->nbuf;
@@ -141,6 +142,8 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         const int32_t rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index, ext,
                                                       (int32_t)(gc + n), (void *)(uintptr_t)attr, (int32_t)a7,
                                                       (void *)(uintptr_t)a8);
+        if (s->expand_count++ == 0)
+            s->expand_first_rc = rc;
         s->expand_rc = rc;
         s->game_rc = rc;
         if (rc == 0) {
@@ -151,16 +154,15 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
                 s->first_handle = handle;
                 s->first_set = set_index;
                 s->first_start = start_index;
-            } else {
-                s->rereg_count++;
             }
-            s->rereg_rc = 0;
             return (uint64_t)(int64_t)rc;
         }
-        s->rereg_rc = rc;
-        if (!s->expanded)
-            s->fallback = 1; /* the game still gets its own buffers via the call below */
+        /* Combined call failed: fall back to the game's own call so the game still has its buffers. Ours are not
+         * registered now, so expanded goes back to 0 (the loader and the module refuse to use them). */
+        s->expanded = 0;
+        s->fallback = 1;
     }
+
     const int32_t game_rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index,
                                                        (void *)(uintptr_t)buffers, (int32_t)count,
                                                        (void *)(uintptr_t)attr, (int32_t)a7, (void *)(uintptr_t)a8);
@@ -174,7 +176,7 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
  * is valid. Forwards to the resolved implementation (stored by m2inj) and logs the request, the rc,
  * the physical result, and the largest free run immediately after the call. */
 typedef int32_t (*h2_alloc_t)(int64_t, int64_t, uint64_t, uint64_t, int32_t, int64_t *);
-typedef int32_t (*h2_avail_t)(int64_t, int64_t, uint64_t, uint64_t *, int64_t *);
+typedef int32_t (*h2_avail_t)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *);
 
 __attribute__((section(".hook2text"), used, noinline)) uint64_t
 hook2(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
@@ -196,7 +198,7 @@ hook2(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
         if (s->fn_avail && s->dms > 0) {
             uint64_t asz = 0;
             int64_t aph = 0;
-            const int32_t arc = ((h2_avail_t)s->fn_avail)(0, (int64_t)s->dms, 0x200000, &asz, &aph);
+            const int32_t arc = ((h2_avail_t)s->fn_avail)(0, (int64_t)s->dms, 0x200000, &aph, &asz);
             x->avail_rc = arc;
             x->avail_size = asz;
             x->avail_phys = aph;
