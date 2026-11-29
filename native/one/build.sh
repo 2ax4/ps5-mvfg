@@ -7,6 +7,8 @@
 #   TESTER=1 (either variant): <name>-tester.elf for other consoles - no Lossless.dll inside (the player copies their own
 #     Lossless Scaling 3.2.2.0 Lossless.dll to /data/gta6-lsfg; checked before anything else). All builds check the
 #     game's code fingerprint (fingerprint.h) before the launch hook writes anything (HANDOFF item 57).
+#   DIAG=1 (item 58): <name>-diag.elf - a fingerprint mismatch is a logged warning (with the differing bytes) instead
+#     of a stop, to get logs from a tester's different build. The per-write guards stay hard; it may still crash their game.
 set -euo pipefail
 SDK=${PS5_PAYLOAD_SDK:-$HOME/rps5/toolchain/ps5-payload-sdk}
 LLVM_BIN=${LLVM_BIN:-$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin}
@@ -19,6 +21,7 @@ M2="$(cd "$HERE/../m3b2" && pwd)"
 M2R="$(cd "$HERE/../m2r" && pwd)"
 VARIANT=${VARIANT:-120}
 TESTER=${TESTER:-0}
+DIAG=${DIAG:-0}
 if [ "$VARIANT" = 60 ]; then
   sum=$(sha256sum "$HERE/v60/vk.bin" | cut -c1-8)
   [ "$sum" = 8377191b ] || { echo "v60/vk.bin is $sum, not the 30->60 module 8377191b"; exit 1; }
@@ -44,6 +47,9 @@ if [ "$TESTER" = 1 ]; then
   python3 "$HERE/scrub.py" "$VKBIN" "$T/vk.bin" "$(whoami)"
   (cd "$T" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$T/vk.bin"; VKO="$T/vk_blob.o"
+fi
+if [ "$DIAG" = 1 ]; then
+  OUT="${OUT%.elf}-diag.elf"; DEFS="$DEFS -DONE_DIAG=1"  # fingerprint mismatch -> warning + byte diff; write guards stay hard
 fi
 rm -f "$HERE/$OUT"
 "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 $DEFS -I"$M2R" -I"$M3" -I"$M2" -o "$HERE/$OUT" \

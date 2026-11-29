@@ -131,6 +131,19 @@ struct reg_shared {
     uint64_t h2_n;
     uint64_t h2_total;      /* sum of sizes seen by hook2 (to trigger after the type-11 total) */
     uint64_t late_done;     /* hook2 has attempted the post-big-block allocation */
+    /* HDR re-registration (handoff item 62): in HDR the game registers its display buffers a second
+     * time after startup, forwarding only its own 2 - our appended 4 were dropped and the frame loop's
+     * index 2..5 flips returned INVALID_INDEX. We re-append ours on a later registration of the same
+     * handle/set/start, and copy the attribute struct at call time (the game's pointer is stale later)
+     * so SDR and HDR can be told apart by the pixel-format word. */
+    uint64_t first_handle;   /* identity of the registration our 4 buffers were appended to */
+    uint64_t first_set;
+    uint64_t first_start;
+    uint64_t attr0[8];       /* 64 bytes of the attribute struct at the FIRST call */
+    uint64_t attr1[8];       /* ... at the LATEST call */
+    uint64_t first_attr_seen;
+    uint64_t rereg_count;    /* later registrations we successfully re-appended to */
+    int64_t rereg_rc;        /* rc of the latest re-append attempt */
     struct h2_ent {
         uint64_t size, start, end, phys;
         int32_t type;

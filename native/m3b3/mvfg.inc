@@ -28,6 +28,7 @@ struct fg_push
     uint32_t seq, ntimes;
     float t0, t1, t;
     uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
+    uint32_t hdr;                    /* item 61: 1 = HDR - the resolve packs its 10-bit output (mvfg.comp store_out) */
 };
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame; /data/gta6-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
@@ -402,6 +403,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
     pc.hud_mask = g_fg_hud_mask ? 1u : 0u;
+    pc.hdr = g_hdr ? 1u : 0u; /* item 61: fixed at bring-up (the frames' format is chosen then) */
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
