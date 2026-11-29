@@ -27,6 +27,29 @@
       <Line Type="bytes" Address="0x09367550" Value="31c0c3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="GPU memory -1 GiB (base PS5 frame generation)" Note="Base PS5: makes the game's single 6236 MiB GPU memory block 1 GiB smaller, so the frame generation's display buffers and memory fit (a base PS5 has ~76 MiB spare, and the game stops at startup without this). Tested on a base PS5, 11.40: plays normally, frame generation runs at stock resolution. Not needed on a PS5 Pro." Author="ps5-mvfg" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0107a3e1" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x0107a627" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x0188f3b7" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x068a230e" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x06ba2cf2" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x08880de4" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x088811d7" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x089443a4" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x08f032ec" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x08f03968" Value="0000c04501000000" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Built-in FPS counter" Note="The game's own FPS / CPU / GPU counter at the bottom of the screen, with its FPS and CPU fields fixed. Uses 36 bytes at 0x09369480 in the code's free tail: check other patches you combine it with do not use that range." Author="ps5-mvfg" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x01b51dec" Value="eb" />
+      <Line Type="bytes" Address="0x056f0d8e" Value="909090909090" />
+      <Line Type="bytes" Address="0x0564aa50" Value="909090909090" />
+      <Line Type="bytes" Address="0x09369480" Value="56488d05c83c04028d710483fe05720383ee05488b0cc8482b0cf04889c8488b0cf25ec3" />
+      <Line Type="bytes" Address="0x01b51e92" Value="e8e975810790909090909090909090909090" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Locked 40 FPS (120 Hz)" Note="Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch." Author="Criminal + flip-rate edit" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />

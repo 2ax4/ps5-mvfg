@@ -63,8 +63,10 @@ PY
 fi
 if [ "$VARIANT" = 60 ]; then
   sum=$(sha256sum "$HERE/v60/vk.bin" | cut -c1-8)
-  # (a module taken from a tester payload is the scrubbed copy, so its hash is not the pinned one)
-  [ "$sum" = f7d27026 ] || [ -n "${MODULE_FROM:-}" ] || { echo "v60/vk.bin is $sum, not the 30->60 module f7d27026"; exit 1; }
+  # (a module taken from a tester payload is the scrubbed copy, so its hash is not the pinned one; V60_ANY=1 accepts a
+  # module built here)
+  [ "$sum" = f7d27026 ] || [ -n "${MODULE_FROM:-}" ] || [ "${V60_ANY:-0}" = 1 ] || {
+    echo "v60/vk.bin is $sum, not the 30->60 module f7d27026 (V60_ANY=1 accepts a rebuilt one)"; exit 1; }
   (cd "$HERE/v60" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$HERE/v60/vk.bin"; VKO="$HERE/v60/vk_blob.o"; OUT=ps5-fg-60.elf; DEFS=-DONE_60=1
 elif [ "$VARIANT" = 120 ]; then
@@ -74,6 +76,9 @@ elif [ "$VARIANT" = 120 ]; then
 else
   echo "VARIANT must be 120 or 60"; exit 1
 fi
+# SF_POOL_BYTES: the flip hook's device-memory pool (default 1.25 GiB); 0 = none, the driver maps its own memory
+# (a base PS5 needs 0: it has no room for the pool next to the game - docs/base-ps5-11.40)
+if [ -n "${SF_POOL_BYTES:-}" ]; then DEFS="$DEFS -DM3B3C_SF_POOL_BYTES=${SF_POOL_BYTES}ULL"; fi
 # the launch hook blob must be built from the current reghook.c + reg_shared.h (run native/m2r/build.sh after editing)
 want=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(b"".join(open(p,"rb").read().replace(b"\r",b"") for p in sys.argv[1:])).hexdigest()[:16])' \
   "$M2R/reghook.c" "$M2R/reg_shared.h")

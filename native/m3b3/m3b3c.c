@@ -509,8 +509,13 @@ dyn_done:
     s.entry_offset = entry_offset;
     s.run = 1;
     /* 13.00: the SetFlip hook (a_sf, the game's flip thread) allocates this device-memory pool late,
-     * where a big map works and does not starve the game; the module hands it to the driver. 1.25 GiB. */
-    s.pool_bytes = 0x50000000ULL;
+     * where a big map works and does not starve the game; the module hands it to the driver. 1.25 GiB.
+     * 0 = no pool (one/build.sh SF_POOL_BYTES=0): the driver maps its own device memory; a base PS5 has no room
+     * for a 1.25 GiB pool next to the game (docs/base-ps5-11.40). */
+#ifndef M3B3C_SF_POOL_BYTES
+#define M3B3C_SF_POOL_BYTES 0x50000000ULL
+#endif
+    s.pool_bytes = M3B3C_SF_POOL_BYTES;
     /* the module writes its own marker; open/write/close fn pointers are not used by module_start */
     s.fn_open = 0;
     s.fn_write = 0;

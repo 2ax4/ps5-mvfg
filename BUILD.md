@@ -52,6 +52,9 @@ G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1 bash native/m3b3/build-m3b3c.sh
 
 # 2. the one-file payload (VARIANT=120 or 60; add TESTER=1 and/or DIAG=1 as needed)
 VARIANT=120 bash native/one/build.sh
+
+# base PS5: no 1.25 GiB device-memory pool next to the game (docs/base-ps5-11.40)
+SF_POOL_BYTES=0 TESTER=1 VARIANT=120 bash native/one/build.sh
 ```
 
 ### Building without the owner's local paths

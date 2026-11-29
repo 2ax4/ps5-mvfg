@@ -407,13 +407,14 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
 #endif
 static float flow_scale_wanted(void)
 {
-#if G6_MULTIGEN
+    /* every build reads the flags (a base PS5's GPU does not fit the 30->60 chain at 1.0 next to the game) */
     struct stat st;
     if (stat("/data/ps5-fg-flow100", &st) == 0)
         return 1.0f;
     if (stat("/data/ps5-fg-flow75", &st) == 0)
         return 0.75f;
-#endif
+    if (stat("/data/ps5-fg-flow50", &st) == 0)
+        return 0.5f;
     return G6_FLOW_SCALE;
 }
 

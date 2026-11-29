@@ -6,6 +6,7 @@ def orig(addr, n):
     va = addr - BASE
     if va < 0x8f692dc: off = va + 0x4000                     # text
     elif 0xa3f0000 <= va < 0xa3f0000 + 0x7ee4b6: off = va - 0xa3f0000 + 0xa3f4000   # data
+    elif 0x8f692dc <= va and va + n <= 0x8f6a000: return bytes(n)   # the text's zero-filled last page (not in the file)
     else: raise SystemExit(f"{addr:#x} not file-backed")
     return data[off:off + n]
 # (address, original bytes, new bytes) — originals are checked against this eboot
@@ -20,10 +21,27 @@ def flip(rate):  # sceVideoOutSetFlipRate(handle, interval-1) -> (handle, rate) 
 # the PSSR availability check's PLT stub -> "xor eax,eax; ret": what the 13.00 backport writes (found from its
 # fingerprint with native/tools/fp_solve.c). The game then uses the fallback upscaler the frame generation reads.
 pssr_off = [(0x09367550, "ff250a", "31c0c3")]
+# base PS5: the game reserves its GPU memory as ONE 6236 MiB (0x185c00000) direct-memory block, and the size is an
+# imm64 at exactly 10 places, all comparing it with one "used" counter (going over budget only raises a soft per-frame
+# flag). A base PS5 has ~76 MiB left after it - too little for the frame generation's 4 display buffers and memory -
+# so the block is made 1 GiB smaller at all 10 places. Measured on a base PS5, 11.40 (docs/base-ps5-11.40).
+arena_sites = [0x0107a3e1, 0x0107a627, 0x0188f3b7, 0x068a230e, 0x06ba2cf2,
+               0x08880de4, 0x088811d7, 0x089443a4, 0x08f032ec, 0x08f03968]
+arena_minus_1g = [(a, "0000c08501000000", "0000c04501000000") for a in arena_sites]
+# the game's own FPS counter (persistent_assets/fps_counter): three checks of one launch-parameter flag skipped, and
+# its FPS/CPU reader fixed - the release build never turns the frame-start timestamps of its 5-slot ring into
+# durations, so the reader takes ring[i] - ring[i-1] (36 bytes at 0x09369480, called from the reader).
+fps_counter = [(0x01b51dec, "74", "eb"),
+               (0x056f0d8e, "0f8507020000", "909090909090"),
+               (0x0564aa50, "0f85a2000000", "909090909090"),
+               (0x09369480, "00" * 36, "56488d05c83c04028d710483fe05720383ee05488b0cc8482b0cf04889c8488b0cf25ec3"),
+               (0x01b51e92, "488d05b7b28509c1e103488b0401488b0c11", "e8e975810790909090909090909090909090")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
   ("PSSR off (frame generation on backports that keep PSSR)", "Makes the game use its non-PSSR upscaler, as the 13.00 backport does: the frame generation reads its motion vectors there. Needed on 11.60 backports that leave the PSSR check alone. Can be combined with one FPS patch.", "ps5-mvfg", pssr_off),
+  ("GPU memory -1 GiB (base PS5 frame generation)", "Base PS5: makes the game's single 6236 MiB GPU memory block 1 GiB smaller, so the frame generation's display buffers and memory fit (a base PS5 has ~76 MiB spare, and the game stops at startup without this). Tested on a base PS5, 11.40: plays normally, frame generation runs at stock resolution. Not needed on a PS5 Pro.", "ps5-mvfg", arena_minus_1g),
+  ("Built-in FPS counter", "The game's own FPS / CPU / GPU counter at the bottom of the screen, with its FPS and CPU fields fixed. Uses 36 bytes at 0x09369480 in the code's free tail: check other patches you combine it with do not use that range.", "ps5-mvfg", fps_counter),
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
 ]
 ok = True
