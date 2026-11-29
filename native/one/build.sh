@@ -10,21 +10,61 @@
 #   DIAG=1 (item 58): <name>-diag.elf - a fingerprint mismatch is a logged warning (with the differing bytes) instead
 #     of a stop, to get logs from a tester's different build. The per-write guards stay hard; it may still crash their game.
 set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# the SDK and LLVM: the owner's ~/rps5 if present, else <repo>/toolchain/ps5-payload-sdk (the ps5-payload-dev SDK
+# release, unzipped there) and the host's LLVM (clang, ld.lld, llvm-config, llvm-nm on PATH). Override either.
+REPO_TC="$HERE/../../toolchain"
+if [ -z "${PS5_PAYLOAD_SDK:-}" ] && [ ! -d "$HOME/rps5/toolchain/ps5-payload-sdk" ] && [ -d "$REPO_TC/ps5-payload-sdk" ]; then
+  PS5_PAYLOAD_SDK="$(cd "$REPO_TC/ps5-payload-sdk" && pwd)"
+fi
+if [ -z "${LLVM_BIN:-}" ] && [ ! -d "$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin" ]; then
+  LLVM_BIN="$(dirname "$(command -v ld.lld)")"
+fi
 SDK=${PS5_PAYLOAD_SDK:-$HOME/rps5/toolchain/ps5-payload-sdk}
 LLVM_BIN=${LLVM_BIN:-$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin}
 export PATH=$LLVM_BIN:$PATH
 export LLVM_CONFIG=$LLVM_BIN/llvm-config
 export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 M3="$(cd "$HERE/../m3b3" && pwd)"
 M2="$(cd "$HERE/../m3b2" && pwd)"
 M2R="$(cd "$HERE/../m2r" && pwd)"
 VARIANT=${VARIANT:-120}
 TESTER=${TESTER:-0}
 DIAG=${DIAG:-0}
+# MODULE_FROM=<a built gta6-fg*.elf / m3b3c*.elf>: take the embedded module out of that payload (its
+# _binary_vk_bin_start/_end symbols) instead of the last m3b3 build's - for building the loader without the module
+# toolchain. It becomes m3b3/vk.bin (VARIANT=120) or one/v60/vk.bin (VARIANT=60).
+if [ -n "${MODULE_FROM:-}" ]; then
+  if [ "$VARIANT" = 60 ]; then MOD_DIR="$HERE/v60"; else MOD_DIR="$M3"; fi
+  mkdir -p "$MOD_DIR"
+  python3 - "$MODULE_FROM" "$MOD_DIR/vk.bin" "$LLVM_BIN/llvm-nm" <<'PY'
+import hashlib, struct, subprocess, sys
+elf, out, nm = sys.argv[1:4]
+sym = {}
+for l in subprocess.run([nm, elf], capture_output=True, text=True, check=True).stdout.splitlines():
+    f = l.split()
+    if len(f) == 3:
+        sym[f[2]] = int(f[0], 16)
+s, e = sym["_binary_vk_bin_start"], sym["_binary_vk_bin_end"]
+b = open(elf, "rb").read()
+phoff, = struct.unpack_from("<Q", b, 0x20)
+phnum, = struct.unpack_from("<H", b, 0x38)
+for i in range(phnum):
+    t, _, off, va, _, fs, _, _ = struct.unpack_from("<IIQQQQQQ", b, phoff + i * 56)
+    if t == 1 and va <= s and e <= va + fs:
+        blob = b[off + s - va: off + e - va]
+        open(out, "wb").write(blob)
+        print("module from %s: %d bytes, sha256 %s" % (elf.rsplit("/", 1)[-1], len(blob), hashlib.sha256(blob).hexdigest()[:8]))
+        break
+else:
+    sys.exit("the module blob is not in a file-backed segment of " + elf)
+PY
+  (cd "$MOD_DIR" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
+fi
 if [ "$VARIANT" = 60 ]; then
   sum=$(sha256sum "$HERE/v60/vk.bin" | cut -c1-8)
-  [ "$sum" = 8377191b ] || { echo "v60/vk.bin is $sum, not the 30->60 module 8377191b"; exit 1; }
+  # (a module taken from a tester payload is the scrubbed copy, so its hash is not the pinned one)
+  [ "$sum" = 8377191b ] || [ -n "${MODULE_FROM:-}" ] || { echo "v60/vk.bin is $sum, not the 30->60 module 8377191b"; exit 1; }
   (cd "$HERE/v60" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$HERE/v60/vk.bin"; VKO="$HERE/v60/vk_blob.o"; OUT=gta6-fg-60.elf; DEFS=-DONE_60=1
 elif [ "$VARIANT" = 120 ]; then

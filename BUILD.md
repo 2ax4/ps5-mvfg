@@ -54,6 +54,26 @@ G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1 bash native/m3b3/build-m3b3c.sh
 VARIANT=120 bash native/one/build.sh
 ```
 
+### Building without the owner's local paths
+
+`toolchain/` holds a reproducible local setup (tried on Linux with LLVM 23 as the host compiler; the module it builds
+has the same layout and import tables as the one built with LLVM 18, and runs on the console):
+
+```bash
+bash toolchain/setup.sh                      # downloads the two payload SDKs, makes the AGC link stubs, builds ps5-native-tool
+PS5SX2=/path/to/PS5SX2 bash toolchain/build-all.sh   # module + native/one/gta6-fg-tester.elf
+```
+
+`PS5SX2` is a checkout of the PS5SX2 repository (its `ps5/proto/native/tooling`, `ehframe.ld` and Vulkan headers are
+used). `toolchain/env.sh` exports the same settings for running the individual scripts by hand. Without `~/rps5`,
+`native/one/build.sh` uses `toolchain/ps5-payload-sdk` and the host's LLVM by itself.
+
+To build only the loader, without the module toolchain, take the module out of an existing payload:
+
+```bash
+MODULE_FROM=/path/to/gta6-fg-tester.elf VARIANT=120 TESTER=1 bash native/one/build.sh
+```
+
 The module build (`build-m3b3c.sh` → `setup.sh` → `build-lsfg.sh`) links the driver from `$VK`. By default `$VK` is
 the owner's local `~/drv-203/ps5vk-133r57b-dbg` if present, otherwise this repo's `driver/prebuilt`. Set `VK` to
 point at a driver you built yourself.
