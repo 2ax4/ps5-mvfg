@@ -53,3 +53,12 @@ __pycache__/
 /toolchain/sdk285/
 /toolchain/bin/
 /toolchain/module-build.log
+
+# local engineering notes and handoffs (not part of the public build tree)
+/HANDOFF.md
+/HANDOFF-CLAUDE.md
+/HANDOFF-FOR-FRIEND.md
+/NATIVE-LSFG.md
+/MVFG-DESIGN.md
+/GTA-VI-60fps.md
+/CLAUDE.md
