@@ -35,7 +35,8 @@ static const struct fw_profile FW_PROFILES[] = {
      * none of the memory functions. That console's backport leaves the PSSR check (0x8f67550) alone, so the game
      * picks another upscaler (eboot+0xb3d2b70) instead of the fallback the frame generation reads (+0xb3d2db0), and
      * the game check fails. fp_solve on its dumped bytes: the 13.00 backport writes 31 c0 c3 there and every other
-     * checked byte is identical - so the "PSSR off" patch in patches/PPSA38500.xml makes 11.60 match 13.00. */
+     * checked byte is identical. With "PSSR off" (native/patch/pssroff.elf) the same console passes the game
+     * check (FP_HASH exactly) and uses the fallback upscaler. A full frame generation session is still to be run. */
     {0x11600000u, "11.60", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};

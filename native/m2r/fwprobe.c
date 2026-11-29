@@ -328,6 +328,7 @@ static const char *sym_name(uint64_t a) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);
+    (void)unlink(REGIONS_PATH); /* only written when this run's game check fails: no stale copy from an earlier run */
     {
         const time_t t = time(NULL);
         struct tm tm;
