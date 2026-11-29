@@ -40,7 +40,7 @@ int m3b3c_main(void);
 #define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
 #define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u) /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG 0x62eae60u
-#define VA_STUB 0x8f6af80u                /* the cave's gap after the reghook blob (0x8f6a000 + 3749 bytes) */
+#define VA_STUB 0x8f6af80u                /* the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
 #define VA_STUB_END 0x8f6b000u            /* m3b3c's threadblob starts here */
 #define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u

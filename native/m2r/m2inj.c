@@ -261,7 +261,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
         !s.fn_alloc2 ? "unresolved: re-read at registration" : s.fn_alloc2 == v2 ? "resolved" : "firmware fallback");
     s.fn_mprotect = fmp;
     s.got2 = base + REG_VA_GOT2;
-    s.hook2_addr = base + VA_CAVE + 0xC00u;
+    s.hook2_addr = base + VA_CAVE + REG_HOOK2_OFF;
     s.want_expand = 1;
     s.nbuf = g_nbuf();
     s.buf_bytes = BUF_BYTES;

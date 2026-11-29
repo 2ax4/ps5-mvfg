@@ -16,6 +16,10 @@ B=/tmp/gta6-m2r; rm -rf "$B"; mkdir -p "$B"
 "$LLVM_BIN/llvm-objcopy" -O binary --only-section=.text "$B/reghook.elf" "$B/reghook.bin"
 if "$LLVM_BIN/llvm-readelf" -r "$B/reghook.o" 2>/dev/null | grep -E 'R_X86'; then echo "FAIL: blob has relocations"; exit 1; fi
 if "$LLVM_BIN/llvm-objdump" -d "$B/reghook.elf" | grep -q '(%rip)'; then echo "FAIL: RIP-relative access"; exit 1; fi
+# hook2 must sit exactly where m2inj arms it (reg_shared.h REG_HOOK2_OFF; reghook.ld places it)
+h2=$("$LLVM_BIN/llvm-nm" "$B/reghook.elf" | awk '$3 == "hook2" {print $1}')
+want=$(sed -n 's/^#define REG_HOOK2_OFF \(0x[0-9A-Fa-f]*\)u.*/\1/p' "$HERE/reg_shared.h" | tr -d '\r')
+[ -n "$h2" ] && [ $((16#$h2)) -eq $((want)) ] || { echo "FAIL: hook2 at 0x${h2:-?}, m2inj arms $want"; exit 1; }
 python3 - "$B/reghook.bin" "$HERE/reghook_blob.h" "$HERE/reghook.c" "$HERE/reg_shared.h" <<'EOF'
 import hashlib, sys
 b = open(sys.argv[1], 'rb').read()
