@@ -288,6 +288,9 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 #else
     s.mod_mem_type = g_fw->mod_mem_type;
 #endif
+#ifdef NO_LATE_ALLOC
+    s.late_done = 1; /* control build: hook2 only logs the game's requests, it allocates nothing of ours */
+#endif
     if (wr(pid, data, &s, sizeof(s)) != 0 || wr(pid, cave, blob, reghook_blob_len) != 0)
         return 0;
     if (set_got(pid, got, cave) != 0)

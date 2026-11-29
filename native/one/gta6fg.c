@@ -54,6 +54,9 @@ int m3b3c_main(void);
 #endif
 /* ONE_DIAG (build.sh DIAG=1, item 58): the fingerprint mismatch is a logged warning, not a stop, so a run on a
  * tester's different build still produces logs; the per-write guards stay hard (checks.inc). */
+#ifndef ONE_CONTROL
+#define ONE_CONTROL 0 /* build.sh CONTROL=1: the launch hook with no buffers and no memory of ours, no module */
+#endif
 #if ONE_60
 #define ONE_NAME_V "30->60, Lossless Scaling (the module of m3b3c.elf 9ee710a7)"
 #else
@@ -214,9 +217,40 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 
 #include "checks.inc"
 
-#if !ONE_60
+#if !ONE_60 && !ONE_CONTROL
 #include "inputs_report.inc"
 #endif
+
+/* The launch hook's second-allocator log (reghook.c hook2: every direct-memory request the game makes through that
+ * import after its registration, its result and the largest free run left), printed as it grows - if the game dies
+ * at start-up, the last lines say on which request. Also the hook's own late allocation (module region + pool).
+ * (avail_size / avail_phys are swapped in the struct: see m2inj's dms probe line.) */
+static void poll_alloc_log(pid_t pid, uintptr_t base) {
+    static struct reg_shared rs;
+    static uint64_t shown = 0;
+    static int late_shown = 0;
+    if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC)
+        return;
+    const uint64_t n = rs.h2_n > 64 ? 64 : rs.h2_n;
+    for (; shown < n; shown++) {
+        const struct h2_ent *x = &rs.h2[shown];
+        out("  game alloc #%lu: %lu MiB (%#lx) type %d in [%#lx, %#lx) -> rc %#x phys %#lx; then largest free run "
+            "%lu MiB at %#lx (rc %#lx)\n",
+            (unsigned long)shown, (unsigned long)(x->size >> 20), (unsigned long)x->size, (int)x->type,
+            (unsigned long)x->start, (unsigned long)x->end, (unsigned)x->rc, (unsigned long)x->phys,
+            (unsigned long)((uint64_t)x->avail_phys >> 20), (unsigned long)x->avail_size,
+            (unsigned long)(uint64_t)x->avail_rc);
+    }
+    if (rs.late_done && !late_shown) {
+        late_shown = 1;
+        out("  our late allocation (after the game's big block): module region rc %#lx map %#lx at %#lx; pool rc %#lx "
+            "map %#lx at %#lx (%lu MiB, phys %#lx)\n",
+            (unsigned long)(uint64_t)rs.mod_alloc_rc, (unsigned long)(uint64_t)rs.mod_map_rc,
+            (unsigned long)rs.mod_region, (unsigned long)(uint64_t)rs.pool_alloc_rc,
+            (unsigned long)(uint64_t)rs.pool_map_rc, (unsigned long)rs.pool_base, (unsigned long)(rs.pool_bytes >> 20),
+            (unsigned long)rs.pool_phys);
+    }
+}
 
 /* 1 = the game is drawing its world; 0 = gave up (the game ended, timed out, or the stub could not go in) */
 static int wait_for_world(pid_t pid, uintptr_t base) {
@@ -263,7 +297,10 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
     int run = 0, world = 0;
     const int samples = WORLD_MAX_S * 1000 / WORLD_SAMPLE_MS;
     for (int i = 0; i < samples; i++) {
-        sleep_ms(WORLD_SAMPLE_MS);
+        for (int k = 0; k < WORLD_SAMPLE_MS / 25; k++) { /* the allocation log, often: the game may die mid-sample */
+            sleep_ms(25);
+            poll_alloc_log(pid, base);
+        }
         if (proc_stopped(pid) < 0) {
             out("the game closed (or crashed) while waiting, upscaler calls %lu\n", (unsigned long)calls);
             return 0;
@@ -340,6 +377,16 @@ int main(void) {
             "gta6-fg: done\n");
         return 1;
     }
+#if ONE_CONTROL
+    out("CONTROL BUILD: the game reached its world with the launch hook in and none of our memory taken. Watching it "
+        "for 60 s more; nothing is loaded.\n");
+    for (int i = 0; i < 60 * 40 && proc_stopped(pid) >= 0; i++) {
+        sleep_ms(25);
+        poll_alloc_log(pid, base);
+    }
+    out("control: the game is %s\ngta6-fg: done\n", proc_stopped(pid) >= 0 ? "still running" : "gone");
+    return 0;
+#else
     watch_registrations(pid, base, "before the module load");
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
@@ -359,4 +406,5 @@ int main(void) {
     }
     out("module loader returned %d\ngta6-fg: done\n", r);
     return r;
+#endif
 }
