@@ -41,8 +41,17 @@ Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_pro
 | 13.00 | tested (the original values) |
 | 11.60 | untested: same recipe, without 13.00's hardcoded system-library address |
 
-To add one: add a row with `tested = 0` and `alloc2_fallback = 0` (always safe), run a session, then set
-`tested = 1`. Check the table and the hook with the host test (gcc or clang, no console needed):
+To add one:
+
+1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
+2. On the console: close the game, send `fwprobe.elf` (`python tester-package/tools/send_payload.py <ip> fwprobe.elf`),
+   launch the game, wait for `fwprobe: done`. It writes nothing into the game. It reports the firmware, the game
+   check, the allocator slot at the hook's arm moment, and where the memory functions are.
+3. Run it a second time: it ends with a row for `fw_profiles.h`, and sets the allocator fallback only if both runs
+   saw the same address (otherwise `0`, always safe).
+4. Paste the row (`tested = 0`), run a session, then set `tested = 1`.
+
+Check the table and the hook with the host test (gcc or clang, no console needed):
 
 ```
 bash native/m2r/tests/run_hook_fw_test.sh
