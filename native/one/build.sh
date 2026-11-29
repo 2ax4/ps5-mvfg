@@ -7,6 +7,8 @@
 #   TESTER=1 (either variant): <name>-tester.elf for other consoles - no Lossless.dll inside (the player copies their own
 #     Lossless Scaling 3.2.2.0 Lossless.dll to /data/gta6-lsfg; checked before anything else). All builds check the
 #     game's code fingerprint (fingerprint.h) before the launch hook writes anything (HANDOFF item 57).
+#   DIAG=1 (item 58): <name>-diag.elf - a fingerprint mismatch is a logged warning (with the differing bytes) instead
+#     of a stop, to get logs from a tester's different build. The per-write guards stay hard; it may still crash their game.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the SDK and LLVM: the owner's ~/rps5 if present, else <repo>/toolchain/ps5-payload-sdk (the ps5-payload-dev SDK
@@ -28,6 +30,7 @@ M2="$(cd "$HERE/../m3b2" && pwd)"
 M2R="$(cd "$HERE/../m2r" && pwd)"
 VARIANT=${VARIANT:-120}
 TESTER=${TESTER:-0}
+DIAG=${DIAG:-0}
 # MODULE_FROM=<a built gta6-fg*.elf / m3b3c*.elf>: take the embedded module out of that payload (its
 # _binary_vk_bin_start/_end symbols) instead of the last m3b3 build's - for building the loader without the module
 # toolchain. It becomes m3b3/vk.bin (VARIANT=120) or one/v60/vk.bin (VARIANT=60).
@@ -71,6 +74,11 @@ elif [ "$VARIANT" = 120 ]; then
 else
   echo "VARIANT must be 120 or 60"; exit 1
 fi
+# the launch hook blob must be built from the current reghook.c + reg_shared.h (run native/m2r/build.sh after editing)
+want=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(b"".join(open(p,"rb").read().replace(b"\r",b"") for p in sys.argv[1:])).hexdigest()[:16])' \
+  "$M2R/reghook.c" "$M2R/reg_shared.h")
+grep -q "REGHOOK_SRC_HASH \"$want\"" "$M2R/reghook_blob.h" || {
+  echo "m2r/reghook_blob.h is stale (not built from the current reghook.c + reg_shared.h): run native/m2r/build.sh first"; exit 1; }
 DLLO=("$M3/lossless_blob.o")
 if [ "$TESTER" = 1 ]; then
   OUT="${OUT%.elf}-tester.elf"; DEFS="$DEFS -DONE_TESTER=1 -DM3B3C_EMBED_DLL=0"; DLLO=()
@@ -79,6 +87,9 @@ if [ "$TESTER" = 1 ]; then
   python3 "$HERE/scrub.py" "$VKBIN" "$T/vk.bin" "$(whoami)"
   (cd "$T" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
   VKBIN="$T/vk.bin"; VKO="$T/vk_blob.o"
+fi
+if [ "$DIAG" = 1 ]; then
+  OUT="${OUT%.elf}-diag.elf"; DEFS="$DEFS -DONE_DIAG=1"  # fingerprint mismatch -> warning + byte diff; write guards stay hard
 fi
 # CONTROL=1: a diagnostic - the launch hook and the world wait only: no display buffers of ours (NBUF=0), no late
 # allocation, no module. Tells whether the game survives the hook itself and what it allocates.

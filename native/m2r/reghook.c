@@ -26,6 +26,14 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
     /* install the second-allocator hook (13.00): the 6.2 GiB call goes through a different import
      * (0x800299610) than libkernel's AllocateDirectMemory. Patch its GOT slot here, at registration,
      * on the game's main thread - where direct-memory queries/allocations actually work. */
+    if (!s->fn_alloc2 && s->got2 && !s->h2_installed) {
+        /* not resolved when m2inj armed us: read the slot now, on the game's main thread. Accept it only if it
+         * points outside the eboot (a resolved system-library address); otherwise hook2 stays off. */
+        const uint64_t eb = s->got2 - REG_VA_GOT2;
+        const uint64_t live = *(volatile const uint64_t *)(uintptr_t)s->got2;
+        if (live && (live < eb || live >= eb + REG_VA_EBOOT_END))
+            s->fn_alloc2 = live;
+    }
     if (s->fn_alloc2 && s->got2 && s->hook2_addr && !s->h2_installed) {
         int ok = 0;
         if (s->fn_mprotect) {
@@ -42,6 +50,16 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
     s->last[2] = start_index;
     s->last[3] = count;
     s->last[4] = attr;
+    /* Copy the game's attribute struct at CALL time - the pointer is stale by the time anything reads
+     * it later (item 62: the bytes 0.5 s after the call were stack garbage). attr0 = first call,
+     * attr1 = latest; the pixel-format word lets HDR be detected instead of the /data flag. */
+    if (attr) {
+        const volatile uint64_t *ap = (const volatile uint64_t *)(uintptr_t)attr;
+        uint64_t *dst = s->first_attr_seen ? s->attr1 : s->attr0;
+        for (int i = 0; i < 8; i++)
+            dst[i] = ap[i];
+        s->first_attr_seen = 1;
+    }
 
     /* dump the game's raw buffer-record array (first 96 bytes) so we can read 13.00's actual record
      * layout/stride; the array is in the eboot's data, a 96-byte read is in-bounds. */
@@ -81,74 +99,9 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
             s->avail_size = asz;
             s->avail_phys = aphys;
         }
-        const int64_t region_bytes = MOD_REGION_BYTES;
-        /* module region: the very top of the direct range (above the game's 13 MiB block spot) */
-        int64_t region_top = dms > 0 ? dms : MOD_SEARCH_END;
-        int64_t region_start = (region_top - region_bytes) & ~(int64_t)0x1fffff;
-        /* driver pool: just below the game's fixed top block at GAME_TOP_BLOCK, so that spot and the
-         * 6,236 MiB type-1 run below stay free */
-        int64_t pool_top;
-        int64_t pool_max;
-        if (dms > GAME_TOP_BLOCK + (int64_t)0x1000000) {
-            pool_top = GAME_TOP_BLOCK;
-            pool_max = GAME_TOP_BLOCK - GAME_LOW_END - GAME_BIG_REQ - TOP_MARGIN;
-        } else if (dms > 0) {
-            pool_top = dms;
-            pool_max = dms - (GAME_LOW_END + GAME_BIG_REQ) - TOP_MARGIN;
-        } else {
-            /* no getter: keep the old middle-of-the-range probe window (diagnostic only) */
-            pool_top = MOD_SEARCH_END;
-            pool_max = 0x14000000;
-        }
-        int64_t pool_want = (int64_t)MOD_POOL_BYTES;
-        if (pool_want > pool_max)
-            pool_want = pool_max & ~(int64_t)0x1fffff;
-        if (pool_want < 0)
-            pool_want = 0;
-        int64_t pool_start = (pool_top - pool_want) & ~(int64_t)0x1fffff;
-        if (pool_start < 0)
-            pool_start = 0;
-        s->top_use = (uint64_t)(region_bytes + pool_want);
-        if (s->want_mod_region && s->mod_mem_type != 0xFF) {
-            int64_t phys = 0;
-            s->mod_alloc_rc = ((alloc_t)s->fn_alloc)(region_start, region_start + region_bytes, MOD_REGION_BYTES,
-                                                     0x20000, (int32_t)s->mod_mem_type, &phys);
-            if (s->mod_alloc_rc == 0) {
-                void *v = 0;
-                s->mod_map_rc = ((map_t)s->fn_map)(&v, MOD_REGION_BYTES, 0x33, 0, phys, 0x20000);
-                if (s->mod_map_rc == 0) {
-                    s->mod_region = (uint64_t)(uintptr_t)v;
-                    s->mod_region_bytes = MOD_REGION_BYTES;
-                }
-            }
-        } else if (s->want_mod_region && s->fn_mmap) {
-            typedef void *(*mmap_t)(void *, uint64_t, int, int, int, int64_t);
-            void *m = ((mmap_t)s->fn_mmap)(0, MOD_REGION_BYTES, 0x3, 0x1002, -1, 0); /* RW, PRIVATE|ANON */
-            if (m != (void *)-1 && m != 0) {
-                s->mod_region = (uint64_t)(uintptr_t)m;
-                s->mod_region_bytes = MOD_REGION_BYTES;
-                s->mod_alloc_rc = 0;
-                s->mod_map_rc = 0;
-            } else {
-                s->mod_alloc_rc = -1;
-            }
-        }
-        if (s->want_mod_region) {
-            if (pool_want > 0) {
-                int64_t pphys = 0;
-                s->pool_alloc_rc = ((alloc_t)s->fn_alloc)(pool_start, pool_start + pool_want, (uint64_t)pool_want,
-                                                          0x200000, MOD_POOL_TYPE, &pphys);
-                if (s->pool_alloc_rc == 0) {
-                    void *v = 0;
-                    s->pool_map_rc = ((map_t)s->fn_map)(&v, (uint64_t)pool_want, 0x33, 0, pphys, 0x200000);
-                    if (s->pool_map_rc == 0) {
-                        s->pool_base = (uint64_t)(uintptr_t)v;
-                        s->pool_bytes = (uint64_t)pool_want;
-                        s->pool_phys = (uint64_t)pphys;
-                    }
-                }
-            }
-        }
+        /* The module region + pool are taken LATE by hook2 at the game's 6.2 GiB call (all firmware
+         * profiles use want_mod_region = 0), so the old early-placement block that used to sit here is
+         * gone - it was dead code and its space is needed by the HDR re-registration fix. */
         s->alloc_done = 1;
     }
 
@@ -156,17 +109,21 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         uint64_t data, meta, r0, r1;
     };
 
-    if (s->want_expand && s->alloc_done && !s->expanded && attr) {
+    const int same_as_first = s->expanded && (uint64_t)handle == s->first_handle &&
+                              (uint64_t)set_index == s->first_set && (uint64_t)start_index == s->first_start;
+    if (s->want_expand && s->alloc_done && attr && (!s->expanded || same_as_first)) {
         /* Register the game's buffers AND ours in the game's own single call: copy the game's records, append ours,
          * and call RegisterBuffers2 once with the larger count. This is the normal multi-buffer path (not a second
-         * registration), so the system accepts it. */
+         * registration), so the system accepts it. Done again on every later registration of the same handle/set/
+         * start (11.60; HDR on 13.00): the game would otherwise drop ours and our indices would no longer exist.
+         * A different set is left alone. */
         const struct vbuf *gb = (const struct vbuf *)(uintptr_t)buffers;
         uint64_t gc = count > 8 ? 8 : count;
         uint64_t n = s->nbuf > 6 ? 6 : s->nbuf;
         struct vbuf ext[14];
         for (uint64_t i = 0; i < gc; i++) {
             ext[i] = gb[i];
-            if (i < 2)
+            if (i < 2 && !s->expanded)
                 s->game_bufs[i] = gb[i].data;
         }
         for (uint64_t i = 0; i < n; i++) {
@@ -185,17 +142,27 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         const int32_t rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index, ext,
                                                       (int32_t)(gc + n), (void *)(uintptr_t)attr, (int32_t)a7,
                                                       (void *)(uintptr_t)a8);
+        if (s->expand_count++ == 0)
+            s->expand_first_rc = rc;
         s->expand_rc = rc;
-        s->our_start = start_index + gc;
-        s->final_count = gc + n;
         s->game_rc = rc;
         if (rc == 0) {
-            s->expanded = 1;
+            s->our_start = start_index + gc;
+            s->final_count = gc + n;
+            if (!s->expanded) {
+                s->expanded = 1;
+                s->first_handle = handle;
+                s->first_set = set_index;
+                s->first_start = start_index;
+            }
             return (uint64_t)(int64_t)rc;
         }
-        /* Combined call failed: fall back to the game's own call so the game still has its buffers. */
+        /* Combined call failed: fall back to the game's own call so the game still has its buffers. Ours are not
+         * registered now, so expanded goes back to 0 (the loader and the module refuse to use them). */
+        s->expanded = 0;
         s->fallback = 1;
     }
+
     const int32_t game_rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index,
                                                        (void *)(uintptr_t)buffers, (int32_t)count,
                                                        (void *)(uintptr_t)attr, (int32_t)a7, (void *)(uintptr_t)a8);
@@ -215,7 +182,9 @@ __attribute__((section(".hook2text"), used, noinline)) uint64_t
 hook2(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     struct reg_shared *s = sp();
     const int32_t rc = ((h2_alloc_t)s->fn_alloc2)((int64_t)a, (int64_t)b, c, d, (int32_t)e, (int64_t *)(uintptr_t)f);
-    if (s->h2_n < 64) {
+    /* only the entries inside reg_shared's own page: past it is m3b3c's alloc_shared */
+    if (s->h2_n < 64 && __builtin_offsetof(struct reg_shared, h2) + (s->h2_n + 1) * sizeof(struct h2_ent) <=
+                            REG_SHARED_PAGE) {
         struct h2_ent *x = &s->h2[s->h2_n];
         x->size = c;
         x->start = a;
