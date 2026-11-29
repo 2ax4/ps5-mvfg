@@ -24,6 +24,7 @@
 
 #include "reghook_blob.h"
 #include "reg_shared.h"
+#include "fw_profiles.h"
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
@@ -39,9 +40,15 @@
  * video-out; build -DNBUF=1..3 to bisect the count where the picture survives (diagnostic: the
  * frame loop needs 4, so a working low count means the limit, not a usable config). Capped at 6 by
  * the reghook blob and by the shared struct's arrays. */
-#ifndef NBUF
-#define NBUF 4
+/* NBUF / MOD_MEM_TYPE / REGHOOK_ALLOC: -D overrides of the firmware row (fw_profiles.h), for diagnostic builds */
+static const struct fw_profile *g_fw; /* picked in main() */
+static unsigned g_nbuf(void) {
+#ifdef NBUF
+    return NBUF;
+#else
+    return g_fw ? g_fw->nbuf : 4;
 #endif
+}
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 120
 #define WAIT_REG_S 90
@@ -240,17 +247,23 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
     s.fn_mmap = fmm;
     s.fn_dms = fdms;
     s.fn_avail = fav;
-    /* 13.00: the 6.2 GiB startup allocation goes through a second direct-memory implementation
-     * (GOT slot base+0xa3eb400). Prefer the slot's live resolved value; if it is still lazy (points
-     * at the PLT push sequence), use the stable system-lib address seen in every run. */
+    /* The 6.2 GiB startup allocation goes through a second direct-memory implementation (GOT slot
+     * base+REG_VA_GOT2). Use the slot's live resolved value if it is resolved now. If it is still lazy (or
+     * points into the eboot), leave fn_alloc2 = 0: the reghook re-reads the slot at registration and skips
+     * hook2 if it is still unresolved. The old fallback, 0x800299610, was 13.00's system-library address -
+     * on any other firmware (11.60) it is a wild jump at the game's 6.2 GiB allocation. Without hook2 the
+     * module region + pool are taken late by the SetFlip hook (threadblob a_sf), the 11.40 path. */
     uint64_t v2 = 0;
-    (void)rd(pid, base + 0xa3eb400u, &v2, 8);
-    s.fn_alloc2 = (v2 == 0 || v2 == (uint64_t)(base + 0x8f68c96u)) ? UINT64_C(0x800299610) : v2;
+    (void)rd(pid, base + REG_VA_GOT2, &v2, 8);
+    s.fn_alloc2 = fw_alloc2_at_arm(g_fw, v2, base, REG_VA_EBOOT_END);
+    out("second allocator GOT %#lx = %#lx -> fn_alloc2 %#lx (%s)\n", (unsigned long)(base + REG_VA_GOT2),
+        (unsigned long)v2, (unsigned long)s.fn_alloc2,
+        !s.fn_alloc2 ? "unresolved: re-read at registration" : s.fn_alloc2 == v2 ? "resolved" : "firmware fallback");
     s.fn_mprotect = fmp;
-    s.got2 = base + 0xa3eb400u;
+    s.got2 = base + REG_VA_GOT2;
     s.hook2_addr = base + VA_CAVE + 0xC00u;
     s.want_expand = 1;
-    s.nbuf = NBUF;
+    s.nbuf = g_nbuf();
     s.buf_bytes = BUF_BYTES;
 #ifdef MIRROR_REC
     s.mirror_rec = 1; /* our appended record copies the game's buffer-0 record fields (13.00 diag) */
@@ -259,7 +272,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
      * pool LATE, where it works and doesn't starve the game. So the reghook allocates NOTHING here
      * (an early direct alloc black-screens, and a big one crashes the game). -DREGHOOK_ALLOC=1 re-enables
      * the old early pre-alloc. */
-    s.want_mod_region = 0;
+    s.want_mod_region = g_fw->want_mod_region;
 #ifdef REGHOOK_ALLOC
     s.want_mod_region = 1;
 #endif
@@ -269,10 +282,11 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
      * shim the module's code ran ~15x slow from it (76 compiles ~3 min vs ~11 s on 11.40, run
      * fg60-run4). Under the shim type 12 keeps the picture (bp_helper protects scan-out); natively
      * any early direct alloc black-screened 13.00. Build -DMOD_MEM_TYPE=N to try another. */
-#ifndef MOD_MEM_TYPE
-#define MOD_MEM_TYPE 12
-#endif
+#ifdef MOD_MEM_TYPE
     s.mod_mem_type = MOD_MEM_TYPE;
+#else
+    s.mod_mem_type = g_fw->mod_mem_type;
+#endif
     if (wr(pid, data, &s, sizeof(s)) != 0 || wr(pid, cave, blob, reghook_blob_len) != 0)
         return 0;
     if (set_got(pid, got, cave) != 0)
@@ -284,6 +298,13 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 int main(void) {
     out("m2inj: launch-time injector. Close the game, then launch it now. Waiting up to %d s...\n", WAIT_LAUNCH_S);
     raise_rights();
+    const uint32_t fw = kernel_get_fw_version();
+    g_fw = fw_profile_for(fw);
+    if (!g_fw) {
+        out("firmware %#x has no profile in fw_profiles.h (supported: 13.00, 11.60): nothing done\nm2inj: done\n", fw);
+        return 1;
+    }
+    out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
     pid_t hooked = 0;
     uintptr_t data = 0;
     const int iters = WAIT_LAUNCH_S * 1000 / POLL_MS;
@@ -331,8 +352,8 @@ int main(void) {
     out("game call: handle %#lx set %lu start %lu count %lu attr %#lx; game buffers %#lx %#lx\n", (unsigned long)s.last[0],
         (unsigned long)s.last[1], (unsigned long)s.last[2], (unsigned long)s.last[3], (unsigned long)s.last[4],
         (unsigned long)s.game_bufs[0], (unsigned long)s.game_bufs[1]);
-    for (int i = 0; i < NBUF; i++)
-        out("  our buf[%d] alloc_rc %ld phys %#lx map_rc %ld virt %#lx\n", i, (long)s.alloc_rc[i],
+    for (unsigned i = 0; i < g_nbuf(); i++)
+        out("  our buf[%u] alloc_rc %ld phys %#lx map_rc %ld virt %#lx\n", i, (long)s.alloc_rc[i],
             (unsigned long)s.buf_phys[i], (long)s.map_rc[i], (unsigned long)s.buf_virt[i]);
     out("game record dump (first 96 bytes of its buffer array, as u64):\n");
     for (int i = 0; i < 12; i += 4)
@@ -356,9 +377,10 @@ int main(void) {
         (unsigned long)(uint64_t)s.expand_rc, (long)s.expand_rc, s.fallback ? "  [fell back to the game's own call]" : "",
         s.mirror_rec ? "  [mirror_rec: our record copies the game's]" : "");
     if (s.expanded)
-        out("SUCCESS: %lu buffers registered in one call; our %d are at indices %lu..%lu. We can flip them for generated "
+        out("SUCCESS: %lu buffers registered in one call; our %u are at indices %lu..%lu. We can flip them for generated "
             "frames.\n",
-            (unsigned long)s.final_count, NBUF, (unsigned long)s.our_start, (unsigned long)(s.our_start + NBUF - 1));
+            (unsigned long)s.final_count, g_nbuf(), (unsigned long)s.our_start,
+            (unsigned long)(s.our_start + g_nbuf() - 1));
     else
         out("combined call refused (game still has its own buffers via fallback). Next: vary our buffer memory type.\n");
     out("m2inj: done\n");

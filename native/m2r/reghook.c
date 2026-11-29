@@ -26,6 +26,14 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
     /* install the second-allocator hook (13.00): the 6.2 GiB call goes through a different import
      * (0x800299610) than libkernel's AllocateDirectMemory. Patch its GOT slot here, at registration,
      * on the game's main thread - where direct-memory queries/allocations actually work. */
+    if (!s->fn_alloc2 && s->got2 && !s->h2_installed) {
+        /* not resolved when m2inj armed us: read the slot now, on the game's main thread. Accept it only if it
+         * points outside the eboot (a resolved system-library address); otherwise hook2 stays off. */
+        const uint64_t eb = s->got2 - REG_VA_GOT2;
+        const uint64_t live = *(volatile const uint64_t *)(uintptr_t)s->got2;
+        if (live && (live < eb || live >= eb + REG_VA_EBOOT_END))
+            s->fn_alloc2 = live;
+    }
     if (s->fn_alloc2 && s->got2 && s->hook2_addr && !s->h2_installed) {
         int ok = 0;
         if (s->fn_mprotect) {
@@ -215,7 +223,9 @@ __attribute__((section(".hook2text"), used, noinline)) uint64_t
 hook2(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     struct reg_shared *s = sp();
     const int32_t rc = ((h2_alloc_t)s->fn_alloc2)((int64_t)a, (int64_t)b, c, d, (int32_t)e, (int64_t *)(uintptr_t)f);
-    if (s->h2_n < 64) {
+    /* only the entries inside reg_shared's own page: past it is m3b3c's alloc_shared */
+    if (s->h2_n < 64 && __builtin_offsetof(struct reg_shared, h2) + (s->h2_n + 1) * sizeof(struct h2_ent) <=
+                            REG_SHARED_PAGE) {
         struct h2_ent *x = &s->h2[s->h2_n];
         x->size = c;
         x->start = a;
