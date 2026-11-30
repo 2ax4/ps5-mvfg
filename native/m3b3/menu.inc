@@ -1,0 +1,420 @@
+/* menu.inc - the in-game menu (loop_label_inline.inc). Idea after LPZ Framegen's menu (Lilpez, GPL-3.0); written for
+ * this project. Its look and compositing are menu_draw.h (previewed on a PC with menu_preview.py).
+ *
+ * Open / close: hold L1 + R1 and click the touchpad. In the menu: Up / Down select, Left / Right / Cross change,
+ * Circle closes. While it is open (and while the shortcut's buttons stay held) the game gets a neutral pad.
+ *
+ * Input: the game's scePadReadState GOT slot (eboot+0xa3ea780, libScePad NID YndgXqQVV7c) points to menu_pad_hook,
+ * which calls the original and runs the menu on the buttons - on the game's input thread, memory only. The menu only
+ * opens while our loop is putting frames on screen (a frame in the last 0.3 s), so it can never be open unseen.
+ * Settings: every item is one of the /data/ps5-fg-* switches the module already reads; the worker writes them
+ * (menu_poll, from poll_live_switches), so they apply live and stay for the next launch.
+ * Drawing: a low-priority thread renders the menu when something on it changes (md_render, ~20-40 ms) and converts it
+ * into the display format (md_convert) in one of two buffers; the present thread blends the finished one into every
+ * frame it shows, during the copy show() makes anyway (md_copy_frame: the region's 88 tiles blended, the rest copied).
+ * Memory (~19 MiB, direct memory) is taken at the first opening and kept. */
+#include "menu_draw.h"
+
+#define MENU_PAD_GOT (GAME_BASE + 0xa3ea780ull) /* scePadReadState */
+#define MB_OPTIONS 0x8u
+#define MB_UP 0x10u
+#define MB_RIGHT 0x20u
+#define MB_DOWN 0x40u
+#define MB_LEFT 0x80u
+#define MB_L1 0x400u
+#define MB_R1 0x800u
+#define MB_CIRCLE 0x2000u
+#define MB_CROSS 0x4000u
+#define MB_TOUCHPAD 0x100000u
+#define MENU_COMBO (MB_L1 | MB_R1 | MB_TOUCHPAD)
+#define MENU_FRAME_BYTES (3840ull * 2176ull * 4ull) /* the layout menu_draw.h places its region in */
+
+static volatile int g_mval[MI_COUNT] = {};
+static volatile bool g_menu_open = false;
+static volatile int g_menu_sel = 0;
+static volatile uint32_t g_menu_change = 1; /* bumped on every visible change (the menu is drawn again) */
+static volatile uint32_t g_menu_values = 0; /* bumped on every value change (the worker writes the switches) */
+static uint32_t g_menu_values_applied = 0;
+static bool g_menu_was_open = false;
+static uint64_t g_menu_orig_pad = 0;
+static int g_menu_hook_rc = -1; /* 0 = hooked */
+static volatile uint64_t g_menu_pad_calls = 0, g_menu_masked = 0, g_menu_opens = 0;
+static volatile uint64_t g_menu_last_show = 0; /* tsc of the last frame show() put on screen that could carry it */
+static uint64_t g_menu_install_t = 0;
+static bool g_menu_pad_logged = false;
+
+/* input state (game thread) */
+static uint32_t g_mpad_prev = 0;
+static uint64_t g_mpad_repeat_t = 0;
+static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
+
+static bool flag_on(const char *name)
+{
+    char p[64];
+    snprintf(p, sizeof(p), "/data/ps5-fg-%s", name);
+    struct stat st;
+    return stat(p, &st) == 0;
+}
+static void flag_set(const char *name, bool on)
+{
+    char p[64];
+    snprintf(p, sizeof(p), "/data/ps5-fg-%s", name);
+    if (on)
+        (void)mkdir(p, 0777);
+    else if (rmdir(p) != 0)
+        (void)unlink(p); /* a file switch */
+}
+
+/* the items' values from the switches as they are */
+static void menu_read_switches(void)
+{
+    g_mval[MI_GEN] = flag_on("gens0") ? 2 : flag_on("gens1") ? 1 : 0;
+    g_mval[MI_ENGINE] = flag_on("mvfg") ? 0 : 1;
+    g_mval[MI_HUDBOX] = flag_on("huddetect") ? 1 : 0;
+    g_mval[MI_STALE] = flag_on("nostale") ? 1 : 0;
+    g_mval[MI_CUT] = flag_on("nocut") ? 1 : 0;
+    g_mval[MI_HUDRECT] = flag_on("nohudmask") ? 1 : 0;
+    g_mval[MI_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
+    g_mval[MI_FLOW] = flag_on("flow100") ? 3 : flag_on("flow75") ? 2 : flag_on("flow50") ? 1 : 0;
+}
+/* the worker: the switches from the items' values */
+static void menu_write_switches(void)
+{
+    flag_set("gens0", g_mval[MI_GEN] == 2);
+    flag_set("gens1", g_mval[MI_GEN] == 1);
+    flag_set("mvfg", g_mval[MI_ENGINE] == 0);
+    flag_set("huddetect", g_mval[MI_HUDBOX] == 1);
+    flag_set("nostale", g_mval[MI_STALE] == 1);
+    flag_set("nocut", g_mval[MI_CUT] == 1);
+    flag_set("nohudmask", g_mval[MI_HUDRECT] == 1);
+    flag_set("lsfg-hdr", g_mval[MI_LSFGHDR] == 1);
+    flag_set("flow50", g_mval[MI_FLOW] == 1);
+    flag_set("flow75", g_mval[MI_FLOW] == 2);
+    flag_set("flow100", g_mval[MI_FLOW] == 3);
+}
+
+static bool menu_hdr_now(void)
+{
+#if G6_MVFG
+    return g_fg_hdr;
+#else
+    return false;
+#endif
+}
+
+/* ---- the game's scePadReadState, through us ---- */
+typedef int32_t (*pad_read_fn)(int32_t, void *);
+static void menu_input(uint32_t b, uint64_t now)
+{
+    const uint32_t pressed = b & ~g_mpad_prev;
+    g_mpad_prev = b;
+    const uint64_t last = g_menu_last_show;
+    const bool live = last && (now < last || TSC_NS(last, now) < 300000000ull);
+    if (!live) /* our loop is not on screen (stopped, or not a layout the menu fits): no menu */
+    {
+        if (g_menu_open)
+            g_menu_open = false, g_menu_change++;
+        g_mpad_hold = false;
+        return;
+    }
+    /* the shortcut: the press that completes L1 + R1 + touchpad toggles the menu */
+    if ((b & MENU_COMBO) == MENU_COMBO && (pressed & MENU_COMBO))
+    {
+        g_menu_open = !g_menu_open;
+        if (g_menu_open)
+        {
+            g_menu_sel = 0;
+            g_menu_opens++;
+        }
+        g_menu_change++;
+        g_mpad_hold = true;
+        return;
+    }
+    if (g_mpad_hold && !(b & MENU_COMBO))
+        g_mpad_hold = false;
+    if (!g_menu_open || g_mpad_hold)
+        return;
+    uint32_t nav = pressed;
+    if (b & (MB_UP | MB_DOWN)) /* held up / down repeats */
+    {
+        if (pressed & (MB_UP | MB_DOWN))
+            g_mpad_repeat_t = now + NS_TO_TSC(350000000ull);
+        else if (now >= g_mpad_repeat_t)
+        {
+            nav |= b & (MB_UP | MB_DOWN);
+            g_mpad_repeat_t = now + NS_TO_TSC(120000000ull);
+        }
+    }
+    if (nav & MB_UP)
+        g_menu_sel = (g_menu_sel + MI_COUNT - 1) % MI_COUNT, g_menu_change++;
+    if (nav & MB_DOWN)
+        g_menu_sel = (g_menu_sel + 1) % MI_COUNT, g_menu_change++;
+    const int d = (pressed & (MB_RIGHT | MB_CROSS)) ? 1 : (pressed & MB_LEFT) ? -1 : 0;
+    const int s = g_menu_sel;
+    if (s == MI_CLOSE && (pressed & MB_CROSS))
+        g_menu_open = false, g_menu_change++;
+    else if (d && s < MI_CLOSE)
+    {
+        const int n = MD_ITEMS[s].nvals;
+        g_mval[s] = (g_mval[s] + n + d) % n;
+        g_menu_values++;
+        g_menu_change++;
+    }
+    if (pressed & MB_CIRCLE)
+        g_menu_open = false, g_menu_change++;
+}
+static int32_t menu_pad_hook(int32_t handle, void *data)
+{
+    const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
+    g_menu_pad_calls++;
+    if (rc != 0 || !data)
+        return rc;
+    uint8_t *d = (uint8_t *)data;
+    const uint32_t b = *(const uint32_t *)d;
+    menu_input(b, tsc());
+    if (g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO)
+    {
+        *(uint32_t *)d = b & 0x80000000u; /* no buttons (the top bit is not a button) */
+        d[4] = d[5] = d[6] = d[7] = 0x80; /* sticks centred */
+        d[8] = d[9] = 0;                  /* triggers released */
+        d[52] = 0;                        /* ScePadData.touchData.touchNum: no touches */
+        g_menu_masked++;
+    }
+    return rc;
+}
+
+/* ---- the pictures: rendered on the menu thread, blended by the present thread ---- */
+static uint16_t *g_mcv = nullptr;             /* the canvas (md_render) */
+static uint32_t *g_mcol[2] = {};              /* two finished pictures in the display format (md_convert) */
+static uint8_t *g_malpha[2] = {};
+static volatile bool g_mpic_hdr[2] = {};      /* the format each was converted to */
+static volatile int g_mfront = -1;            /* the picture to show (-1: none yet) */
+static volatile int g_mreading = -1;          /* the picture the present thread is blending from */
+static volatile int g_mstat_real = -1, g_mstat_gen = -1; /* the status chips (fps; -1 measuring) */
+static volatile uint32_t g_mstat_seq = 0;
+static uint64_t g_mstat_t = 0, g_mstat_real0 = 0, g_mstat_gen0 = 0;
+static int g_mthread_rc = -99;
+static bool g_malloc_failed = false;
+static uint64_t g_mrenders = 0, g_mblends = 0;
+
+static bool menu_alloc(void)
+{
+    g_mcv = (uint16_t *)aligned_alloc(64, (size_t)MD_W * MD_H * 8u);
+    for (int i = 0; i < 2; i++)
+    {
+        g_mcol[i] = (uint32_t *)aligned_alloc(64, (size_t)MD_TILES * MD_TILE_TEXELS * 4u);
+        g_malpha[i] = (uint8_t *)aligned_alloc(64, (size_t)MD_TILES * MD_TILE_TEXELS);
+    }
+    if (g_mcv && g_mcol[0] && g_mcol[1] && g_malpha[0] && g_malpha[1])
+        return true;
+    free(g_mcv), g_mcv = nullptr;
+    for (int i = 0; i < 2; i++)
+    {
+        free(g_mcol[i]), g_mcol[i] = nullptr;
+        free(g_malpha[i]), g_malpha[i] = nullptr;
+    }
+    return false;
+}
+
+static void *menu_thread(void *arg)
+{
+    (void)arg;
+    uint32_t drawn_change = 0, drawn_stat = 0;
+    int drawn_hdr = -1;
+    for (;;)
+    {
+        if (!g_menu_open)
+        {
+            if (__atomic_load_n(&g_mfront, __ATOMIC_SEQ_CST) >= 0)
+                __atomic_store_n(&g_mfront, -1, __ATOMIC_SEQ_CST); /* the next opening starts from a fresh picture */
+            drawn_hdr = -1;
+            usleep(20000);
+            continue;
+        }
+        if (!g_mcv)
+        {
+            const bool ok = !g_malloc_failed && menu_alloc();
+            flog("/data/ps5-worker.txt", "menu: picture buffers %s\n", ok ? "allocated (19 MiB)" : "NOT allocated: menu off");
+            if (!ok)
+            {
+                g_malloc_failed = true;
+                g_menu_open = false;
+                g_menu_change++;
+                continue;
+            }
+        }
+        const bool hdr = menu_hdr_now();
+        const uint32_t ch = g_menu_change, st = g_mstat_seq;
+        if (__atomic_load_n(&g_mfront, __ATOMIC_SEQ_CST) >= 0 && ch == drawn_change && st == drawn_stat &&
+            (int)hdr == drawn_hdr)
+        {
+            usleep(4000);
+            continue;
+        }
+        md_view v = {};
+        v.sel = g_menu_sel;
+        for (int i = 0; i < MI_COUNT; i++)
+            v.vals[i] = g_mval[i];
+        v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
+        v.hdr = hdr;
+        const uint64_t t0 = tsc();
+        md_render(g_mcv, v);
+        const uint64_t t1 = tsc();
+        /* the other picture than the one on screen, once the present thread is not blending from it */
+        const int back = __atomic_load_n(&g_mfront, __ATOMIC_SEQ_CST) == 0 ? 1 : 0;
+        while (__atomic_load_n(&g_mreading, __ATOMIC_SEQ_CST) == back)
+            usleep(200);
+        md_convert(g_mcv, g_mcol[back], g_malpha[back], hdr);
+        g_mpic_hdr[back] = hdr;
+        __atomic_store_n(&g_mfront, back, __ATOMIC_SEQ_CST);
+        const uint64_t t2 = tsc();
+        drawn_change = ch, drawn_stat = st, drawn_hdr = hdr;
+        if (g_mrenders++ < 3)
+            flog("/data/ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
+                 (unsigned long long)g_mrenders, hdr ? "HDR" : "SDR", (unsigned long long)(TSC_NS(t0, t1) / 1000000ull),
+                 (unsigned long long)(TSC_NS(t1, t2) / 1000000ull));
+    }
+    return nullptr;
+}
+
+/* the present thread (show()): the frame into our display buffer - with the menu blended in while it is open */
+static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_src)
+{
+    if (bytes != MENU_FRAME_BYTES)
+    {
+        frame_copy(dst, src, bytes, gpu_src);
+        return;
+    }
+    g_menu_last_show = tsc();
+    if (!g_menu_open)
+    {
+        frame_copy(dst, src, bytes, gpu_src);
+        return;
+    }
+    int f = __atomic_load_n(&g_mfront, __ATOMIC_SEQ_CST);
+    for (;;) /* claim the picture, then make sure it is still the one to show (the menu thread may have swapped) */
+    {
+        __atomic_store_n(&g_mreading, f, __ATOMIC_SEQ_CST);
+        const int f2 = __atomic_load_n(&g_mfront, __ATOMIC_SEQ_CST);
+        if (f2 == f)
+            break;
+        f = f2;
+    }
+    if (f < 0 || g_mpic_hdr[f] != menu_hdr_now())
+    {
+        __atomic_store_n(&g_mreading, -1, __ATOMIC_SEQ_CST);
+        frame_copy(dst, src, bytes, gpu_src); /* no picture in this format yet: the next frame has it */
+        return;
+    }
+    const uint64_t t0 = tsc();
+    if (gpu_src) /* as frame_copy: drop the source's CPU-cached lines first */
+    {
+        ps5vk_flush_cpu_cache_nofence(src, bytes);
+        _mm_mfence();
+    }
+    const uint64_t t1 = tsc();
+    md_copy_frame(dst, src, bytes, g_mcol[f], g_malpha[f], g_mpic_hdr[f]);
+    const uint64_t t2 = tsc();
+    __atomic_store_n(&g_mreading, -1, __ATOMIC_SEQ_CST);
+    g_flush_ns += TSC_NS(t0, t1);
+    g_ntcopy_ns += TSC_NS(t1, t2);
+    g_copies++;
+    g_mblends++;
+}
+
+/* the present thread, every shown frame: the status chips' fps, once a second (only while open) */
+static void menu_status(uint64_t real_flips, uint64_t gen_shown)
+{
+    if (!g_menu_open)
+    {
+        g_mstat_t = 0;
+        g_mstat_real = g_mstat_gen = -1;
+        return;
+    }
+    const uint64_t now = tsc();
+    if (!g_mstat_t)
+    {
+        g_mstat_t = now, g_mstat_real0 = real_flips, g_mstat_gen0 = gen_shown;
+        return;
+    }
+    const uint64_t ns = TSC_NS(g_mstat_t, now);
+    if (ns < 1000000000ull)
+        return;
+    const double s = (double)ns / 1e9;
+    g_mstat_real = (int)((double)(real_flips - g_mstat_real0) / s + 0.5);
+    g_mstat_gen = (int)((double)(gen_shown - g_mstat_gen0) / s + 0.5);
+    g_mstat_seq++;
+    g_mstat_t = now, g_mstat_real0 = real_flips, g_mstat_gen0 = gen_shown;
+}
+
+/* the worker thread, once: hook the pad (the .got is RELRO: lifted for the store, as for SetFlip), start the menu
+ * thread */
+alignas(0x4000) static uint8_t g_menu_stack[256u * 1024u];
+static void menu_install(void)
+{
+    menu_read_switches();
+    md_init_tiling();
+    g_menu_install_t = tsc();
+    const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MENU_PAD_GOT;
+    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull))
+    {
+        g_menu_hook_rc = 1; /* not a library address: leave it */
+    }
+    else
+    {
+        g_menu_orig_pad = cur;
+        const uint64_t page = MENU_PAD_GOT & ~0x3fffull;
+        if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3) != 0)
+            g_menu_hook_rc = 2;
+        else
+        {
+            *(volatile uint64_t *)(uintptr_t)MENU_PAD_GOT = (uint64_t)(uintptr_t)&menu_pad_hook;
+            mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
+            g_menu_hook_rc = 0;
+        }
+    }
+    if (g_menu_hook_rc == 0)
+    {
+        pthread_attr_t attr;
+        pthread_t th = {};
+        if (pthread_attr_init(&attr) == 0)
+        {
+            if (pthread_attr_setstack(&attr, g_menu_stack, sizeof(g_menu_stack)) == 0)
+                g_mthread_rc = pthread_create(&th, &attr, menu_thread, nullptr);
+            pthread_attr_destroy(&attr);
+        }
+    }
+    flog("/data/ps5-worker.txt",
+         "menu: %s (scePadReadState %#llx, menu thread %d) - hold L1 + R1 and click the touchpad to open it\n",
+         g_menu_hook_rc == 0   ? "ready"
+         : g_menu_hook_rc == 1 ? "NOT hooked: the pad slot is not a library address"
+                               : "NOT hooked: the .got page could not be lifted",
+         (unsigned long long)g_menu_orig_pad, g_mthread_rc);
+}
+
+/* the worker (poll_live_switches, twice a second): write changed values to the switches; log opening / closing */
+static void menu_poll(void)
+{
+    const bool open = g_menu_open;
+    if (!g_menu_pad_logged && g_menu_install_t && TSC_NS(g_menu_install_t, tsc()) > 20000000000ull)
+    {
+        g_menu_pad_logged = true; /* one line after 20 s: is the game reading the pad through us? */
+        flog("/data/ps5-worker.txt", "menu: %llu pad reads in the first 20 s\n", (unsigned long long)g_menu_pad_calls);
+    }
+    if (open != g_menu_was_open)
+    {
+        g_menu_was_open = open;
+        flog("/data/ps5-worker.txt", "menu: %s (opens %llu, pad reads %llu, masked %llu, pictures %llu, frames %llu)\n",
+             open ? "opened" : "closed", (unsigned long long)g_menu_opens, (unsigned long long)g_menu_pad_calls,
+             (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends);
+    }
+    const uint32_t v = g_menu_values;
+    if (v == g_menu_values_applied)
+        return;
+    g_menu_values_applied = v;
+    menu_write_switches();
+    flog("/data/ps5-worker.txt",
+         "menu: switches written (gen %d engine %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d)\n",
+         g_mval[MI_GEN], g_mval[MI_ENGINE], g_mval[MI_HUDBOX], g_mval[MI_STALE], g_mval[MI_CUT], g_mval[MI_HUDRECT],
+         g_mval[MI_LSFGHDR], g_mval[MI_FLOW]);
+}

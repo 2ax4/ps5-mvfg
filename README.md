@@ -73,6 +73,12 @@ starting the game. It stays running and patches every launch, like the VI-Patch 
 generation interpolates, so edges around the player and cars come out cleaner. The sites are leomars32012-cyber's,
 as applied by LPZ Framegen.
 
+**In-game menu** (120 build): hold **L1 + R1 and click the touchpad**. Up / Down select, Left / Right / Cross change,
+Circle closes; the game gets no input while it is open. Every item is one of the `/data/ps5-fg-*` switches, written
+at once and kept for the next launch (the LSFG flow scale applies at the next launch). Text: DejaVu Sans
+(`third_party/dejavu-fonts/LICENSE`). To see it on a PC with the console's own drawing code:
+`python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
+
 To add one:
 
 1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
