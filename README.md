@@ -9,6 +9,9 @@ Scaling's frame generation. Research code.
 
 - `BUILD.md` - how to build it and the per-console knobs.
 - `native/one/` - the one-file payload (`build.sh`: `VARIANT=120|60`, `TESTER=1`).
+- `native/auto/` - the auto-launcher (`build.sh`, `PAYLOAD=<payload>`): send it once after jailbreaking; it stays
+  resident and arms frame generation for every game launch (a launch whose last session never ran properly is
+  skipped once, with a notification). It also reads the stats overlay's sensors. Log: `/data/ps5-fg-auto.txt`.
 - `native/m3b3/` - the in-game module (frame generation, `mvfg.comp`) and its loader `m3b3c.c`.
 - `native/m2r/` - the launch-time injector; `native/m3b2/` - the loader's shared structs and in-game blobs.
 - `native/tool/` - ps5-native-tool (the module link step); `native/tools/` - PC-side tools.
@@ -153,3 +156,11 @@ This project is built on its contributors' work. Thank you:
   ideas this project is adopting (launcher, crash fallback, in-game menu, Guard).
 - **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (from their
   FPS unlocker; no code included).
+- **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
+  patch.
+- **[@Eizovoid](https://github.com/Eizovoid)** ([patches](https://github.com/Eizovoid/gta-vi-ps5-patches)): the "Close
+  game fix" patch.
+- **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
+  overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
+- **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):
+  the 120 Hz output call that "120 Hz forced" makes, which the payload now makes itself.
