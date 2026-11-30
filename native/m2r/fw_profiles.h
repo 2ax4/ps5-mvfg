@@ -69,6 +69,13 @@ static const struct fw_profile FW_PROFILES[] = {
      * timeouts or command-build failures. Short session, visual quality unconfirmed: tested stays 0.
      * Base-console builds require SF_POOL_BYTES=0 and the base PS5 GPU-memory game patch. */
     {0x04500000u, "4.50", 0, 0, 4, 12, 0},
+    /* 5.50, base PS5 (raw 0x05500008, 2026-11-30): three read-only fwprobe launches. The backport leaves the PSSR
+     * check (0x8f67550) alone; with "PSSR off" the fingerprint matches FP_HASH exactly (31 c0 c3 there, every other
+     * byte identical). The PS Patch System's "PSSR off" landed after the 186 ms arm moment; pssroff.elf patched in
+     * time (the payload now applies it itself). Fallback upscaler (+0xb7d2db0); the second allocator's slot is
+     * resolved at arm (0x800211770 in all three runs), so no fallback, as on 11.60 / 4.50. A 13 min session at
+     * 120 Hz, HDR: 29.6 real + 56.6 generated fps; flicker in the first minutes, so tested stays 0. */
+    {0x05500000u, "5.50", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 
