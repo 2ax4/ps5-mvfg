@@ -79,8 +79,14 @@ at once and kept for the next launch (the LSFG flow scale applies at the next la
 (`third_party/dejavu-fonts/LICENSE`). To see it on a PC with the console's own drawing code:
 `python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
 
-**Game patches without the PS Patch System** (the menu's **Game patches** page): frame rate (OFF / UNLOCKED /
-40 LOCK / FULL), 120 Hz output, motion blur, PSSR, the game's FPS counter and GPU memory -1 GiB. The payload applies
+**Stats overlay** (the menu's **Overlay & patches** page): small text in the top-left corner - real and total fps (our
+own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan
+duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
+game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
+
+**Game patches without the PS Patch System** (the menu's **Overlay & patches** page): frame rate (OFF / UNLOCKED /
+40 LOCK / FULL), 120 Hz output, motion blur, PSSR, the game's FPS counter, GPU memory -1 GiB, skip intro logos
+(ZiZc3's patch) and the close game fix (Eizovoid's patch: no hang / CE-108255-1 closing after a save). The payload applies
 the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
 as `patches/PPSA38500.xml` (`native/one/game_patches.h`, written by `patches/make_xml.py`) and only where the game still
 holds the original bytes; a patch the PS Patch System already applied is left alone. They apply at the next launch.

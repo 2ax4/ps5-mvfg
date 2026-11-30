@@ -1490,6 +1490,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* The threadblob calls the entry as `entry(s)` (one arg), so the shared struct
      * arrives in rdi = argc, not in rsi = argp. Read it from argc. */
     const struct alloc_shared *sh = (const struct alloc_shared *)(uintptr_t)argc;
+#ifdef G6_HAS_MENU
+    g_menu_ash = sh; /* the stats overlay's sensor functions (menu.inc) */
+#endif
     if (sh && sh->fn_malloc)
         lsfg_heap_init((void *(*)(size_t))sh->fn_malloc, (void (*)(void *))sh->fn_free,
                        (void *(*)(size_t, size_t))sh->fn_calloc, (void *(*)(void *, size_t))sh->fn_realloc,

@@ -66,4 +66,15 @@
       <Line Type="bytes" Address="0x08922321" Value="be020000004531ff9090909090" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Skip intro logos" Note="Skips the logo movie at startup." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04877f43" Value="c7470801000000eb0f" />
+      <Line Type="bytes" Address="0x04877f50" Value="817f04a45f0e057502ebe8e940e8ffff" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Close game fix" Note="Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save." Author="Eizovoid" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x069743b2" Value="01" />
+    </PatchList>
+  </Metadata>
 </Patch>

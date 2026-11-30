@@ -76,4 +76,5 @@ for hdr in (0, 1):
     tag = 'hdr' if hdr else 'sdr'
     pic.resize((1920, 1080), Image.LANCZOS).save(f'{prefix}-{tag}.png')
     pic.crop((RX - 120, RY - 80, RX + RW + 120, RY + RH + 80)).save(f'{prefix}-{tag}-crop.png')
+    pic.crop((0, 0, 900, 640)).save(f'{prefix}-{tag}-stats.png')  # the stats overlay, top left
 print('wrote', prefix + '-{sdr,hdr}{,-crop}.png')

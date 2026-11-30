@@ -77,15 +77,26 @@ int main(int argc, char **argv)
     t0 = std::chrono::steady_clock::now();
     md_convert(cv, col, alpha, v.hdr);
     const double t_convert = ms_since(t0);
-    md_copy_frame(dst, src, bytes, nullptr, nullptr, false); /* warm-up: the buffers' first touch */
+    /* the stats overlay, with sample readings */
+    uint16_t *scv = (uint16_t *)aligned_alloc(64, (size_t)MS_W * MS_H * 8u);
+    uint32_t *scol = (uint32_t *)aligned_alloc(64, (size_t)MS_TW * MS_TH * MD_TILE_TEXELS * 4u);
+    uint8_t *salpha = (uint8_t *)aligned_alloc(64, (size_t)MS_TW * MS_TH * MD_TILE_TEXELS);
+    const md_stats_view sv = {40, 120, 63, 71, 47, 2230, 38, 186};
+    t0 = std::chrono::steady_clock::now();
+    md_render_stats(scv, sv);
+    md_convert(scv, scol, salpha, v.hdr, MS_W, MS_H);
+    printf("stats overlay: render + convert %.1f ms\n", ms_since(t0));
+    const md_layer ly[2] = {{MD_TX0, MD_TY0, MD_TW, MD_TH, col, alpha, v.hdr},
+                            {MS_TX0, MS_TY0, MS_TW, MS_TH, scol, salpha, v.hdr}};
+    md_copy_frame(dst, src, bytes, nullptr, 0); /* warm-up: the buffers' first touch */
     double t_copy = 1e9, t_plain = 1e9;
     for (int rep = 0; rep < 5; rep++)
     {
         t0 = std::chrono::steady_clock::now();
-        md_copy_frame(dst, src, bytes, nullptr, nullptr, false); /* without the menu: every tile copied */
+        md_copy_frame(dst, src, bytes, nullptr, 0); /* without the menu: every tile copied */
         const double p = ms_since(t0);
         t0 = std::chrono::steady_clock::now();
-        md_copy_frame(dst, src, bytes, col, alpha, v.hdr);
+        md_copy_frame(dst, src, bytes, ly, 2);
         const double m = ms_since(t0);
         t_plain = p < t_plain ? p : t_plain;
         t_copy = m < t_copy ? m : t_copy;

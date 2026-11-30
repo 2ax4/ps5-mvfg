@@ -24,6 +24,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -251,11 +252,166 @@ static void nap(unsigned s) {
     check_stop();
 }
 
+/* ---- the stats overlay's sensors: the module draws them (/data/ps5-fg-stats on), but the game process may not call
+ * these (2026-11-30, 13.00: refused there). So this resident process samples them once a second while the game runs
+ * and writes one line to SENSORS_PATH for the module. Calls and their use as PrefBar (X1NONs/PrefBar, GPL-3.0) makes
+ * them from its own payload process; CPU use = 100 % minus each core's idle-thread (SceIdleCpu0..7) share. ---- */
+#define STATS_FLAG "/data/ps5-fg-stats"
+#define SENSORS_PATH "/data/ps5-fg-sensors.txt"
+typedef struct {
+    int64_t sec, nsec;
+} ms_ts;
+typedef struct {
+    int32_t lo_data;
+    uint32_t td_tid;
+    ms_ts user, sys;
+} ms_proc_stats;
+_Static_assert(sizeof(ms_proc_stats) == 0x28, "sceKernelGetCpuUsage's entry is 0x28 bytes");
+#define MS_MAX_THREADS 3072
+static ms_proc_stats g_threads[MS_MAX_THREADS];
+static int (*f_cpu_temp)(int *);
+static int (*f_soc_temp)(int, int *);
+static int (*f_fan)(uint16_t *, uint64_t *);
+static int (*f_cpu_usage)(ms_proc_stats *, int32_t *);
+static int (*f_thread_name)(uint32_t, char *);
+static int (*f_soc_clock)(uint32_t *);
+static int (*f_soc_power)(uint32_t *);
+static unsigned g_idle_mask;
+static uint32_t g_idle_tid[8];
+static double g_prev_idle[8], g_prev_t;
+static int g_cpu_pct = -1;
+
+/* a libkernel function of this process, by name (the fan duty is only in libkernel_sys) */
+static void *self_sym(const char *name) {
+    static const char *const libs[] = {"libkernel_sys.sprx", "libkernel.sprx", "libkernel_web.sprx"};
+    for (size_t i = 0; i < sizeof(libs) / sizeof(libs[0]); i++) {
+        uint32_t h = 0;
+        if (kernel_dynlib_handle(getpid(), libs[i], &h) == 0) {
+            const intptr_t a = kernel_dynlib_dlsym(getpid(), h, name);
+            if (a)
+                return (void *)a;
+        }
+    }
+    return NULL;
+}
+static double now_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+static int sample_cpu_use(void) {
+    int32_t n = MS_MAX_THREADS;
+    const int rc = f_cpu_usage(g_threads, &n);
+    if (rc != 0 || n <= 0)
+        return rc ? rc : -1;
+    if (n > MS_MAX_THREADS)
+        n = MS_MAX_THREADS;
+    if (g_idle_mask != 0xffu && f_thread_name) /* each core's idle thread, until all 8 are known */
+        for (int i = 0; i < n; i++) {
+            char name[0x40] = {0};
+            if (f_thread_name(g_threads[i].td_tid, name) != 0 || strncmp(name, "SceIdleCpu", 10) != 0 ||
+                name[10] < '0' || name[10] > '7' || name[11])
+                continue;
+            const int core = name[10] - '0';
+            if (!(g_idle_mask & (1u << core)))
+                g_idle_tid[core] = g_threads[i].td_tid, g_idle_mask |= 1u << core;
+        }
+    double idle[8] = {0};
+    unsigned seen = 0;
+    for (int core = 0; core < 8; core++)
+        if (g_idle_mask & (1u << core))
+            for (int i = 0; i < n; i++)
+                if (g_threads[i].td_tid == g_idle_tid[core]) {
+                    const ms_proc_stats *t = &g_threads[i];
+                    idle[core] = (double)(t->user.sec + t->sys.sec) + (double)(t->user.nsec + t->sys.nsec) / 1e9;
+                    seen |= 1u << core;
+                    break;
+                }
+    g_idle_mask = seen; /* a core whose idle thread vanished is looked for again */
+    const double t = now_s();
+    if (g_prev_t > 0 && t - g_prev_t > 0.2) {
+        double busy = 0;
+        int cores = 0;
+        for (int core = 0; core < 8; core++)
+            if (seen & (1u << core)) {
+                double f = (idle[core] - g_prev_idle[core]) / (t - g_prev_t);
+                f = f < 0 ? 0 : f > 1 ? 1 : f;
+                busy += 1.0 - f, cores++;
+            }
+        g_cpu_pct = cores ? (int)(busy * 100.0 / cores + 0.5) : -1;
+    }
+    memcpy(g_prev_idle, idle, sizeof(idle));
+    g_prev_t = t;
+    return 0;
+}
+static void *sensors_thread(void *arg) {
+    (void)arg;
+    f_cpu_temp = (int (*)(int *))self_sym("sceKernelGetCpuTemperature");
+    f_soc_temp = (int (*)(int, int *))self_sym("sceKernelGetSocSensorTemperature");
+    f_fan = (int (*)(uint16_t *, uint64_t *))self_sym("sceKernelGetCurrentFanDuty");
+    f_cpu_usage = (int (*)(ms_proc_stats *, int32_t *))self_sym("sceKernelGetCpuUsage");
+    f_thread_name = (int (*)(uint32_t, char *))self_sym("sceKernelGetThreadName");
+    f_soc_clock = (int (*)(uint32_t *))self_sym("sceKernelGetSocClock");
+    f_soc_power = (int (*)(uint32_t *))self_sym("sceKernelGetSocPowerConsumption");
+    int logged = 0;
+    for (;;) {
+        sleep(1);
+        if (!exists(STATS_FLAG) || find_game() <= 0) {
+            g_prev_t = 0;
+            continue;
+        }
+        int cpu_c = -1, gpu_c = -1, fan = -1, mhz = -1, watts = -1, v = 0;
+        int rc_ct = -1, rc_st = -1, rc_fan = -1, rc_clk = -1, rc_pw = -1, rc_use = -1;
+        if (f_cpu_temp && (rc_ct = f_cpu_temp(&v)) == 0 && v > 0 && v < 150)
+            cpu_c = v;
+        if (f_soc_temp && (rc_st = f_soc_temp(0, &v)) == 0 && v > 0 && v < 150)
+            gpu_c = v;
+        uint16_t duty = 0;
+        uint64_t chassis = 0;
+        if (f_fan && (rc_fan = f_fan(&duty, &chassis)) == 0 && duty <= 1024u)
+            fan = (int)(((uint32_t)duty * 100u + 512u) / 1024u); /* Q10 duty, not RPM */
+        uint32_t dom[32] = {0};
+        if (f_soc_clock && (rc_clk = f_soc_clock(dom)) == 0 && dom[20] >= 100u && dom[20] <= 5000u)
+            mhz = (int)dom[20];
+        uint32_t raw[28] = {0};
+        if (f_soc_power && (rc_pw = f_soc_power(raw)) == 0) {
+            uint64_t mw = 0;
+            for (int lane = 0; lane < 8; lane++)
+                mw += raw[lane * 3];
+            if (mw > 0 && mw < 1000000u)
+                watts = (int)(mw / 1000u);
+        }
+        if (f_cpu_usage)
+            rc_use = sample_cpu_use();
+        char line[192];
+        const int len = snprintf(line, sizeof(line),
+                                 "t=%ld cpu_c=%d gpu_c=%d cpu_pct=%d gpu_mhz=%d fan_pct=%d power_w=%d\n",
+                                 (long)time(NULL), cpu_c, gpu_c, g_cpu_pct, mhz, fan, watts);
+        const int fd = open(SENSORS_PATH ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        if (fd >= 0) {
+            (void)!write(fd, line, (size_t)len);
+            close(fd);
+            (void)rename(SENSORS_PATH ".tmp", SENSORS_PATH); /* the module never reads half a line */
+        }
+        if (logged++ == 2) /* once, with the CPU use known */
+            logf_("sensors: cpu temp rc %#x | soc temp rc %#x | fan rc %#x | cpu usage rc %#x idle cores %#x | soc "
+                  "clock rc %#x | power rc %#x -> %s",
+                  (unsigned)rc_ct, (unsigned)rc_st, (unsigned)rc_fan, (unsigned)rc_use, g_idle_mask, (unsigned)rc_clk,
+                  (unsigned)rc_pw, line);
+    }
+    return NULL;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
     (void)unlink(LOG_PATH);
     take_auto_lock();
+    {
+        pthread_t th;
+        if (pthread_create(&th, NULL, sensors_thread, NULL) == 0) /* the stats overlay's readings */
+            pthread_detach(th);
+    }
     logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);

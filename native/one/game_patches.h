@@ -118,6 +118,19 @@ static const struct gp_line gp_l6[] = {
     {0x0891c8a8, 12, gp_o6_4, gp_n6_4},
     {0x08922321, 13, gp_o6_5, gp_n6_5},
 };
+static const uint8_t gp_o7_0[] = {0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc};
+static const uint8_t gp_n7_0[] = {0xc7, 0x47, 0x08, 0x01, 0x00, 0x00, 0x00, 0xeb, 0x0f};
+static const uint8_t gp_o7_1[] = {0xe9, 0x4b, 0xe8, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc};
+static const uint8_t gp_n7_1[] = {0x81, 0x7f, 0x04, 0xa4, 0x5f, 0x0e, 0x05, 0x75, 0x02, 0xeb, 0xe8, 0xe9, 0x40, 0xe8, 0xff, 0xff};
+static const struct gp_line gp_l7[] = {
+    {0x04877f43, 9, gp_o7_0, gp_n7_0},
+    {0x04877f50, 16, gp_o7_1, gp_n7_1},
+};
+static const uint8_t gp_o8_0[] = {0x20};
+static const uint8_t gp_n8_0[] = {0x01};
+static const struct gp_line gp_l8[] = {
+    {0x069743b2, 1, gp_o8_0, gp_n8_0},
+};
 static const struct gp_patch GP_PATCHES[] = {
     {"fps-unlock", "60 FPS", 3, gp_l0},
     {"fps-full", "Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", 6, gp_l1},
@@ -126,5 +139,7 @@ static const struct gp_patch GP_PATCHES[] = {
     {"fpscounter", "Built-in FPS counter", 5, gp_l4},
     {"noblur", "Motion blur off (cleaner generated frames)", 2, gp_l5},
     {"fps-40", "Locked 40 FPS (120 Hz)", 6, gp_l6},
+    {"skipintro", "Skip intro logos", 2, gp_l7},
+    {"closefix", "Close game fix", 1, gp_l8},
 };
-#define GP_COUNT 7
+#define GP_COUNT 9

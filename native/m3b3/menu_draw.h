@@ -52,15 +52,19 @@ enum
     MI_CLOSE,
     MI_COUNT
 };
-/* the game patches page: /data/ps5-fg-patch-* (the one payload applies them at launch, native/one/patches.inc) */
+/* the overlay & patches page: the stats overlay (/data/ps5-fg-stats, at once), then /data/ps5-fg-patch-* (the one
+ * payload applies them at launch, native/one/patches.inc) */
 enum
 {
+    PI_STATS,
     PI_FPS,
     PI_120HZ,
     PI_BLUR,
     PI_PSSR,
     PI_FPSCOUNTER,
     PI_GPUMEM,
+    PI_SKIPINTRO,
+    PI_CLOSEFIX,
     PI_BACK,
     PI_COUNT
 };
@@ -73,6 +77,8 @@ struct md_item
     const char *help; /* one or two lines ('\n') */
 };
 static const md_item MD_PITEMS[PI_COUNT] = {
+    {"▣", "Stats overlay", 2, {"OFF", "ON"},
+     "Top left: real and total fps, CPU and GPU temperature,\nCPU use, GPU clock, fan and power. Applies at once."},
     {"◷", "Frame rate", 4, {"OFF", "UNLOCKED", "40 LOCK", "FULL"},
      "UNLOCKED lifts the game’s 30 fps cap (frame generation\nsets the base). 40 LOCK / FULL: flip-rate variants."},
     {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
@@ -83,6 +89,10 @@ static const md_item MD_PITEMS[PI_COUNT] = {
     {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
     {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},
      "Base PS5 only: 1 GiB less for the game, room for frame\ngeneration. Not needed on a PS5 Pro. Next launch."},
+    {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
+     "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
+    {"⊗", "Close game fix", 2, {"OFF", "ON"},
+     "No hang / CE-108255-1 when closing from the PS menu\nafter loading a save (Eizovoid’s patch). Next launch."},
     {"←", "Back", 0, {}, "Circle goes back too."},
 };
 static const md_item MD_ITEMS[MI_COUNT] = {
@@ -102,8 +112,8 @@ static const md_item MD_ITEMS[MI_COUNT] = {
      "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
     {"≋", "LSFG flow scale", 4, {"AUTO", "50%", "75%", "100%"},
      "LSFG’s optical-flow resolution: lower is faster.\nApplies at the next launch."},
-    {"⚙", "Game patches", 0, {},
-     "Frame rate, 120 Hz, motion blur and more, applied by this\npayload: no PS Patch System needed for them."},
+    {"⚙", "Overlay & patches", 0, {},
+     "The stats overlay, and the game patches (frame rate, 120 Hz,\nmotion blur...): no PS Patch System needed."},
     {"✕", "Close", 0, {}, "Circle closes the menu too.\nL1 + R1 + touchpad opens it again."},
 };
 
@@ -174,6 +184,8 @@ static inline md_rgb md_mix(md_rgb a, md_rgb b, float t)
 {
     return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
+/* the canvas being drawn: the menu's (MD_W x MD_H) or the stats overlay's (MS_W x MS_H); one drawing thread */
+static int g_md_cw = MD_W, g_md_ch = MD_H;
 /* signed distance to a rounded rectangle (centre, half extents, corner radius) */
 static inline float md_sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float r)
 {
@@ -184,7 +196,7 @@ static inline float md_sd_rrect(float px, float py, float cx, float cy, float hw
 /* the border gradient: magenta top-left -> violet -> cyan bottom-right */
 static inline md_rgb md_grad(float px, float py)
 {
-    const float t = md_clip01(px / MD_W * 0.55f + py / MD_H * 0.45f);
+    const float t = md_clip01(px / (float)g_md_cw * 0.55f + py / (float)g_md_ch * 0.45f);
     return t < 0.5f ? md_mix(MD_MAG, MD_VIOLET, t / 0.5f) : md_mix(MD_VIOLET, MD_CYAN, (t - 0.5f) / 0.5f);
 }
 
@@ -203,7 +215,7 @@ static inline void md_over(uint16_t *c, md_rgb k, float a)
 }
 static inline uint16_t *md_px(uint16_t *cv, int x, int y)
 {
-    return cv + ((size_t)y * MD_W + (size_t)x) * 4u;
+    return cv + ((size_t)y * (size_t)g_md_cw + (size_t)x) * 4u;
 }
 static inline void md_box(int &x0, int &y0, int &x1, int &y1)
 {
@@ -211,10 +223,10 @@ static inline void md_box(int &x0, int &y0, int &x1, int &y1)
         x0 = 0;
     if (y0 < 0)
         y0 = 0;
-    if (x1 > MD_W)
-        x1 = MD_W;
-    if (y1 > MD_H)
-        y1 = MD_H;
+    if (x1 > g_md_cw)
+        x1 = g_md_cw;
+    if (y1 > g_md_ch)
+        y1 = g_md_ch;
 }
 
 /* ---- text ---- */
@@ -255,12 +267,13 @@ enum
     MD_PLAIN,
     MD_TITLE_GRAD /* white -> pink downwards (the title) */
 };
+static float g_md_text_a = 1.f; /* text opacity (md_stext's shadow) */
 static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rgb k, int style)
 {
     for (int j = 0; j < g->h; j++)
     {
         const int y = oy + g->yoff + j;
-        if (y < 0 || y >= MD_H)
+        if (y < 0 || y >= g_md_ch)
             continue;
         md_rgb kk = k;
         if (style == MD_TITLE_GRAD)
@@ -268,12 +281,12 @@ static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rg
         for (int i = 0; i < g->w; i++)
         {
             const int x = ox + g->xoff + i;
-            if (x < 0 || x >= MD_W)
+            if (x < 0 || x >= g_md_cw)
                 continue;
             const uint32_t n = (uint32_t)(j * g->w + i);
             const uint32_t v = (g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u;
             if (v)
-                md_over(md_px(cv, x, y), kk, (float)v * (1.f / 15.f));
+                md_over(md_px(cv, x, y), kk, (float)v * (g_md_text_a / 15.f));
         }
     }
 }
@@ -297,13 +310,13 @@ static void md_image(uint16_t *cv, const mf_image &im, int x, int y, md_rgb k, f
     for (int j = 0; j < im.h; j++)
     {
         const int py = y + im.yoff + j;
-        if (py < 0 || py >= MD_H)
+        if (py < 0 || py >= g_md_ch)
             continue;
         for (int i = 0; i < im.w; i++)
         {
             const int px = x + im.xoff + i;
             const uint8_t v = im.a[j * im.w + i];
-            if (v && px >= 0 && px < MD_W)
+            if (v && px >= 0 && px < g_md_cw)
                 md_over(md_px(cv, px, py), k, (float)v * (amul / 255.f));
         }
     }
@@ -364,6 +377,7 @@ static void md_capsule(uint16_t *cv, float cx, float cy, float hw, float hh, flo
 static void md_render(uint16_t *cv, const md_view &v)
 {
     /* the panel, in one pass from transparent: outer glow, translucent body, top sheen, gradient border */
+    g_md_cw = MD_W, g_md_ch = MD_H;
     const float cx = MD_W / 2.f, cy = MD_H / 2.f, hw = MD_W / 2.f - MD_INSET, hh = MD_H / 2.f - MD_INSET;
     const md_rgb BODY0 = {27, 15, 51}, BODY1 = {10, 18, 34};
     for (int y = 0; y < MD_H; y++)
@@ -404,7 +418,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
-    md_text(cv, MF_SUB, L + 2, MD_INSET + 136, v.page ? "GAME PATCHES" : "PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
+    md_text(cv, MF_SUB, L + 2, MD_INSET + 136, v.page ? "OVERLAY & PATCHES" :"PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
     md_text(cv, MF_SPARK, (float)sx, (float)sy, "✦", md_rgb{255, 120, 230}, 0.f);
@@ -506,6 +520,82 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_FOOT, MD_W - L - hw_ + 24.f, yf, hint, md_rgb{160, 168, 196}, 2.f);
 }
 
+/* ---- the stats overlay (top left): small text only - real and total fps, CPU temperature and use, GPU temperature
+ * and clock, fan. The sensors are read the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them (menu.inc); the fps are
+ * our own counts: real = the game's frames shown, total = everything shown (real + generated). ---- */
+#define MS_W 384
+#define MS_H 256
+#define MS_TX0 0u /* the region's first tile: the top-left corner */
+#define MS_TY0 0u
+#define MS_TW (MS_W / 128u)
+#define MS_TH (MS_H / 128u)
+struct md_stats_view
+{
+    int real_fps, total_fps; /* < 0: measuring */
+    int cpu_c, gpu_c;        /* temperatures (C); < 0: not available */
+    int cpu_pct;             /* CPU use over all 8 cores; < 0: not available */
+    int gpu_mhz;             /* GPU clock; < 0: not available */
+    int fan_pct;             /* fan duty; < 0: not available */
+    int power_w;             /* SoC power; < 0: not available (not shown) */
+};
+/* white, amber when warm, red when hot */
+static md_rgb md_level_col(int v, int warn, int hot)
+{
+    return v >= hot ? md_rgb{255, 92, 110} : v >= warn ? md_rgb{255, 196, 96} : md_rgb{242, 244, 250};
+}
+static void md_num(char *s, size_t n, int v, const char *unit)
+{
+    if (v < 0)
+        snprintf(s, n, "--");
+    else
+        snprintf(s, n, "%d%s", v, unit);
+}
+/* text with a soft dark shadow (readable over bright scenes); returns the pen's end */
+static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k)
+{
+    g_md_text_a = 0.55f;
+    md_text(cv, MF_STAT, x + 2.f, y + 2.f, s, md_rgb{0, 0, 0}, 1.f);
+    g_md_text_a = 1.f;
+    return md_text(cv, MF_STAT, x, y, s, k, 1.f);
+}
+static void md_render_stats(uint16_t *cv, const md_stats_view &v)
+{
+    g_md_cw = MS_W, g_md_ch = MS_H;
+    memset(cv, 0, (size_t)MS_W * MS_H * 8u);
+    const md_rgb LABEL = {176, 182, 204}, VAL = {242, 244, 250};
+    const float x0 = 24.f, gap = 9.f, line = 34.f; /* a small margin from the screen's corner */
+    char s[32];
+    float y = 18.f;
+    /* 40 REAL   120 TOTAL */
+    md_num(s, sizeof(s), v.real_fps, "");
+    float x = md_stext(cv, x0, y, s, VAL) + gap;
+    x = md_stext(cv, x, y, "REAL", LABEL) + 3.f * gap;
+    md_num(s, sizeof(s), v.total_fps, "");
+    x = md_stext(cv, x, y, s, VAL) + gap;
+    md_stext(cv, x, y, "TOTAL", LABEL);
+    /* the rows in three columns: label, temperature / duty, use / clock */
+    const float c1 = x0 + 80.f, c2 = c1 + 96.f;
+    /* CPU 63°C 47% */
+    y += line;
+    md_stext(cv, x0, y, "CPU", LABEL);
+    md_num(s, sizeof(s), v.cpu_c, "°C");
+    md_stext(cv, c1, y, s, v.cpu_c < 0 ? LABEL : md_level_col(v.cpu_c, 70, 85));
+    md_num(s, sizeof(s), v.cpu_pct, "%");
+    md_stext(cv, c2, y, s, VAL);
+    /* GPU 71°C 2230 MHZ */
+    y += line;
+    md_stext(cv, x0, y, "GPU", LABEL);
+    md_num(s, sizeof(s), v.gpu_c, "°C");
+    md_stext(cv, c1, y, s, v.gpu_c < 0 ? LABEL : md_level_col(v.gpu_c, 70, 85));
+    md_num(s, sizeof(s), v.gpu_mhz, " MHZ");
+    md_stext(cv, c2, y, s, VAL);
+    /* FAN 38% */
+    y += line;
+    md_stext(cv, x0, y, "FAN", LABEL);
+    md_num(s, sizeof(s), v.fan_pct, "%");
+    md_stext(cv, c1, y, s, v.fan_pct < 0 ? LABEL : md_level_col(v.fan_pct, 70, 90));
+}
+
 /* ---- the display layout ---- */
 static uint32_t g_md_dx[128], g_md_dy[128];
 static void md_init_tiling(void)
@@ -517,25 +607,35 @@ static void md_init_tiling(void)
         g_md_dy[i] = ((i << 4) & 0x70u) ^ ((i << 5) & 0xF00u) ^ ((i << 9) & 0x1000u) ^ ((i << 8) & 0x4000u);
     }
 }
-/* a region texel's index in the tile-ordered menu arrays (MD_TILES tiles of MD_TILE_TEXELS) */
-static inline uint32_t md_tile_index(uint32_t x, uint32_t y)
+/* a region texel's index in tile-ordered picture arrays (tw tiles a row, MD_TILE_TEXELS each) */
+static inline uint32_t md_tile_index(uint32_t x, uint32_t y, uint32_t tw)
 {
-    return ((y >> 7) * MD_TW + (x >> 7)) * MD_TILE_TEXELS + ((g_md_dx[x & 127] ^ g_md_dy[y & 127]) >> 2);
+    return ((y >> 7) * tw + (x >> 7)) * MD_TILE_TEXELS + ((g_md_dx[x & 127] ^ g_md_dy[y & 127]) >> 2);
 }
+/* a picture blended into the display buffers: its tiles, and its arrays in the display format (md_convert) */
+struct md_layer
+{
+    uint32_t tx0, ty0, tw, th; /* its first tile and tile counts in the display buffer (30 tiles a row) */
+    const uint32_t *col;
+    const uint8_t *alpha;
+    bool hdr;
+};
 
 /* the canvas -> the menu arrays in the display format. col: MD_TILES * MD_TILE_TEXELS texels; alpha: as many bytes
  * (HDR only; SDR keeps alpha in the texel's top byte) */
-static void md_convert(const uint16_t *cv, uint32_t *col, uint8_t *alpha, bool hdr)
+static void md_convert(const uint16_t *cv, uint32_t *col, uint8_t *alpha, bool hdr, uint32_t w = MD_W,
+                       uint32_t h = MD_H)
 {
-    for (uint32_t y = 0; y < MD_H; y++)
+    const uint32_t tw = w / 128u;
+    for (uint32_t y = 0; y < h; y++)
     {
-        const uint16_t *c = cv + (size_t)y * MD_W * 4u;
+        const uint16_t *c = cv + (size_t)y * w * 4u;
         uint64_t last_key = ~0ull; /* the previous texel of the row: most of the panel repeats along a row */
         uint32_t last_col = 0;
         uint8_t last_a = 0;
-        for (uint32_t x = 0; x < MD_W; x++, c += 4)
+        for (uint32_t x = 0; x < w; x++, c += 4)
         {
-            const uint32_t idx = md_tile_index(x, y);
+            const uint32_t idx = md_tile_index(x, y, tw);
             if (hdr)
             {
                 uint64_t key;
@@ -650,8 +750,9 @@ __attribute__((target("avx2"))) static void md_copy_tile(uint8_t *dst, const uin
         _mm256_stream_si256((__m256i *)(dst + o + 96), e);
     }
 }
-/* a whole frame (bytes: whole tiles, 30 to a row) into a display buffer, the menu blended into its region */
-static void md_copy_frame(void *dst, const void *src, size_t bytes, const uint32_t *col, const uint8_t *alpha, bool hdr)
+/* a whole frame (bytes: whole tiles, 30 to a row) into a display buffer, each layer blended into its tiles on the way
+ * (layers do not overlap) */
+static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly)
 {
     const size_t tiles = bytes / 65536u;
     for (size_t t = 0; t < tiles; t++)
@@ -659,13 +760,18 @@ static void md_copy_frame(void *dst, const void *src, size_t bytes, const uint32
         uint8_t *d = (uint8_t *)dst + t * 65536u;
         const uint8_t *s = (const uint8_t *)src + t * 65536u;
         const uint32_t tx = (uint32_t)(t % MD_BUF_TPR), ty = (uint32_t)(t / MD_BUF_TPR);
-        if (col && tx >= MD_TX0 && tx < MD_TX0 + MD_TW && ty >= MD_TY0 && ty < MD_TY0 + MD_TH)
+        const md_layer *l = nullptr;
+        for (int i = 0; i < nly && !l; i++)
+            if (ly[i].col && tx >= ly[i].tx0 && tx < ly[i].tx0 + ly[i].tw && ty >= ly[i].ty0 &&
+                ty < ly[i].ty0 + ly[i].th)
+                l = &ly[i];
+        if (l)
         {
-            const uint32_t k = (ty - MD_TY0) * MD_TW + (tx - MD_TX0);
-            if (hdr)
-                md_blend_tile_hdr(d, s, col + (size_t)k * MD_TILE_TEXELS, alpha + (size_t)k * MD_TILE_TEXELS);
+            const size_t k = (size_t)(ty - l->ty0) * l->tw + (tx - l->tx0);
+            if (l->hdr)
+                md_blend_tile_hdr(d, s, l->col + k * MD_TILE_TEXELS, l->alpha + k * MD_TILE_TEXELS);
             else
-                md_blend_tile_sdr(d, s, col + (size_t)k * MD_TILE_TEXELS);
+                md_blend_tile_sdr(d, s, l->col + k * MD_TILE_TEXELS);
         }
         else
             md_copy_tile(d, s);
