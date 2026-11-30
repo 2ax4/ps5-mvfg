@@ -33,8 +33,10 @@ struct fg_push
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
-/* /data/ps5-fg-hudalways (live): the boxes always on, as before the check - the fallback if it misses the HUD */
-static volatile bool g_fg_hud_always = false;
+/* The HUD boxes always on, with the minimap's full rectangle (the default; console test 2026-11-30, Pro 13.00 SDR:
+ * #27's check missed the minimap in a moving scene, so it got warped - a doubled panel, a smeared map - and its
+ * panel-shaped box cut the rim icons in half). /data/ps5-fg-huddetect (live) turns #27's check on instead. */
+static volatile bool g_fg_hud_always = true;
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
  * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
@@ -464,13 +466,13 @@ static void mvfg_poll(void)
         flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
-    const bool always = stat("/data/ps5-fg-hudalways", &st) == 0;
+    const bool always = stat("/data/ps5-fg-huddetect", &st) != 0;
     if (always != g_fg_hud_always)
     {
         g_fg_hud_always = always;
         flog("/data/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
-             always ? "always on (/data/ps5-fg-hudalways: the minimap / compass check is skipped)"
-                    : "only while the minimap / compass is seen on screen");
+             always ? "always on, the minimap's full rectangle (the default)"
+                    : "only while the minimap / compass is seen on screen (/data/ps5-fg-huddetect)");
     }
     {
         bool hdr = g_fg_hdr;
@@ -588,7 +590,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words */
-    /* bit 4 = the HUD boxes always on (/data/ps5-fg-hudalways): pass 7's minimap / compass check is skipped */
+    /* bit 4 = the HUD boxes always on (default; off with /data/ps5-fg-huddetect): pass 7's check is skipped */
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_always ? 16u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;

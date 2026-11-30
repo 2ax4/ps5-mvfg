@@ -29,8 +29,8 @@ layout(push_constant) uniform PC
     uint half_;  // resolve / pyramid: which time (0, 1)
     uint hud_mask; // resolve: bit 0 = the fixed HUD rectangles are not interpolated (/data/ps5-fg-nohudmask turns it
                    //   off); bit 1 = the display buffers are 10-bit (HDR output): see px(); bit 3 = copy mode;
-                   //   bit 4 = the boxes are always on, pass 7's minimap / compass check is skipped
-                   //   (/data/ps5-fg-hudalways)
+                   //   bit 4 = the boxes are always on (the default; /data/ps5-fg-huddetect clears it), the
+                   //   minimap's with its full rectangle, and pass 7's minimap / compass check is skipped
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
 } pc;
@@ -317,8 +317,8 @@ void main()
 #else
 void main()
 {
-    /* pass 7's answer for this block (another block's, or none: no boxes). Bit 4: the boxes always on, as before the
-     * check (a fallback for HUD layouts or picture settings the check misses - then the minimap would warp again) */
+    /* pass 7's answer for this block (another block's, or none: no boxes). Bit 4 (the default): the boxes always on,
+     * as before the check - in a console test the check missed the minimap in SDR and the minimap was warped */
     const uint hud = tags.tag[3];
     const bool always = (pc.hud_mask & 17u) == 17u;
     const bool fresh = (pc.hud_mask & 1u) != 0u && (hud >> 2) == (pc.seq & 0x3fffffffu);
@@ -420,7 +420,9 @@ void main()
      * capture-20261128-183039 and calib-20261128-182035: its bar is see-through, so it covers the letters and blips. */
     if ((pc.hud_mask & 1u) != 0u)
     {
-        const bool minimap = on_minimap(c, 0.0);
+        /* always on: the full rectangle, so the icons on the panel's rim stay in it (the panel's own shape cut them
+         * in half: the outside half was warped with the world) */
+        const bool minimap = always ? (p.x >= 40 && p.x < 720 && p.y >= 1720 && p.y < 2150) : on_minimap(c, 0.0);
         const bool compass = p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
         if ((minimap && map_up) || (compass && compass_up))
             o = pc.t < 0.5 ? a0 : b0;
