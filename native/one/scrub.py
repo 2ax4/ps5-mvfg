@@ -14,6 +14,12 @@ if sys.argv[1] == "--check":
     sys.exit(1 if n else 0)
 src, dst, user = sys.argv[1], sys.argv[2], sys.argv[3].encode()
 data = open(src, "rb").read()
-old, new = b"/home/" + user + b"/", b"/home/" + b"x" * len(user) + b"/"
-print("scrub: %d paths in %s" % (data.count(old), src.rsplit("/", 1)[-1]))
-open(dst, "wb").write(data.replace(old, new))
+total = 0
+for prefix in (b"/home/", b"/Users/"):
+    old, new = prefix + user + b"/", prefix + b"x" * len(user) + b"/"
+    n = data.count(old)
+    if n:
+        total += n
+        data = data.replace(old, new)
+print("scrub: %d paths in %s" % (total, src.rsplit("/", 1)[-1]))
+open(dst, "wb").write(data)

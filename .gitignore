@@ -51,6 +51,9 @@ __pycache__/
 /toolchain/sdk285/
 /toolchain/bin/
 /toolchain/module-build.log
+/toolchain/PS5SX2/
+/dist/
+.DS_Store
 
 # local engineering notes and handoffs (not part of the public build tree)
 /HANDOFF.md
