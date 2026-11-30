@@ -123,6 +123,58 @@ static pid_t find_game(void) {
     free(buf);
     return found;
 }
+/* While no PPSA38500 game is found: name what does run, once per title ID - a game under another title ID (another
+ * region, a repack) or ours under another process name would otherwise be a silent wait. Read-only. */
+static int looks_like_title_id(const char *s) {
+    for (int k = 0; k < 4; k++)
+        if (s[k] < 'A' || s[k] > 'Z')
+            return 0;
+    for (int k = 4; k < 9; k++)
+        if (s[k] < '0' || s[k] > '9')
+            return 0;
+    return memcmp(s, "NPXS", 4) != 0; /* system apps */
+}
+static void report_other_games(void) {
+    static char seen[6][10];
+    static int nseen;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t len = 0;
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
+        return;
+    len += len / 4;
+    uint8_t *buf = malloc(len);
+    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
+        free(buf);
+        return;
+    }
+    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
+        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
+        if (ki->ki_structsize <= 0)
+            break;
+        app_info_t ai;
+        memset(&ai, 0, sizeof(ai));
+        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && looks_like_title_id(ai.title_id)) {
+            const int ours = memcmp(ai.title_id, TITLE_ID, 9) == 0, eboot = strstr(ki->ki_comm, "eboot") != NULL;
+            int known = 0;
+            for (int k = 0; k < nseen; k++)
+                known |= memcmp(seen[k], ai.title_id, 9) == 0;
+            if ((eboot && !ours) || (ours && !eboot)) {
+                if (!known && nseen < 6) {
+                    memcpy(seen[nseen], ai.title_id, 9);
+                    seen[nseen++][9] = 0;
+                    if (ours)
+                        out("%s is running as \"%.19s\" (pid %d), not as an eboot process: not recognised as the game\n",
+                            TITLE_ID, ki->ki_comm, (int)ki->ki_pid);
+                    else
+                        out("a game is running with title ID %.9s (pid %d), not %s: this build only knows %s, nothing "
+                            "is done to it\n", ai.title_id, (int)ki->ki_pid, TITLE_ID, TITLE_ID);
+                }
+            }
+        }
+        p += ki->ki_structsize;
+    }
+    free(buf);
+}
 static int proc_alive(pid_t pid) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
     static unsigned char buf[8192];
@@ -348,6 +400,8 @@ int main(void) {
 #endif
     for (int i = 0; (forever || i < iters) && !hooked; i++) {
         pid_t pid = find_game();
+        if (pid <= 0 && i % (2000 / POLL_MS) == 0)
+            report_other_games();
 #ifdef M2INJ_PATCH
         if (pid > 0 && pid != patched) {
             if (!M2INJ_PATCH((int)pid)) {
