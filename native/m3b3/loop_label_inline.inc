@@ -98,6 +98,7 @@ static uint64_t g_cmd_ring_switches = 0;
 #endif
 #if G6_MVFG
 #include "mvfg.inc" /* motion-vector frame generation (item 51), switched live by /data/ps5-fg-mvfg */
+#include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #endif
 
 static int64_t vo_pending(int32_t handle)
@@ -242,7 +243,20 @@ static void measure_refresh(int32_t handle)
 static bool fg_wanted(void)
 {
     struct stat st;
+#if G6_MVFG
+    if (g_fg_fmt_block)
+        return false; /* mvfg.inc: the game's display format no longer matches our registered buffers */
+#endif
     return stat(FG_OFF_FLAG, &st) != 0;
+}
+/* why fg_wanted() said no, for the pause's counters line */
+static const char *fg_off_reason(void)
+{
+#if G6_MVFG
+    if (g_fg_fmt_block)
+        return "paused: display format changed (HDR switched in-game)";
+#endif
+    return "toggled off";
 }
 
 /* the live switches, read with the toggle (twice a second): how many generated frames per real one
@@ -556,14 +570,18 @@ static void inline_counters_append(void)
 #if G6_MVFG
     flog("/data/ps5-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
-         "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu\n",
+         "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu | "
+         "display %s, ours registered %s, format pauses %llu%s\n",
          g_fg_on ? "ON" : "off (LSFG)", (int)g_fg_ready, (unsigned long long)g_fg_switches,
          (unsigned long long)g_fg_blocks, (unsigned long long)g_fg_gen_blocks, g_fg_stale_on ? "on" : "OFF",
          (unsigned long long)g_fg_stale_blocks, (unsigned long long)g_mv_calls,
          (unsigned long long)g_fg_call_hist[0], (unsigned long long)g_fg_call_hist[1],
          (unsigned long long)g_fg_call_hist[2], (unsigned long long)g_fg_call_hist[3], g_fg_cut_on ? "on" : "OFF",
          (unsigned long long)g_mv_cuts, (unsigned long long)g_mv_cuts_flag, (unsigned long long)g_mv_cuts_fov,
-         (unsigned long long)g_fg_cut_blocks);
+         (unsigned long long)g_fg_cut_blocks, g_fg_hdr ? "10-bit" : "8-bit",
+         g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
+         g_fg_fmt_block ? " (PAUSED now)" : "");
+    lsfg_hdr_counters_append();
 #endif
 }
 
@@ -806,7 +824,7 @@ static void direct_frame(const label_slot &f, uint64_t seq)
     if (f.label)
         (void)wait_label(f.label);
     raise_copy_flag(seq);
-    const void *src = (const void *)(uintptr_t)g_game_bufs[f.buf & 1];
+    const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     g_direct_frames++;
     __atomic_store_n(&g_present_started, seq, __ATOMIC_RELEASE);
     present_now(present_job{f, seq, 0, 0, src, true});
@@ -841,7 +859,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         g_rate_calls++;
     }
     const uint32_t gens = g_gens;
-    const void *src = (const void *)(uintptr_t)g_game_bufs[f.buf & 1];
+    const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     /* run 230716: the first frame after arming goes out real-only, straight; LSFG starts its history over */
     if (first || gens == 0 || !g_inline_on || !sceAgcCbNop || !src || !g_backend->FrameMapped() || !g_copy_flag)
     {
@@ -858,6 +876,11 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
      *    seq-3's, copied into the game's DCB at hook seq-2. */
     chain_slot &s = g_slots[seq % 3];
     __atomic_store_n(&s.state, SLOT_NONE, __ATOMIC_RELEASE);
+#if G6_MVFG
+    /* LSFG with 10-bit display buffers (lsfg_hdr.inc): this block's view descriptors, and LSFG's history restart when
+     * they change - before the ring image is taken, like every other Reset */
+    const bool lh_ok = lsfg_hdr_prepare(gens, (uint32_t)(seq & 1));
+#endif
     void *frame = g_backend->FrameMapped(); /* this frame's ring image, before Record moves on */
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
@@ -869,11 +892,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #if G6_MVFG
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
-         * buffers never hold an old generated frame (the game keeps presenting them). */
+         * buffers never hold an old generated frame (the game keeps presenting them).
+         * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
         const bool has_gens = g_fg_ready && g_fg_copy
                                   ? mvfg_record(cmd, seq, gens, target)
                                   : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
-                                             : g_backend->Record(cmd, gens, target));
+                                             : (g_backend->Record(cmd, gens, target) && lh_ok));
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
@@ -934,6 +958,9 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                TSC_NS(o0, tsc()) < 30000000ull)
             usleep(100);
     }
+#if G6_MVFG
+    lsfg_hdr_check(g_flips, seq, target, frame); /* every 600 frames: the generated frame's top bytes vs the real's */
+#endif
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
@@ -1130,7 +1157,7 @@ static void *frame_worker(void *arg)
         if (!g_stopped)
         {
             if (!want)
-                fg_pause("toggled off");
+                fg_pause(fg_off_reason());
             usleep(250);
             continue;
         }
@@ -1147,7 +1174,7 @@ static void *frame_worker(void *arg)
                 g_arms++;
                 g_stopped = false;
                 idle_since = 0;
-                write_counters("armed (toggle on)");
+                write_counters("armed (toggle on, or the display format matches again)");
             }
             usleep(1000);
             continue;

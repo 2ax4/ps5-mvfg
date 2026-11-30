@@ -107,6 +107,15 @@ echo "#define G6_LSFG_QUALITY $G6_LSFG_QUALITY" >> /tmp/g6_build_config.h
 echo "#define G6_MVVIEW $G6_MVVIEW" >> /tmp/g6_build_config.h
 echo "#define G6_MVFG $G6_MVFG" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)
+# mvfg_spv.h must be compiled from the mvfg.comp in the tree (2b0249f changed the shader without regenerating it, so
+# its builds kept running the older resolve): refuse a stale header instead of building with it
+mvfg_want=$(tr -d '\r' < "$M3/mvfg.comp" | sha256sum | cut -c1-16)
+mvfg_have=$(sed -n 's/^#define MVFG_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mvfg_spv.h")
+if [ "$mvfg_have" != "$mvfg_want" ]; then
+  echo "FAIL: mvfg_spv.h is stale (built from mvfg.comp ${mvfg_have:-unknown}, the tree has $mvfg_want): run native/m3b3/gen_mvfg_spv_h.sh" >&2
+  exit 1
+fi
+cp "$M3/lsfg_hdr.inc" /tmp/lsfg_hdr.inc   # LSFG with 10-bit display buffers (opt-in, included with mvfg.inc)
 cp "$M3/mvfg_spv.h" /tmp/mvfg_spv.h       # its passes (gen_mvfg_spv_h.sh from mvfg.comp)
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)
 cp "$M3/mvcalib.inc" /tmp/mvcalib.inc     # its phase-1 calibration capture (included by mvview.inc)

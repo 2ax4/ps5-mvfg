@@ -200,10 +200,11 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
     if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || rs.seen_calls == g_reg_seen)
         return;
     out("registration #%lu (%s): handle %#lx set %lu start %lu count %lu attr %#lx | ours: expanded %lu at index %lu, "
-        "total %lu\n",
+        "total %lu, appended to %lu registration(s) so far (last rc %ld)\n",
         (unsigned long)rs.seen_calls, when, (unsigned long)rs.last[0], (unsigned long)rs.last[1],
         (unsigned long)rs.last[2], (unsigned long)rs.last[3], (unsigned long)rs.last[4], (unsigned long)rs.expanded,
-        (unsigned long)rs.our_start, (unsigned long)rs.final_count);
+        (unsigned long)rs.our_start, (unsigned long)rs.final_count, (unsigned long)rs.expand_count,
+        (long)rs.expand_rc);
     if (rs.seen_calls > g_reg_seen + 1 && g_reg_seen)
         out("  (%lu calls since the last look: only the latest one's arguments are kept)\n",
             (unsigned long)(rs.seen_calls - g_reg_seen));
@@ -402,7 +403,8 @@ int main(void) {
     {
         struct reg_shared rs;
         if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) == 0 && rs.magic == REG_MAGIC)
-            out("registrations seen in total: %lu (ours were added to #1 only)\n", (unsigned long)rs.seen_calls);
+            out("registrations seen in total: %lu, ours appended to %lu of them (last rc %ld)\n",
+                (unsigned long)rs.seen_calls, (unsigned long)rs.expand_count, (long)rs.expand_rc);
     }
     out("module loader returned %d\nps5-fg: done\n", r);
     return r;

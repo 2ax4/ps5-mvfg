@@ -25,7 +25,8 @@ Built and tested against one title so far (PPSA38500). Moving to another game me
   (`native/m3b3/mvview.inc`), the world-wait stub and the code fingerprint (`native/one/ps5fg.c`,
   `native/one/fingerprint.h` from `native/tools/eboot_fingerprint.py`), and the title ID.
 - **The motion-vector frame generation's calibration** (`native/m3b3/mvfg.comp`): the motion-vector convention and
-  scale, the depth model (reversed-Z, near/far), and the fixed HUD rectangles.
+  scale, the depth model (reversed-Z, near/far), and the HUD boxes (the minimap panel and compass marker: their
+  places and the pixel tests that tell when they are on screen).
 - **Where motion vectors exist at all:** a game without an upscaler that takes them needs another source (or the
   Lossless Scaling path, which needs only the flip hook).
 
@@ -41,6 +42,7 @@ Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_pro
 | 13.00 | tested (the original values) |
 | 11.60 | runs (one PS5 Pro, 40 → 120), with "PSSR off" on backports that keep PSSR; flicker and FPS drops not solved yet, so `tested = 0` |
 | 11.40 (base PS5) | tested (one base PS5, 40 → 120 at 2560x1440, HDR auto-detected: 28.9 real + 28.6 generated fps over 228 s). Needs the **"GPU memory -1 GiB (base PS5)"** patch and a build with `SF_POOL_BYTES=0`, see below |
+| 13.60 (PS5 Pro) | runs (one PS5 Pro, 30 → 60 on a 60 Hz TV, SDR: LSFG 29.4 + 29.3 fps, mvfg 30.0 + 29.9 fps). Needs the 5.xx+ backport with the bp_helper shim (PSSR already stubbed); without a backport only ~135 MiB stay free. Short sessions only, so `tested = 0` |
 
 **Base PS5.** Its direct memory is ~12.1 GiB and the game reserves one 6236 MiB GPU block, leaving ~76 MiB: too
 little for the four extra display buffers, so the game stops at start-up. Apply **"GPU memory -1 GiB (base PS5 frame
@@ -50,9 +52,15 @@ next to the game: the driver maps its own memory). The 11.40 firmware row is in 
 remaining artifacts are in `docs/base-ps5-11.40/`.
 
 **HDR (2026-11-30).** 10-bit display buffers are detected from the game's own buffer: the resolve unpacks the packed
-`2:10:10:10` words and writes 8-bit, and the driver converts on present (packing them ourselves double-converts — that
-was the hue-scrambling bug). mvfg is selected automatically in HDR; the LSFG 30 → 60 path cannot be used there (it
-blends the packed words as four bytes).
+`2:10:10:10` words and packs its output back the same way. Every released 120 build has done exactly this, v0.2
+included, and that is the path verified in HDR on a PS5 Pro (an 8-bit write instead gave an acid-washed picture on base
+PS5s). mvfg is selected automatically in HDR; LSFG's chain blends the packed words as four bytes. **Experimental,
+opt-in:** with `/data/ps5-fg-lsfg-hdr` (live) the 120 build's LSFG reads and writes its frame and output views as
+`2_10_10_10` (`native/m3b3/lsfg_hdr.inc`), and HDR then no longer selects mvfg by itself - the `ps5-fg-mvfg` flag
+decides, as in SDR (a console where that path cannot work falls back to mvfg). Tested only on a base PS5 at 13.60 with
+the unmodified game, one generated frame per real one. The frozen `VARIANT=60` payload does not have it: its LSFG
+still flashes green in HDR. Set HDR before launching the game: switching it in-game pauses frame generation (the
+game's own frames are shown) until it is switched back.
 
 **11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
 the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in
@@ -86,3 +94,31 @@ It runs the original `reghook.c` (from the repo's first commit) and the current 
 requires the 13.00 behaviour to stay byte-identical.
 
 Not included: Lossless.dll (a paid app - each user needs their own copy), builds, frame captures, working notes.
+
+## Contributors
+
+This project is built on its contributors' work. Thank you:
+
+- **[@bsk193](https://github.com/bsk193)**: 11.60 support, the per-firmware profiles, the "PSSR off" patch, the
+  firmware probe, and re-registering our buffers on every registration (#4).
+- **[@dr00tb](https://github.com/dr00tb)**: mvfg HDR detection (#8), the reproducible local toolchain (#9), launch
+  diagnostics (#10), probe labels (#11), the scrub check (#12), and the PSSR-check research (#7).
+- **[@artjsalina5](https://github.com/artjsalina5)**: the base PS5 11.40 results and docs (#6), and the base-PS5
+  firmware row, GPU memory -1 GiB patch and built-in FPS counter (ported from #15).
+- **[@thenayr](https://github.com/thenayr)**: following the game's display buffers across re-registrations (#25),
+  HUD boxes only while the minimap / compass is on screen (#27), and 13.60 without the backport (#26, in review).
+- **[@idarius](https://github.com/idarius)**: the 13.60 firmware row for a PS5 Pro with the backport (#21), its
+  13.60 test sessions, and frame generation with PSSR left on (#36, in review).
+- **[@ljk1291](https://github.com/ljk1291)**: LSFG with 10-bit (HDR) display buffers (#29, opt-in), and finding that
+  `mvfg_spv.h` no longer matched `mvfg.comp` - the basis of the HDR packing fix.
+- **[@hadobedo](https://github.com/hadobedo)**: the Lossless.dll-free 40 -> 120 build, base PS5 on 4.51 / 6.02 / 8.00
+  and VI-Patch support (#19, in review), and showing that packed HDR output is the correct one.
+- **[@newHeath](https://github.com/newHeath)**: mvfg disocclusion and shadow tuning, the live near plane and render
+  size, and the Zen 2 copy (#22, being evaluated).
+- **[@XarquiZ](https://github.com/XarquiZ)**: base PS5 and 13.60 MVFG-only work and the early patcher (#24, in
+  review).
+- **[@emrankha97](https://github.com/emrankha97)**: PS5 Pro 13.60 backport support and the PSSR mode (#33, in
+  review).
+- **[@Dreh42](https://github.com/Dreh42)**: the base PS5 13.60 backport fingerprint and memory findings (#5).
+- **[@Aznracer](https://github.com/Aznracer)**: 13.60 Pro tuning of the motion-vector resolve, a live tuning tool, and
+  confirming packed HDR output on 13.60 (#34, in review).

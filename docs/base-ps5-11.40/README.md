@@ -36,6 +36,8 @@ sessions link `driver/prebuilt`, which was built for 13.00 and runs on 11.40 unc
    maps its own device memory. The default 1.25 GiB pool is untested on a base PS5.
 5. **HDR.** MVFG detects 10-bit display buffers by itself (#8) and works with HDR on. The LSFG path does not: with HDR
    on, its generated frames flash green (the 2:10:10:10 words are blended as four bytes). Keep HDR off for LSFG.
+   (Later: the 120 build's LSFG can read and write the 10-bit words itself, opt-in with `/data/ps5-fg-lsfg-hdr`,
+   `native/m3b3/lsfg_hdr.inc` - not tested on this console. The `VARIANT=60` payload is unchanged.)
 
 ## Found along the way
 

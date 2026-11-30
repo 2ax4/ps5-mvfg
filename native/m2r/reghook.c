@@ -123,7 +123,10 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         struct vbuf ext[14];
         for (uint64_t i = 0; i < gc; i++) {
             ext[i] = gb[i];
-            if (i < 2 && !s->expanded)
+            /* on every registration, not only the first: a re-registration can bring different buffers (13.60 with
+             * HDR output: the third one has a NEW buffer 0, its buffer 1 is the old buffer 0), and the module reads
+             * these per frame - a stale address means copying a buffer the game no longer shows */
+            if (i < 2)
                 s->game_bufs[i] = gb[i].data;
         }
         for (uint64_t i = 0; i < n; i++) {

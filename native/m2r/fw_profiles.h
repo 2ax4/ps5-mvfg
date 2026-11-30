@@ -46,6 +46,15 @@ static const struct fw_profile FW_PROFILES[] = {
      * spare after the game's single 6236 MiB block, which is not enough for the display buffers. With that patch a full
      * session ran at 2560x1440, HDR auto-detected: 28.9 real + 28.6 generated fps (docs/base-ps5-11.40). */
     {0x11400000u, "11.40", 1, 0, 4, 12, 0},
+    /* a PS5 Pro on 13.60 (0x13600007; 2026-11-30, issue #20), PKG install, with the 5.xx+ backport that carries the
+     * bp_helper shim (fakelib/libSceRtc.sprx + bp_helper.bind; its eboot already has the PSSR stub, so the game check
+     * matches FP_HASH exactly). allocmon: the second allocator's GOT slot is already resolved at arm, to 0x800299610
+     * (the same address as 13.00); the game's 6236 MiB type-1 block lands at 0x182800000 and m2inj then reports
+     * 1106 MiB free, so the 13.00 recipe fits: 4 buffers registered in one call (rc 0), module region + 1 GiB pool
+     * allocated late. Sessions: 30 -> 60 on a 60 Hz TV, SDR, LSFG (29.4 real + 29.3 generated fps) and mvfg
+     * (the fg-mvfg flag directory: 30.0 + 29.9). Without a backport 13.60 leaves ~135 MiB after the game's blocks
+     * (PSSR off alone does not change that), so the backport is required. Short sessions only, so tested stays 0. */
+    {0x13600000u, "13.60", 0, UINT64_C(0x800299610), 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 
