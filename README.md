@@ -83,12 +83,30 @@ the unmodified game, one generated frame per real one. The frozen `VARIANT=60` p
 still flashes green in HDR. Set HDR before launching the game: switching it in-game pauses frame generation (the
 game's own frames are shown) until it is switched back.
 
-**Copies that keep PSSR** (11.60 backports, the game's own files on 13.xx: the game uses PSSR's upscaler instead of
-the fallback the frame generation reads, and on a Pro PSSR also takes about 1 GiB of the memory the frame generation
-needs): the payload applies **"PSSR off"** by itself at every launch (`/data/ps5-fg-keep-pssr` turns that off, for
-experiments). Without the payload: the PS Patch System entry in `patches/PPSA38500.xml`, or `native/patch/pssroff.elf`
-(build: `bash native/patch/build.sh`), sent once before starting the game. All of them write `31 c0 c3` at
-`eboot+0x8f67550`, which is what the 13.00 backport writes.
+**PSSR** (PS5 Pro). By default the payload applies **"PSSR off"** by itself at every launch: the game then uses the
+fallback upscaler, and on a Pro the ~1 GiB PSSR takes stays free for frame generation. Copies that keep PSSR (11.60
+backports, the game's own files on 13.xx) need this. Without the payload: the PS Patch System entry in
+`patches/PPSA38500.xml`, or `native/patch/pssroff.elf` (build: `bash native/patch/build.sh`), sent once before starting
+the game. All of them write `31 c0 c3` at `eboot+0x8f67550`, which is what the 13.00 backport writes.
+The menu's **PSSR upscaler: ON** (`/data/ps5-fg-keep-pssr`) keeps PSSR *and* frame generation: the motion vectors come
+from PSSR's apply, which reads the same 1440p colour, depth and vectors (holdmysocks' #73, idarius' #36). At the next
+launch the payload then skips "PSSR off", gives a copy whose check is already off (the 13.00 backport, the PS Patch
+System) its first 3 bytes back - only when the other 13 are the original stub's and its import slot is filled - and
+switches **GPU memory -1 GiB** on by itself on a Pro, so PSSR and frame generation both fit. A base PS5 has no PSSR.
+
+**Your own XML patches** (the **Overlay & patches** page > **Your XML patches**): patches in the PS Patch System's XML
+format, from its own file `/data/user/patches/xml_prospero/PPSA38500.xml` and from every `*.xml` in
+`/data/ps5-fg-patches/`. At each launch the payload lists what it found in `/data/ps5-fg-xml-list.txt`; the page shows
+that list, and an entry switched on (`/data/ps5-fg-xml-<id>`; the id is a hash of its name and lines, so an edited
+entry starts off again) is applied at the next launch, in the same stop as the built-in patches. An XML line carries
+no original bytes, so the payload is strict about where it writes:
+- only entries for this build (`AppVer` 01.002.001, `AppElf` eboot.bin), and only when the game's code is that build's;
+- line types `bytes`, `bytes8/16/32/64`, `float32/64` and `utf8` (an entry with any other type is shown as unavailable);
+- an entry is applied whole or not at all, and is skipped when a line would change one of frame generation's own sites
+  (hooks, code cave, the upscaler the motion vectors come from, the PSSR check), a built-in patch switched on at that
+  launch, or another of your entries - unless it writes the bytes already there;
+- every line is logged in `/data/ps5-fg-loader.txt` with the bytes it replaced; the page says why an entry was skipped.
+Host test: `bash native/one/tests/run_user_patches_test.sh`.
 
 **Motion blur off** (optional, any console): the **"Motion blur off (cleaner generated frames)"** entry in
 `patches/PPSA38500.xml` turns the game's motion blur off at both places it is read. Blur smears exactly what frame
@@ -155,6 +173,8 @@ This project is built on its contributors' work. Thank you:
   firmware row, GPU memory -1 GiB patch and built-in FPS counter (ported from #15).
 - **[@thenayr](https://github.com/thenayr)**: following the game's display buffers across re-registrations (#25),
   HUD boxes only while the minimap / compass is on screen (#27), and 13.60 without the backport (#26, in review).
+- **[@holdmysocks](https://github.com/holdmysocks)**: the runtime PSSR + fallback upscaler hooks (#73), behind the
+  menu's PSSR switch.
 - **[@idarius](https://github.com/idarius)**: the 13.60 firmware row for a PS5 Pro with the backport (#21), its
   13.60 test sessions, and frame generation with PSSR left on (#36, in review).
 - **[@ljk1291](https://github.com/ljk1291)**: LSFG with 10-bit (HDR) display buffers (#29, opt-in), and finding that

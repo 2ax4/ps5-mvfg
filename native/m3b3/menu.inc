@@ -85,9 +85,181 @@ static void flag_set(const char *name, bool on)
         (void)unlink(p); /* a file switch */
 }
 
+/* ---- page 2, the players' own XML patches. The payload lists every entry it found at launch in
+ * /data/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, tab-separated); an entry
+ * is switched on by /data/ps5-fg-xml-<id> and applied at the next launch. The worker reads the list once
+ * (menu_read_switches); the pad hook only moves pointers (mx_build_rows, mx_pad). ---- */
+#define MX_LIST "/data/ps5-fg-xml-list.txt"
+#define MX_MAX 64
+#define MX_PER 8 /* entries a screen when there are more than nine: then "More patches" and "Back" */
+struct mx_entry
+{
+    char id[9];
+    char label[96];
+    char help[2][200]; /* switched [off, on] */
+    bool usable;
+};
+static mx_entry g_mx[MX_MAX];
+static int g_mx_n = 0;
+static volatile int g_mx_on[MX_MAX] = {};
+static volatile int g_mx_off = 0; /* the first entry on the screen */
+static const char *const MX_ONOFF[4] = {"OFF", "ON", "OFF", "OFF"};
+static const char *const MX_NA[4] = {"UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE"};
+static const char *const MX_NONE[4] = {"", "", "", ""};
+
+static int mx_shown(void)
+{
+    if (g_mx_n <= 9)
+        return g_mx_n;
+    return g_mx_n - g_mx_off < MX_PER ? g_mx_n - g_mx_off : MX_PER;
+}
+static void mx_row(int r, const char *icon, const char *label, int nvals, const char *const *vals, const char *help,
+                   bool info)
+{
+    md_item &it = g_md_xitems[r];
+    it.icon = icon, it.label = label, it.nvals = nvals, it.help = help, it.info = info;
+    for (int j = 0; j < 4; j++)
+        it.vals[j] = vals[j];
+}
+static void mx_build_rows(void)
+{
+    int r = 0;
+    if (!g_mx_n)
+        mx_row(r++, "◈", "No XML patches found", 0, MX_NONE,
+               "Put .xml files in /data/ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
+               true);
+    const int shown = mx_shown();
+    for (int i = 0; i < shown; i++)
+    {
+        const int k = g_mx_off + i;
+        const mx_entry &e = g_mx[k];
+        mx_row(r++, "◈", e.label, e.usable ? 2 : 1, e.usable ? MX_ONOFF : MX_NA, e.help[e.usable && g_mx_on[k] ? 1 : 0],
+               false);
+    }
+    if (g_mx_n > 9)
+        mx_row(r++, "↻", "More patches", 0, MX_NONE, "The next patches in the list.", false);
+    mx_row(r++, "←", "Back", 0, MX_NONE, "Circle goes back too.", false);
+    g_md_xcount = r;
+}
+/* the value page 2's row i shows */
+static int mx_row_val(int i)
+{
+    const int k = g_mx_off + i;
+    return g_mx_n && i < mx_shown() && g_mx[k].usable ? g_mx_on[k] : 0;
+}
+static int mx_count_on(void)
+{
+    int n = 0;
+    for (int k = 0; k < g_mx_n; k++)
+        n += g_mx[k].usable && g_mx_on[k];
+    return n;
+}
+/* the help's second line for an entry: what the last launch did with it, and what the switch now means */
+static void mx_state_line(char *s, size_t n, const char *state, const char *detail, bool on)
+{
+    if (strcmp(state, "na") == 0)
+        snprintf(s, n, "Cannot be used: %s", detail[0] ? detail : "see ps5-fg-loader.txt");
+    else if (strcmp(state, "applied") == 0 || strcmp(state, "already") == 0)
+        snprintf(s, n, on ? "Applied at this launch." : "Switched off: gone at the next launch.");
+    else if (strcmp(state, "skipped") == 0)
+        snprintf(s, n, on ? "Not applied at this launch: %s" : "Switched off (it was not applied: %s)", detail);
+    else
+        snprintf(s, n, on ? "Switched on: applies at the next launch." : "Off. ON applies it at the next launch.");
+}
+/* the payload's list -> g_mx (the worker, once) */
+static void mx_load(void)
+{
+    static char buf[48 * 1024];
+    g_mx_n = 0;
+    ssize_t n = 0;
+    const int fd = open(MX_LIST, O_RDONLY);
+    if (fd >= 0)
+    {
+        ssize_t r;
+        while (n < (ssize_t)sizeof(buf) - 1 && (r = read(fd, buf + n, sizeof(buf) - 1 - (size_t)n)) > 0)
+            n += r;
+        close(fd);
+    }
+    buf[n > 0 ? n : 0] = 0;
+    const float hw = (float)(MD_W - 2 * MD_L);
+    char *next = nullptr;
+    for (char *line = buf; line && *line && g_mx_n < MX_MAX; line = next)
+    {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        if (line[0] == '#')
+            continue;
+        const char *f[6] = {"", "", "", "", "", ""};
+        int nf = 0;
+        for (char *p = line; p && nf < 6;)
+        {
+            f[nf++] = p;
+            p = strchr(p, '\t');
+            if (p)
+                *p++ = 0;
+        }
+        if (nf < 4 || strlen(f[0]) != 8)
+            continue;
+        mx_entry &e = g_mx[g_mx_n];
+        memcpy(e.id, f[0], 9);
+        e.usable = strcmp(f[1], "na") != 0;
+        snprintf(e.label, sizeof(e.label), "%s", f[3]);
+        char l1[256], l2[256], c1[256], c2[256];
+        if (f[4][0])
+            snprintf(l1, sizeof(l1), "%s", f[4]);
+        else
+            snprintf(l1, sizeof(l1), "From %s.", f[2]);
+        const char *a = md_fit(MF_HELP, l1, hw, c1, sizeof(c1));
+        for (int v = 0; v < 2; v++)
+        {
+            mx_state_line(l2, sizeof(l2), f[1], f[5], v == 1);
+            snprintf(e.help[v], sizeof(e.help[v]), "%s\n%s", a, md_fit(MF_HELP, l2, hw, c2, sizeof(c2)));
+        }
+        g_mx_n++;
+    }
+    for (int k = 0; k < g_mx_n; k++)
+    {
+        char name[24];
+        snprintf(name, sizeof(name), "xml-%s", g_mx[k].id);
+        g_mx_on[k] = g_mx[k].usable && flag_on(name);
+    }
+    g_mx_off = 0;
+    mx_build_rows();
+    flog("/data/ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
+         fd >= 0 ? MX_LIST : "nowhere (no list: the payload writes it at launch)");
+}
+/* the pad on page 2 (the game's input thread: memory only) */
+static void mx_pad(int s, uint32_t pressed)
+{
+    const int shown = mx_shown();
+    if (s < shown)
+    {
+        const int k = g_mx_off + s;
+        if (g_mx[k].usable && (pressed & (MB_LEFT | MB_RIGHT | MB_CROSS)))
+        {
+            g_mx_on[k] = !g_mx_on[k];
+            g_md_xitems[s].help = g_mx[k].help[g_mx_on[k] ? 1 : 0];
+            g_menu_values++, g_menu_change++;
+        }
+        return;
+    }
+    if (g_mx_n > 9 && s == shown && (pressed & (MB_CROSS | MB_RIGHT)))
+    {
+        g_mx_off = g_mx_off + MX_PER < g_mx_n ? g_mx_off + MX_PER : 0;
+        mx_build_rows();
+        g_menu_sel = mx_shown(); /* still on "More patches" */
+        g_menu_change++;
+        return;
+    }
+    if (s == g_md_xcount - 1 && (pressed & (MB_CROSS | MB_LEFT)))
+        g_menu_page = 1, g_menu_sel = PI_XML, g_menu_change++;
+}
+
 /* the items' values from the switches as they are */
 static void menu_read_switches(void)
 {
+    mx_load();
     g_mval[MI_GEN] = flag_on("gens0") ? 2 : flag_on("gens1") ? 1 : 0;
     g_mval[MI_ENGINE] = flag_on("lsfg") ? 1 : 0; /* MOTION unless /data/ps5-fg-lsfg (mvfg.inc) */
     g_mval[MI_HUDBOX] = flag_on("hudalways") ? 0 : 1; /* DETECT unless /data/ps5-fg-hudalways (mvfg.inc) */
@@ -100,7 +272,7 @@ static void menu_read_switches(void)
     g_pval[PI_FPS] = flag_on("patch-fps-unlock") ? 1 : flag_on("patch-fps-40") ? 2 : flag_on("patch-fps-full") ? 3 : 0;
     g_pval[PI_120HZ] = flag_on("patch-120hz") ? 1 : 0;
     g_pval[PI_BLUR] = flag_on("patch-noblur") ? 1 : 0;
-    g_pval[PI_PSSR] = flag_on("patch-pssr-off") ? 1 : 0;
+    g_pval[PI_PSSR] = flag_on("keep-pssr") ? 1 : 0; /* ON = PSSR kept (native/one/patches.inc) */
     g_pval[PI_FPSCOUNTER] = flag_on("patch-fpscounter") ? 1 : 0;
     g_pval[PI_GPUMEM] = flag_on("patch-gpumem") ? 1 : 0;
     g_pval[PI_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
@@ -129,11 +301,21 @@ static void menu_write_switches(void)
     flag_set("patch-fps-full", g_pval[PI_FPS] == 3);
     flag_set("patch-120hz", g_pval[PI_120HZ] == 1);
     flag_set("patch-noblur", g_pval[PI_BLUR] == 1);
-    flag_set("patch-pssr-off", g_pval[PI_PSSR] == 1);
+    flag_set("keep-pssr", g_pval[PI_PSSR] == 1);
+    if (g_pval[PI_PSSR] == 1) /* the old "PSSR off" switch would fight it (older builds read it) */
+        flag_set("patch-pssr-off", false);
     flag_set("patch-fpscounter", g_pval[PI_FPSCOUNTER] == 1);
     flag_set("patch-gpumem", g_pval[PI_GPUMEM] == 1);
     flag_set("patch-skipintro", g_pval[PI_SKIPINTRO] == 1);
     flag_set("patch-closefix", g_pval[PI_CLOSEFIX] == 1);
+    /* the players' own XML patches (page 2): applied at the next launch (native/one/user_patches.inc) */
+    for (int k = 0; k < g_mx_n; k++)
+        if (g_mx[k].usable)
+        {
+            char name[24];
+            snprintf(name, sizeof(name), "xml-%s", g_mx[k].id);
+            flag_set(name, g_mx_on[k] != 0);
+        }
 }
 
 /* ---- 120 Hz output without the PS Patch System: the call its "120 Hz forced" makes (ps-patch-system,
@@ -256,6 +438,10 @@ static void menu_input(uint32_t b, uint64_t now)
     int count = 0;
     const md_item *items = md_page_items(g_menu_page, &count);
     volatile int *vals = g_menu_page ? g_pval : g_mval;
+    if (count < 1)
+        return;
+    if (g_menu_sel >= count) /* page 2's rows can change */
+        g_menu_sel = count - 1;
     if (nav & MB_UP)
         g_menu_sel = (g_menu_sel + count - 1) % count, g_menu_change++;
     if (nav & MB_DOWN)
@@ -263,11 +449,18 @@ static void menu_input(uint32_t b, uint64_t now)
     const int s = g_menu_sel;
     if (pressed & MB_CIRCLE) /* back a page, or close */
     {
-        if (g_menu_page)
+        if (g_menu_page == 2)
+            g_menu_page = 1, g_menu_sel = PI_XML;
+        else if (g_menu_page)
             g_menu_page = 0, g_menu_sel = MI_PATCHES;
         else
             g_menu_open = false;
         g_menu_change++;
+        return;
+    }
+    if (g_menu_page == 2) /* your XML patches */
+    {
+        mx_pad(s, pressed);
         return;
     }
     if (!items[s].nvals) /* the action rows */
@@ -276,7 +469,13 @@ static void menu_input(uint32_t b, uint64_t now)
             g_menu_page = 1, g_menu_sel = 0, g_menu_change++;
         else if (!g_menu_page && s == MI_CLOSE && (pressed & MB_CROSS))
             g_menu_open = false, g_menu_change++;
-        else if (g_menu_page && s == PI_BACK && (pressed & (MB_CROSS | MB_LEFT)))
+        else if (g_menu_page == 1 && s == PI_XML && (pressed & (MB_CROSS | MB_RIGHT)))
+        {
+            g_mx_off = 0;
+            mx_build_rows();
+            g_menu_page = 2, g_menu_sel = 0, g_menu_change++;
+        }
+        else if (g_menu_page == 1 && s == PI_BACK && (pressed & (MB_CROSS | MB_LEFT)))
             g_menu_page = 0, g_menu_sel = MI_PATCHES, g_menu_change++;
         return;
     }
@@ -692,7 +891,7 @@ static void *menu_thread(void *arg)
             int count = 0;
             (void)md_page_items(v.page, &count);
             for (int i = 0; i < count; i++)
-                v.vals[i] = v.page ? g_pval[i] : g_mval[i];
+                v.vals[i] = v.page == 2 ? mx_row_val(i) : v.page ? g_pval[i] : g_mval[i];
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
             v.hdr = hdr;
             const uint64_t t0 = tsc();
@@ -885,8 +1084,8 @@ static void menu_poll(void)
     menu_write_switches();
     flog("/data/ps5-worker.txt",
          "menu: switches written (gen %d engine %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d | stats %d | "
-         "patches: fps %d 120hz %d noblur %d pssroff %d fpscounter %d gpumem %d)\n",
+         "patches: fps %d 120hz %d noblur %d keeppssr %d fpscounter %d gpumem %d | your XML patches on %d of %d)\n",
          g_mval[MI_GEN], g_mval[MI_ENGINE], g_mval[MI_HUDBOX], g_mval[MI_STALE], g_mval[MI_CUT], g_mval[MI_HUDRECT],
          g_mval[MI_LSFGHDR], g_mval[MI_FLOW], g_pval[PI_STATS], g_pval[PI_FPS], g_pval[PI_120HZ], g_pval[PI_BLUR], g_pval[PI_PSSR],
-         g_pval[PI_FPSCOUNTER], g_pval[PI_GPUMEM]);
+         g_pval[PI_FPSCOUNTER], g_pval[PI_GPUMEM], mx_count_on(), g_mx_n);
 }

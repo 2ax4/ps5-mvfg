@@ -65,16 +65,18 @@ enum
     PI_GPUMEM,
     PI_SKIPINTRO,
     PI_CLOSEFIX,
+    PI_XML, /* -> the players' own XML patches (page 2) */
     PI_BACK,
     PI_COUNT
 };
-#define MD_MAX_ITEMS 10
+#define MD_MAX_ITEMS 11
 struct md_item
 {
     const char *icon, *label;
     int nvals; /* 0: an action row (a chevron unless it goes back) */
     const char *vals[4];
     const char *help; /* one or two lines ('\n') */
+    bool info = false; /* an action row that only tells something: no chevron */
 };
 static const md_item MD_PITEMS[PI_COUNT] = {
     {"▣", "Stats overlay", 2, {"OFF", "ON"},
@@ -84,15 +86,17 @@ static const md_item MD_PITEMS[PI_COUNT] = {
     {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
      "FORCED asks for 120 Hz output (needs a 120 Hz screen):\nright away and at every launch."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
-    {"◈", "PSSR upscaler", 2, {"AUTO", "OFF"},
-     "Switched off by itself at every launch (frame generation\nneeds the other upscaler). Nothing to set here."},
+    {"◈", "PSSR upscaler", 2, {"OFF", "ON"},
+     "ON (PS5 Pro): PSSR upscales and frame generation stays\non, GPU memory -1 GiB with it. Applies at the next launch."},
     {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
     {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},
-     "Base PS5: applied by itself (1 GiB less for the game,\nroom for frame generation). Not used on a PS5 Pro."},
+     "Base PS5 (and a Pro with PSSR ON): applied by itself -\n1 GiB less for the game, room for frame generation."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"⊗", "Close game fix", 2, {"OFF", "ON"},
      "No hang / CE-108255-1 when closing from the PS menu\nafter loading a save (Eizovoid’s patch). Next launch."},
+    {"⚙", "Your XML patches", 0, {},
+     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
     {"←", "Back", 0, {}, "Circle goes back too."},
 };
 static const md_item MD_ITEMS[MI_COUNT] = {
@@ -117,10 +121,15 @@ static const md_item MD_ITEMS[MI_COUNT] = {
     {"✕", "Close", 0, {}, "Circle closes the menu too.\nL1 + R1 + touchpad opens it again."},
 };
 
+/* page 2, the players' own XML patches: rows built at run time from the list the payload writes at launch (menu.inc
+ * mx_build_rows; menu_preview.cpp fills samples). Every vals[] slot always points at a string. */
+static md_item g_md_xitems[MD_MAX_ITEMS];
+static volatile int g_md_xcount = 0;
+
 /* what one picture of the menu shows */
 struct md_view
 {
-    int page; /* 0 the main page, 1 game patches */
+    int page; /* 0 the main page, 1 game patches, 2 your XML patches */
     int sel;
     int vals[MD_MAX_ITEMS]; /* the page's values */
     int real_fps, gen_fps;  /* < 0: still measuring */
@@ -128,6 +137,11 @@ struct md_view
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
+    if (page == 2)
+    {
+        *count = g_md_xcount;
+        return g_md_xitems;
+    }
     *count = page ? (int)PI_COUNT : (int)MI_COUNT;
     return page ? MD_PITEMS : MD_ITEMS;
 }
@@ -261,6 +275,26 @@ static float md_text_w(int font, const char *s, float sp)
             w += g->adv, n++;
     }
     return w + (n > 1 ? sp * (float)(n - 1) : 0.f);
+}
+/* s if it fits w px (one line, no letter spacing), else its start with "..." in out (cut between characters) */
+static const char *md_fit(int font, const char *s, float w, char *out, size_t cap)
+{
+    if (md_text_w(font, s, 0.f) <= w)
+        return s;
+    size_t n = strlen(s);
+    while (n > 0)
+    {
+        do /* back to a character's first byte */
+            n--;
+        while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80);
+        if (n + 4 > cap)
+            continue;
+        memcpy(out, s, n);
+        memcpy(out + n, "...", 4);
+        if (md_text_w(font, out, 0.f) <= w)
+            return out;
+    }
+    return "...";
 }
 enum
 {
@@ -418,7 +452,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
-    md_text(cv, MF_SUB, L + 2, MD_INSET + 136, v.page ? "OVERLAY & PATCHES" :"PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
+    md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
+            v.page == 2 ? "YOUR XML PATCHES" : v.page ? "OVERLAY & PATCHES" : "PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
     md_text(cv, MF_SPARK, (float)sx, (float)sy, "✦", md_rgb{255, 120, 230}, 0.f);
@@ -444,10 +479,12 @@ static void md_render(uint16_t *cv, const md_view &v)
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
 
-    /* the rows (ten fit at 90 px a row, nine at the mock-up's 98) */
+    /* the rows (eleven fit at 82 px a row, ten at 90, nine at the mock-up's 98) */
     int count = 0;
     const md_item *items = md_page_items(v.page, &count);
-    const float row_h = count > 9 ? 90.f : (float)MD_ROW_H;
+    if (count > MD_MAX_ITEMS)
+        count = MD_MAX_ITEMS;
+    const float row_h = count > 10 ? 82.f : count > 9 ? 90.f : (float)MD_ROW_H;
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
@@ -463,25 +500,31 @@ static void md_render(uint16_t *cv, const md_view &v)
             md_hline(cv, ry + row_h, 0.8f, L, MD_W - L, MD_WHITE, 0.07f, false);
         const md_rgb ic = sel ? MD_MAG : (i % 2 == 0 ? md_rgb{120, 200, 255} : md_rgb{200, 140, 255});
         md_text(cv, MF_ICON, L + 4, rc - 30, it.icon, ic, 0.f);
-        md_text(cv, sel ? MF_ROWB : MF_ROW, L + 82, rc - 26, it.label, sel ? MD_WHITE : md_rgb{226, 230, 242}, 0.f);
-        const float rx_end = MD_W - L + 6;
+        const int lf = sel ? MF_ROWB : MF_ROW;
+        const md_rgb lc = sel ? MD_WHITE : md_rgb{226, 230, 242};
+        const float rx_end = MD_W - L + 6, lx = L + 82;
+        char cut[128];
         if (!it.nvals)
         {
-            if (strcmp(it.icon, "←") != 0) /* "Back" has no chevron */
+            const bool chev = !it.info && strcmp(it.icon, "←") != 0; /* "Back" and information rows have none */
+            md_text(cv, lf, lx, rc - 26, md_fit(lf, it.label, rx_end - (chev ? 48.f : 0.f) - lx, cut, sizeof(cut)), lc,
+                    0.f);
+            if (chev)
                 md_text(cv, MF_CHEV, rx_end - 28, rc - 34, "›", md_rgb{220, 226, 240}, 0.f);
             continue;
         }
         int vi = v.vals[i];
         if (vi < 0 || vi >= it.nvals)
             vi = 0;
-        const char *s = it.vals[vi];
-        const bool on = strcmp(s, "OFF") != 0;
+        const char *s = it.vals[vi] ? it.vals[vi] : "";
+        const bool on = strcmp(s, "OFF") != 0 && strcmp(s, "UNAVAILABLE") != 0;
         const md_rgb col = on ? MD_CYAN : md_rgb{138, 144, 168};
         const float tw = md_text_w(MF_PILL, s, 2.f);
         float pw = (float)(int)(tw + 70.f + (sel ? 36.f : 0.f));
         if (pw < 150.f)
             pw = 150.f;
         const float pcx = rx_end - pw / 2.f;
+        md_text(cv, lf, lx, rc - 26, md_fit(lf, it.label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
         md_capsule(cv, pcx, rc, pw / 2.f, 30.f, 30.f, col, on ? 0.35f : 0.f, 7.f, on ? 0.14f : 0.06f, 1.f, 1.f);
         float tx;
         if (sel) /* the knob */
@@ -497,7 +540,7 @@ static void md_render(uint16_t *cv, const md_view &v)
 
     /* help (up to two lines), footer: credit with the X logo, the shortcut */
     {
-        const char *h = (v.sel >= 0 && v.sel < count) ? items[v.sel].help : "";
+        const char *h = (v.sel >= 0 && v.sel < count && items[v.sel].help) ? items[v.sel].help : "";
         float y = MD_Y0 + (float)count * row_h + (count > 9 ? 20.f : 26.f);
         for (int line = 0; line < 2 && *h; line++, y += 36.f)
         {

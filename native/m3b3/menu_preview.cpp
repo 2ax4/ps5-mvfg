@@ -1,7 +1,9 @@
 /* menu_preview.cpp - run the in-game menu's console code (menu_draw.h) on a PC: one frame in the display buffers'
  * layout (3840 x 2176, 64KB_R_X tiles) through md_render + md_convert + md_copy_frame, as show() does on the console.
  * menu_preview.py builds and drives it (PNG in, PNG out, SDR and HDR).
- *   menu_preview <sel> <hdr 0|1> <values, one digit an item> <frame-in.raw> <frame-out.raw> [page 0|1]
+ *   menu_preview <sel> <hdr 0|1> <values, one digit an item> <frame-in.raw> <frame-out.raw> [page 0|1|2|3]
+ * Page 2 is "Your XML patches" with sample entries (the console builds it from the payload's list, menu.inc); page 3
+ * is the same page with no patches found.
  * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format. */
 #include <chrono>
 #include <stdlib.h>
@@ -10,6 +12,45 @@
 
 #define FW 3840u
 #define FH 2176u
+
+/* page 2's rows as menu.inc's mx_build_rows makes them, from a sample list */
+static void xml_samples(bool empty)
+{
+    static const char *const ONOFF[4] = {"OFF", "ON", "OFF", "OFF"};
+    static const char *const NA[4] = {"UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE"};
+    static const char *const NONE[4] = {"", "", "", ""};
+    int r = 0;
+    auto row = [&](const char *icon, const char *label, int n, const char *const *vals, const char *help, bool info) {
+        md_item &it = g_md_xitems[r++];
+        it.icon = icon, it.label = label, it.nvals = n, it.help = help, it.info = info;
+        for (int j = 0; j < 4; j++)
+            it.vals[j] = vals[j];
+    };
+    if (empty)
+        row("◈", "No XML patches found", 0, NONE,
+            "Put .xml files in /data/ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
+            true);
+    else
+    {
+        row("◈", "60 FPS", 2, ONOFF,
+            "Criminal's original. Requires 120 HZ screen and 120 HZ...\nApplied at this launch.", false);
+        row("◈", "Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", 2, ONOFF,
+            "Untested. Flip rate 0 instead of 1: caps at the screen...\nSwitched on: applies at the next launch.", false);
+        row("◈", "PSSR off", 2, ONOFF,
+            "From xml_prospero/PPSA38500.xml.\nNot applied at this launch: line 1 (0x9367550) would ...", false);
+        row("◈", "Old camera distance", 1, NA,
+            "From ps5-fg-patches/camera.xml.\nCannot be used: made for version 01.000.000 (this is ...", false);
+        row("◈", "Brighter nights", 2, ONOFF, "Lifts the night ambient a little.\nOff. ON applies it at the next launch.",
+            false);
+        row("◈", "Skip intro logos", 2, ONOFF, "ZiZc3's patch.\nOff. ON applies it at the next launch.", false);
+        row("◈", "Close game fix", 2, ONOFF, "Eizovoid's patch.\nOff. ON applies it at the next launch.", false);
+        row("◈", "Motion blur off", 2, ONOFF,
+            "From xml_prospero/PPSA38500.xml.\nNot applied at this launch: line 1 (0x4467792) overlaps...", false);
+        row("↻", "More patches", 0, NONE, "The next patches in the list.", false);
+    }
+    row("←", "Back", 0, NONE, "Circle goes back too.", false);
+    g_md_xcount = r;
+}
 
 static double ms_since(std::chrono::steady_clock::time_point t0)
 {
@@ -32,12 +73,15 @@ int main(int argc, char **argv)
     v.sel = atoi(argv[1]);
     v.hdr = atoi(argv[2]) != 0;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
+    xml_samples(v.page == 3);
+    if (v.page == 3)
+        v.page = 2;
     for (int i = 0; i < MD_MAX_ITEMS && argv[3][i]; i++)
         v.vals[i] = argv[3][i] - '0';
     v.real_fps = 40, v.gen_fps = 80;
 
-    /* the help lines must fit between the panel's margins, on both pages */
-    for (int page = 0; page < 2; page++)
+    /* the help lines must fit between the panel's margins, on every page */
+    for (int page = 0; page < 3; page++)
     {
         int count = 0;
         const md_item *items = md_page_items(page, &count);
