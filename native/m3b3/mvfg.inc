@@ -424,10 +424,10 @@ static void mvfg_poll(void)
         flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
-    /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and the
-     * output stays 8-bit (the driver converts on present - verified 2026-11-30). LSFG cannot be used there (it blends
-     * the packed words as four bytes), so HDR selects mvfg by itself. Until the detector has voted, our display
-     * buffers get the real frame copied through instead of a guess. */
+    /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and
+     * packs its output back the same way (mvfg.comp bytes(); nothing converts our buffers on present). LSFG cannot be
+     * used there (it blends the packed words as four bytes), so HDR selects mvfg by itself. Until the detector has
+     * voted, our display buffers get the real frame copied through instead of a guess. */
     const bool mvfg_flag = stat("/data/ps5-fg-mvfg", &st) == 0;
     const bool want = g_fg_ready && (mvfg_flag || g_fg_hdr);
     g_fg_copy = !g_fg_hdr_voted;

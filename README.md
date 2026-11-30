@@ -50,9 +50,10 @@ next to the game: the driver maps its own memory). The 11.40 firmware row is in 
 remaining artifacts are in `docs/base-ps5-11.40/`.
 
 **HDR (2026-11-30).** 10-bit display buffers are detected from the game's own buffer: the resolve unpacks the packed
-`2:10:10:10` words and writes 8-bit, and the driver converts on present (packing them ourselves double-converts — that
-was the hue-scrambling bug). mvfg is selected automatically in HDR; the LSFG 30 → 60 path cannot be used there (it
-blends the packed words as four bytes).
+`2:10:10:10` words and packs its output back the same way. Every released 120 build has done exactly this, v0.2
+included, and that is the path verified in HDR on a PS5 Pro (an 8-bit write instead gave an acid-washed picture on base
+PS5s). mvfg is selected
+automatically in HDR; the LSFG 30 → 60 path cannot be used there (it blends the packed words as four bytes).
 
 **11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
 the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in
