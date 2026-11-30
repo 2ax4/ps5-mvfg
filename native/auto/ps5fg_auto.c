@@ -42,6 +42,8 @@
 #define LOADER_LOG "/data/ps5-fg-loader.txt"  /* the payload's report */
 #define RUN_LOG "/data/ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
 #define GUARD "/data/ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
+#define AUTO_STOP "/data/ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
+#define ARMED_LOCK "/data/ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
 #define HEALTHY_GEN 300                       /* generated frames that count as "running properly" (5-10 s) */
 
 /* the payload, embedded at build time (build.sh copies it to a path without spaces) */
@@ -124,11 +126,11 @@ static pid_t find_game(void) {
             break;
         app_info_t ai;
         memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strcmp(ki->ki_comm, "eboot.bin") == 0 &&
-            strncmp(ai.title_id, TITLE_ID, 9) == 0) {
-            found = ki->ki_pid;
-            break;
-        }
+        /* as native/one/ps5fg.c: the title ID's offset in the app-info record is not fixed, so search all of it */
+        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
+            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
+                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
+                    found = ki->ki_pid;
         p += ki->ki_structsize;
     }
     free(buf);
@@ -196,14 +198,18 @@ static int send_payload(void) {
     return rc;
 }
 
-/* one launcher at a time: the pid in AUTO_LOCK, if that process is alive */
-static int take_auto_lock(void) {
+static int alive(pid_t p) {
+    return p > 0 && p != getpid() && (kill(p, 0) == 0 || errno == EPERM);
+}
+static pid_t pid_in(const char *path) {
     char b[16] = {0};
-    if (read_text(AUTO_LOCK, b, sizeof(b))) {
-        const pid_t p = (pid_t)atoi(b);
-        if (p > 0 && p != getpid() && (kill(p, 0) == 0 || errno == EPERM))
-            return 0;
-    }
+    return read_text(path, b, sizeof(b)) ? (pid_t)atoi(b) : 0;
+}
+/* one launcher at a time: a newer one replaces the running one (asks it to exit; an older build that does not know
+ * AUTO_STOP is ended after 6 s) */
+static void take_auto_lock(void) {
+    const pid_t p = pid_in(AUTO_LOCK);
+    /* the lock names this launcher first: the old one exits when it sees AUTO_STOP and a lock that is not its own */
     char line[16];
     const int n = snprintf(line, sizeof(line), "%d\n", (int)getpid());
     const int fd = open(AUTO_LOCK, O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -211,17 +217,35 @@ static int take_auto_lock(void) {
         (void)!write(fd, line, (size_t)n);
         close(fd);
     }
-    return 1;
+    if (alive(p)) {
+        touch(AUTO_STOP);
+        for (int i = 0; i < 12 && alive(p); i++)
+            usleep(500000);
+        if (alive(p)) {
+            (void)kill(p, SIGKILL);
+            usleep(300000);
+        }
+        logf_("replaced the running launcher (pid %d)\n", (int)p);
+    }
+    (void)unlink(AUTO_STOP);
+}
+/* a newer launcher took over: exit (checked in every wait) */
+static void check_stop(void) {
+    if (exists(AUTO_STOP) && pid_in(AUTO_LOCK) != getpid()) {
+        logf_("a newer launcher took over - exiting\n");
+        exit(0);
+    }
+}
+static void nap(unsigned s) {
+    sleep(s);
+    check_stop();
 }
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
-    if (!take_auto_lock()) {
-        printf("ps5-fg-auto: already running - nothing to do\n");
-        return 0;
-    }
     (void)unlink(LOG_PATH);
+    take_auto_lock();
     logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);
@@ -232,8 +256,8 @@ int main(void) {
             logf_("cycle %u: the game is running - waiting for it to close (frame generation arms with the game closed)\n",
                   cycle);
             while (find_game() > 0)
-                sleep(2);
-            sleep(2);
+                nap(2);
+            nap(2);
         }
         if (exists(GUARD)) {
             (void)unlink(GUARD);
@@ -243,21 +267,27 @@ int main(void) {
                    "tries again.");
             pid_t pid = 0;
             while ((pid = find_game()) <= 0)
-                sleep(2);
+                nap(2);
             while (find_game() == pid)
-                sleep(2);
+                nap(2);
             continue;
         }
         (void)unlink(RUN_LOG); /* this session's counters only */
-        touch(AUTOARM_FLAG);
-        const int rc = send_payload();
-        if (rc != 0) {
-            (void)unlink(AUTOARM_FLAG);
-            logf_("cycle %u: could not reach the ELF loader on 127.0.0.1:9021 (%d) - retrying in 10 s\n", cycle, rc);
-            sleep(10);
-            continue;
+        const pid_t armed = pid_in(ARMED_LOCK);
+        if (alive(armed)) {
+            logf_("cycle %u: a payload is already armed (pid %d) - waiting for the game launch\n", cycle, (int)armed);
+        } else {
+            (void)unlink(LOADER_LOG); /* the payload writes a new report; never read the last session's */
+            touch(AUTOARM_FLAG);
+            const int rc = send_payload();
+            if (rc != 0) {
+                (void)unlink(AUTOARM_FLAG);
+                logf_("cycle %u: could not reach the ELF loader on 127.0.0.1:9021 (%d) - retrying in 10 s\n", cycle, rc);
+                nap(10);
+                continue;
+            }
+            logf_("cycle %u: frame generation armed - waiting for the game launch\n", cycle);
         }
-        logf_("cycle %u: frame generation armed - waiting for the game launch\n", cycle);
         pid_t pid = 0;
         int reported = 0;
         while ((pid = find_game()) <= 0) {
@@ -267,7 +297,7 @@ int main(void) {
                 logf_("cycle %u: the payload stopped before the launch - see %s\n", cycle, LOADER_LOG);
                 notify("Frame generation could not arm.\nSee /data/ps5-fg-loader.txt.");
             }
-            sleep(1);
+            nap(1);
         }
         logf_("cycle %u: the game started (pid %d)\n", cycle, (int)pid);
         int loaded = 0, healthy = 0;
@@ -285,11 +315,11 @@ int main(void) {
                     logf_("cycle %u: frame generation running (%ld generated frames)\n", cycle, g);
                 }
             }
-            sleep(2);
+            nap(2);
         }
         logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
               healthy ? "ran" : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
-        sleep(2);
+        nap(2);
     }
     return 0;
 }
