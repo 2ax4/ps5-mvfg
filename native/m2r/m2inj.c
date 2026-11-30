@@ -65,6 +65,10 @@ typedef struct app_info {
 } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
+#ifdef M2INJ_LOG
+/* the one payload (native/one) defines this: every m2inj line also goes to its loader log, which players can read */
+void M2INJ_LOG(const char *line);
+#endif
 static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void out(const char *fmt, ...) {
     char line[1024];
@@ -75,6 +79,9 @@ static void out(const char *fmt, ...) {
     fputs(line, stdout);
     fflush(stdout);
     klog_printf("m2inj: %s", line);
+#ifdef M2INJ_LOG
+    M2INJ_LOG(line);
+#endif
 }
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
@@ -317,8 +324,11 @@ int main(void) {
     const uint32_t fw = kernel_get_fw_version();
     g_fw = fw_profile_for(fw);
     if (!g_fw) {
-        out("firmware %#x has no profile in fw_profiles.h (supported: 13.00, 13.60, 11.60, 11.40): nothing done\nm2inj: done\n", fw);
-        return 1;
+        char list[160] = ""; /* the rows this build has, from the table itself */
+        for (size_t i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++)
+            snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%s", i ? ", " : "", FW_PROFILES[i].name);
+        out("firmware %#x has no profile in fw_profiles.h (supported: %s): nothing done\nm2inj: done\n", fw, list);
+        return 3; /* M2INJ_NO_PROFILE: the one payload explains it */
     }
     out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
     pid_t hooked = 0;
