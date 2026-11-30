@@ -7,6 +7,8 @@ from the backend:
     u64 Advance();                                  // what Record does to the frame count, without LSFG's passes
     VkImageView FrameView(u64 count) const;          // the ring image of frame `count` (sampled)
     VkImageView OutputView(u32 g, u32 target) const; // generation g's output in set `target` (storage)
+    void* FrameMappedAt(u64 count) const;            // the ring image of frame `count`: its CPU mapping = GPU address
+                                                     // (lsfg_hdr.inc builds its raw 2_10_10_10 descriptors from it)
 Switching back to LSFG calls Reset() (its history images are stale by then).
 Run on the /tmp work copy after patch_lsfg_multigen.py (setup.sh, G6_MVFG=1). Anchors must match exactly once.
 """
@@ -37,6 +39,7 @@ patch("lsfg_backend.h", [
      "\tu64 Advance() { m_frames++; return m_count++; }\n"
      "\tVkImageView FrameView(u64 count) const;\n"
      "\tVkImageView OutputView(u32 g, u32 target = 0) const;\n"
+     "\tvoid* FrameMappedAt(u64 count) const;\n"
      "\tu64 Frames() const { return m_frames; }"),
 ])
 patch("lsfg_backend.cpp", [
@@ -51,6 +54,11 @@ patch("lsfg_backend.cpp", [
      "{\n"
      "\tconst LsfgImage* const o = Out(g, target);\n"
      "\treturn o ? o->View() : VK_NULL_HANDLE;\n"
+     "}\n"
+     "\n"
+     "void* Backend::FrameMappedAt(u64 count) const\n"
+     "{\n"
+     "\treturn m_chain ? m_chain->Input(count).Mapped() : nullptr;\n"
      "}\n"
      "\n"
      "bool Backend::Record(VkCommandBuffer cmd)\n{"),

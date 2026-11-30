@@ -98,6 +98,7 @@ static uint64_t g_cmd_ring_switches = 0;
 #endif
 #if G6_MVFG
 #include "mvfg.inc" /* motion-vector frame generation (item 51), switched live by /data/ps5-fg-mvfg */
+#include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #endif
 
 static int64_t vo_pending(int32_t handle)
@@ -580,6 +581,7 @@ static void inline_counters_append(void)
          (unsigned long long)g_fg_cut_blocks, g_fg_hdr ? "10-bit" : "8-bit",
          g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
          g_fg_fmt_block ? " (PAUSED now)" : "");
+    lsfg_hdr_counters_append();
 #endif
 }
 
@@ -874,6 +876,11 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
      *    seq-3's, copied into the game's DCB at hook seq-2. */
     chain_slot &s = g_slots[seq % 3];
     __atomic_store_n(&s.state, SLOT_NONE, __ATOMIC_RELEASE);
+#if G6_MVFG
+    /* LSFG with 10-bit display buffers (lsfg_hdr.inc): this block's view descriptors, and LSFG's history restart when
+     * they change - before the ring image is taken, like every other Reset */
+    const bool lh_ok = lsfg_hdr_prepare(gens, (uint32_t)(seq & 1));
+#endif
     void *frame = g_backend->FrameMapped(); /* this frame's ring image, before Record moves on */
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
@@ -885,11 +892,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #if G6_MVFG
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
-         * buffers never hold an old generated frame (the game keeps presenting them). */
+         * buffers never hold an old generated frame (the game keeps presenting them).
+         * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
         const bool has_gens = g_fg_ready && g_fg_copy
                                   ? mvfg_record(cmd, seq, gens, target)
                                   : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
-                                             : g_backend->Record(cmd, gens, target));
+                                             : (g_backend->Record(cmd, gens, target) && lh_ok));
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
@@ -950,6 +958,9 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                TSC_NS(o0, tsc()) < 30000000ull)
             usleep(100);
     }
+#if G6_MVFG
+    lsfg_hdr_check(g_flips, seq, target, frame); /* every 600 frames: the generated frame's top bytes vs the real's */
+#endif
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
