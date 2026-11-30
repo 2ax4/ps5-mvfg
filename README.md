@@ -95,8 +95,12 @@ by its direct memory: ~12.1 GiB against ~13.3 GiB on a PS5 Pro; the loader log s
 only needed with the PS Patch System. The 11.40 firmware row is in `fw_profiles.h`. The result and the
 remaining artifacts are in `docs/base-ps5-11.40/`.
 
-**HDR (2026-11-30).** 10-bit display buffers are detected from the game's own buffer: the resolve unpacks the packed
-`2:10:10:10` words and packs its output back the same way. Every released 120 build has done exactly this, v0.2
+**HDR (2026-11-30).** 10-bit display buffers are detected from the game's own buffer, with the pixel format the game
+registered them with as a veto: registered 8-bit (`0x80..`) is never unpacked (the buffer test alone once took SDR
+frames for 10-bit on a base PS5 at 4.51: a flashing yellow wash), and if the test keeps saying 10-bit there, frame
+generation pauses instead of guessing. Registered `0x81..` lets the test decide (on a Pro 13.00 that value was seen
+over 8-bit content), a format the passes cannot read gives real frames, and `/data/ps5-fg-hdr` / `ps5-fg-sdr` force it.
+The resolve unpacks the packed `2:10:10:10` words and packs its output back the same way. Every released 120 build has done exactly this, v0.2
 included, and that is the path verified in HDR on a PS5 Pro (an 8-bit write instead gave an acid-washed picture on base
 PS5s). mvfg is selected automatically in HDR; LSFG's chain blends the packed words as four bytes. **Experimental,
 opt-in:** with `/data/ps5-fg-lsfg-hdr` (live) the 120 build's LSFG reads and writes its frame and output views as
