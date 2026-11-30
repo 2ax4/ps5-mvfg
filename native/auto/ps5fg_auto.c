@@ -332,6 +332,13 @@ int main(void) {
         int reported = 0;
         while ((pid = find_game()) <= 0) {
             /* the payload stopped before the game started (e.g. no Lossless.dll for a tester build): say so once */
+            if (!reported && file_has(LOADER_LOG, "has no profile in fw_profiles.h")) { /* m2inj's line */
+                /* no row for this firmware: re-arming at every launch can never work (the payload already showed
+                 * a notification saying so) - stop instead of failing again each time */
+                logf_("cycle %u: this firmware has no profile in this build - the launcher stops (see %s)\n", cycle,
+                      LOADER_LOG);
+                exit(0);
+            }
             if (!reported && file_has(LOADER_LOG, "ps5-fg: done")) {
                 reported = 1;
                 logf_("cycle %u: the payload stopped before the launch - see %s\n", cycle, LOADER_LOG);

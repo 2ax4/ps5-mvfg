@@ -118,6 +118,30 @@ static void out(const char *fmt, ...) {
         close(fd);
     }
 }
+/* m2inj's lines (part_m2inj.c, M2INJ_LOG): into the loader log as well, marked as m2inj's - they used to reach only
+ * klog, so "see the m2inj lines" pointed at something most players cannot read */
+void one_log_line(const char *line);
+void one_log_line(const char *line) {
+    const int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd < 0)
+        return;
+    if (strncmp(line, "m2inj:", 6) != 0)
+        (void)!write(fd, "m2inj: ", 7);
+    (void)!write(fd, line, strlen(line));
+    close(fd);
+}
+/* an on-screen notification (as the auto-launcher's) */
+typedef struct notify_request {
+    char useless1[45];
+    char message[3075];
+} notify_request_t;
+int sceKernelSendNotificationRequest(int, notify_request_t *, size_t, int);
+static void notify(const char *msg) {
+    notify_request_t req;
+    memset(&req, 0, sizeof(req));
+    snprintf(req.message, sizeof(req.message), "%s", msg);
+    (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+}
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
@@ -445,6 +469,17 @@ int main(void) {
         out("armed by the auto-launcher: launch the game whenever you like\n");
     }
     const int m2 = m2inj_main();
+    if (m2 == 3) { /* m2inj: no row for this firmware in fw_profiles.h */
+        const uint32_t fw = kernel_get_fw_version();
+        out("This firmware (%#x) is not supported yet: frame generation needs a memory recipe per firmware, and this "
+            "build has none for it. Nothing was written into the game. To help add it, run fwprobe.elf twice and post "
+            "both /data/ps5-fwprobe-*.txt files (README, \"To add one\").\nps5-fg: done\n", fw);
+        char msg[160];
+        snprintf(msg, sizeof(msg), "Frame generation: firmware %x.%02x is not supported yet.\nNothing was changed.",
+                 (fw >> 24) & 0xff, (fw >> 16) & 0xff);
+        notify(msg);
+        return 1;
+    }
     if (m2 == 2) {
         out("This is not the game build this was made for (see the game check above): nothing was written into the "
             "game. It needs the PPSA38500 build with the same backport.\nps5-fg: done\n");
