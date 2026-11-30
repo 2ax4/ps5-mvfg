@@ -13,21 +13,25 @@ if [ "$(git -C "$REPO" rev-parse "$REF")" = "$(git -C "$REPO" rev-parse HEAD)" ]
   exit 2
 fi
 CC=${CC:-cc}
+X86_FLAGS="-mno-red-zone -mgeneral-regs-only"
+if [ "$(uname -m)" = "arm64" ] || [ "$(uname -m)" = "aarch64" ]; then X86_FLAGS=""; fi
 B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
 # sp() reads the movabs immediate the payload patches; on the host point it at the test's g_shared instead
 seam() {
   python3 -I -c '
-import sys
+import platform, sys
 s = open(sys.argv[1]).read()
 old = "__asm__ volatile(\"movabsq $0x5a5a4d52425a5a5a, %0\" : \"=r\"(p)); /* REG_PLACEHOLDER */"
 assert s.count(old) == 1, "sp() placeholder line not found in " + sys.argv[1]
 s = s.replace(old, "extern struct reg_shared *g_shared; p = (uint64_t)(uintptr_t)g_shared;")
+if platform.system() == "Darwin":
+    s = s.replace("section(\".text.entry\"), ", "").replace("section(\".hook2text\"), ", "")
 open(sys.argv[2], "w").write(s)' "$1" "$2"
 }
 git -C "$REPO" show "$REF:native/m2r/reghook.c" > "$B/reghook_orig.c"
 seam "$B/reghook_orig.c" "$B/old.c"
 seam "$M2R/reghook.c" "$B/new.c"
-F="-O2 -fPIC -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Wall -Wextra -Werror"
+F="-O2 -fPIC -ffreestanding -fno-builtin -fno-stack-protector $X86_FLAGS -Wall -Wextra -Werror"
 $CC $F -I"$M2R" -Dreg_entry=old_reg_entry -Dhook2=old_hook2 -c "$B/old.c" -o "$B/old.o"
 $CC $F -I"$M2R" -Dreg_entry=new_reg_entry -Dhook2=new_hook2 -c "$B/new.c" -o "$B/new.o"
 $CC -O1 -Wall -Wextra -Werror -I"$M2R" -o "$B/t" "$HERE/hook_fw_test.c" "$B/old.o" "$B/new.o"

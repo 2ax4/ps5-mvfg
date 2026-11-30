@@ -112,7 +112,7 @@ cp "$M3/menu_draw.h" /tmp/menu_draw.h     # its look + compositing (no console c
 cp "$M3/menu_font.h" /tmp/menu_font.h     # its text (gen_menu_font.py from DejaVu Sans)
 # mvfg_spv.h must be compiled from the mvfg.comp in the tree (2b0249f changed the shader without regenerating it, so
 # its builds kept running the older resolve): refuse a stale header instead of building with it
-mvfg_want=$(tr -d '\r' < "$M3/mvfg.comp" | sha256sum | cut -c1-16)
+mvfg_want=$(tr -d '\r' < "$M3/mvfg.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
 mvfg_have=$(sed -n 's/^#define MVFG_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mvfg_spv.h")
 if [ "$mvfg_have" != "$mvfg_want" ]; then
   echo "FAIL: mvfg_spv.h is stale (built from mvfg.comp ${mvfg_have:-unknown}, the tree has $mvfg_want): run native/m3b3/gen_mvfg_spv_h.sh" >&2

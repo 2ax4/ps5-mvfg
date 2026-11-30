@@ -1,18 +1,33 @@
 #!/bin/bash
 # Build the RegisterBuffers2 ride-along hook blob + the arm/read payload. Run from WSL.
 set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_TC="$HERE/../../toolchain"
+if [ -z "${PS5_PAYLOAD_SDK:-}" ] && [ ! -d "$HOME/rps5/toolchain/ps5-payload-sdk" ] && [ -d "$REPO_TC/ps5-payload-sdk" ]; then
+  PS5_PAYLOAD_SDK="$(cd "$REPO_TC/ps5-payload-sdk" && pwd)"
+fi
+if [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+  LLVM_P="$(brew --prefix llvm 2>/dev/null || true)"
+  LLD_P="$(brew --prefix lld 2>/dev/null || true)"
+  [ -d "$LLVM_P/bin" ] && export PATH="$LLVM_P/bin:$PATH"
+  [ -d "$LLD_P/bin" ] && export PATH="$LLD_P/bin:$PATH"
+fi
+if [ -z "${LLVM_BIN:-}" ] && [ ! -d "$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin" ]; then
+  LLVM_BIN="$(dirname "$(command -v llvm-objcopy)")"
+fi
 SDK=${PS5_PAYLOAD_SDK:-$HOME/rps5/toolchain/ps5-payload-sdk}
 LLVM_BIN=${LLVM_BIN:-$HOME/rps5/toolchain/LLVM-22.1.8-Linux-X64/bin}
+LLD_BIN=${LLD_BIN:-$(command -v ld.lld || echo "$LLVM_BIN/ld.lld")}
 export PATH=$LLVM_BIN:$PATH
 export LLVM_CONFIG=$LLVM_BIN/llvm-config
-export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -d "$HOME/rps5/shimlib" ] && export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
+sha256_full() { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; }
 B=/tmp/ps5-m2r; rm -rf "$B"; mkdir -p "$B"
 
 "$LLVM_BIN/clang" --target=x86_64-unknown-none-elf -O2 -fPIC -ffreestanding -fno-builtin -fno-stack-protector \
   -fno-jump-tables -mno-red-zone -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables \
   -I"$HERE" -c "$HERE/reghook.c" -o "$B/reghook.o"
-"$LLVM_BIN/ld.lld" -T "$HERE/reghook.ld" --no-pie -o "$B/reghook.elf" "$B/reghook.o" 2>&1 | grep -v 'no version information\|cannot find entry' || true
+"$LLD_BIN" -T "$HERE/reghook.ld" --no-pie -o "$B/reghook.elf" "$B/reghook.o" 2>&1 | grep -v 'no version information\|cannot find entry' || true
 "$LLVM_BIN/llvm-objcopy" -O binary --only-section=.text "$B/reghook.elf" "$B/reghook.bin"
 if "$LLVM_BIN/llvm-readelf" -r "$B/reghook.o" 2>/dev/null | grep -E 'R_X86'; then echo "FAIL: blob has relocations"; exit 1; fi
 if "$LLVM_BIN/llvm-objdump" -d "$B/reghook.elf" | grep -q '(%rip)'; then echo "FAIL: RIP-relative access"; exit 1; fi
@@ -44,7 +59,7 @@ for p in m2r m2inj; do
   rm -f "$HERE/$p.elf"
   "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 -I"$HERE" -o "$HERE/$p.elf" "$HERE/$p.c" 2>&1 | grep -v 'no version information' || true
   test -s "$HERE/$p.elf" || { echo "BUILD FAILED: $p"; exit 1; }
-  sha256sum "$HERE/$p.elf"
+  sha256_full "$HERE/$p.elf"
 done
 
 # m2inj variants for the 13.00 black-screen bisection (item 22): same injector, fewer appended
@@ -55,7 +70,7 @@ for n in 0 1 2 3; do
   "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 -DNBUF=$n -I"$HERE" -o "$HERE/m2inj-add$n.elf" "$HERE/m2inj.c" \
     2>&1 | grep -v 'no version information' || true
   test -s "$HERE/m2inj-add$n.elf" || { echo "BUILD FAILED: m2inj-add$n"; exit 1; }
-  echo "m2inj-add$n.elf (NBUF=$n, total $((2 + n))): $(sha256sum "$HERE/m2inj-add$n.elf" | cut -d' ' -f1)"
+  echo "m2inj-add$n.elf (NBUF=$n, total $((2 + n))): $(sha256_full "$HERE/m2inj-add$n.elf" | cut -d' ' -f1)"
 done
 
 # mirror variant: 1 appended buffer whose record copies the game's (meta/r0/r1), only .data ours.
@@ -64,4 +79,4 @@ rm -f "$HERE/m2inj-mirror.elf"
 "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 -DNBUF=1 -DMIRROR_REC=1 -I"$HERE" -o "$HERE/m2inj-mirror.elf" \
   "$HERE/m2inj.c" 2>&1 | grep -v 'no version information' || true
 test -s "$HERE/m2inj-mirror.elf" || { echo "BUILD FAILED: m2inj-mirror"; exit 1; }
-echo "m2inj-mirror.elf (NBUF=1 total 3, mirror_rec): $(sha256sum "$HERE/m2inj-mirror.elf" | cut -d' ' -f1)"
+echo "m2inj-mirror.elf (NBUF=1 total 3, mirror_rec): $(sha256_full "$HERE/m2inj-mirror.elf" | cut -d' ' -f1)"
