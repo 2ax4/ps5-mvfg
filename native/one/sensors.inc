@@ -39,14 +39,8 @@ static int sensors_wanted(void) {
 }
 /* 1 = a live auto-launcher holds its lock (it does the sampling); the one payload asks, the launcher itself does not */
 __attribute__((unused)) static int sensors_launcher_running(void) {
-    char b[16] = {0};
-    const int fd = open(SENSORS_AUTO_LOCK, O_RDONLY);
-    if (fd < 0)
-        return 0;
-    (void)!read(fd, b, sizeof(b) - 1);
-    close(fd);
-    const pid_t p = (pid_t)atoi(b);
-    return p > 0 && p != getpid() && kill(p, 0) == 0;
+    const pid_t p = lock_owner(SENSORS_AUTO_LOCK, NULL); /* locks.inc: a stale lock from before a restart is no owner */
+    return p > 0 && p != getpid();
 }
 /* a libkernel function of this process, by name (the fan duty is only in libkernel_sys) */
 static void *sensors_sym(const char *name) {

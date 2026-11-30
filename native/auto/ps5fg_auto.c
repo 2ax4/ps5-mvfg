@@ -199,6 +199,8 @@ static int send_payload(void) {
     return rc;
 }
 
+#include "../one/locks.inc" /* the lock files, with the owner's start time (shared with the one payload) */
+
 static int alive(pid_t p) {
     return p > 0 && p != getpid() && (kill(p, 0) == 0 || errno == EPERM);
 }
@@ -206,31 +208,32 @@ static pid_t pid_in(const char *path) {
     char b[16] = {0};
     return read_text(path, b, sizeof(b)) ? (pid_t)atoi(b) : 0;
 }
-/* one launcher at a time: a newer one replaces the running one (asks it to exit; an older build that does not know
- * AUTO_STOP is ended after 6 s) */
+/* one launcher at a time: a newer one replaces the running one (asks it to exit; one that does not is ended after
+ * 6 s - only when its lock's start time proves the pid is still that launcher) */
 static void take_auto_lock(void) {
-    const pid_t p = pid_in(AUTO_LOCK);
+    int verified = 0;
+    pid_t p = lock_owner(AUTO_LOCK, &verified);
+    if (p == getpid())
+        p = 0;
     /* the lock names this launcher first: the old one exits when it sees AUTO_STOP and a lock that is not its own */
-    char line[16];
-    const int n = snprintf(line, sizeof(line), "%d\n", (int)getpid());
-    const int fd = open(AUTO_LOCK, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (fd >= 0) {
-        (void)!write(fd, line, (size_t)n);
-        close(fd);
-    }
-    if (alive(p)) {
+    lock_write(AUTO_LOCK);
+    if (p > 0) {
         touch(AUTO_STOP);
         for (int i = 0; i < 12 && alive(p); i++)
             usleep(500000);
         if (alive(p)) {
-            (void)kill(p, SIGKILL);
-            usleep(300000);
+            if (verified) {
+                (void)kill(p, SIGKILL);
+                usleep(300000);
+            } else
+                logf_("the old launcher (pid %d, an older build's lock) did not exit; not forced\n", (int)p);
         }
         logf_("replaced the running launcher (pid %d)\n", (int)p);
         /* a payload the old launcher armed carries the old build: with the game closed it is only waiting - end it, so
-         * this launcher arms its own (with the game running it may be loading: leave it) */
-        const pid_t armed = pid_in(ARMED_LOCK);
-        if (alive(armed) && find_game() <= 0) {
+         * this launcher arms its own (with the game running it may be loading: leave it). Only a verified lock. */
+        int armed_verified = 0;
+        const pid_t armed = lock_owner(ARMED_LOCK, &armed_verified);
+        if (armed > 0 && armed_verified && find_game() <= 0) {
             (void)kill(armed, SIGKILL);
             usleep(300000);
             (void)unlink(ARMED_LOCK);
@@ -310,8 +313,8 @@ int main(void) {
             continue;
         }
         (void)unlink(RUN_LOG); /* this session's counters only */
-        const pid_t armed = pid_in(ARMED_LOCK);
-        if (alive(armed)) {
+        const pid_t armed = lock_owner(ARMED_LOCK, NULL);
+        if (armed > 0 && armed != getpid()) {
             logf_("cycle %u: a payload is already armed (pid %d) - waiting for the game launch\n", cycle, (int)armed);
         } else {
             (void)unlink(LOADER_LOG); /* the payload writes a new report; never read the last session's */
