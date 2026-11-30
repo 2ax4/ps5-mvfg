@@ -21,7 +21,11 @@
 #define FG_RH 1440u
 #define FG_OW 3840u
 #define FG_OH 2160u
-#define FG_LEVELS 6 /* 1280x720 .. 40x23 */
+/* build 23: 9 levels (down to 5x3), was 6 (down to 40x23). A hole wider than the coarsest cell (64 texels) found no
+ * valid parent and kept motion 0: at the screen's edge in a pan faster than ~145 px a frame (and beside near objects)
+ * the generated frame showed A and B unwarped, blended - a band of double image (real frames, 11.60, 219 px/frame:
+ * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
+#define FG_LEVELS 9
 #define FG_PASSES 8
 
 struct fg_push
@@ -37,6 +41,9 @@ static volatile bool g_fg_hud_mask = true;
  * #27's check missed the minimap in a moving scene, so it got warped - a doubled panel, a smeared map - and its
  * panel-shaped box cut the rim icons in half). /data/ps5-fg-huddetect (live) turns #27's check on instead. */
 static volatile bool g_fg_hud_always = true;
+/* the extra HUD rectangles (mvfg.comp, hud_mask bit 2): status bars, money, vehicle-name popup. On unless
+ * /data/ps5-fg-nohudextra exists (live, for A/B). */
+static volatile bool g_fg_hud_extra = true;
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
  * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
@@ -92,6 +99,7 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
+static volatile bool g_fg_test_noresolve = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 /* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
@@ -475,6 +483,18 @@ static void mvfg_poll(void)
                     : "only while the minimap / compass is seen on screen (/data/ps5-fg-huddetect)");
     }
     {
+        const bool extra = stat("/data/ps5-fg-nohudextra", &st) != 0;
+        static bool logged = false;
+        if (extra != g_fg_hud_extra || !logged)
+        {
+            g_fg_hud_extra = extra;
+            logged = true;
+            flog("/data/ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
+                 extra ? "each held by its own pixels while it is seen on screen"
+                       : "interpolated like the rest");
+        }
+    }
+    {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
         const bool forced_hdr = stat("/data/ps5-fg-hdr", &st) == 0;
@@ -532,7 +552,22 @@ static void mvfg_poll(void)
                       : "off (HDR selects mvfg by itself)");
     }
     const bool want = g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
-    g_fg_copy = !g_fg_hdr_voted;
+    /* diagnostic (final-1160 build 10): /data/ps5-fg-test-copy forces copy mode live - the generated frames become
+     * copies of the real one and passes 1-5 and 7 are skipped, so the game's frame time with and without it is what
+     * the generation costs on the GPU */
+    {
+        const bool test_copy = stat("/data/ps5-fg-test-copy", &st) == 0;
+        static bool was = false;
+        if (test_copy != was)
+        {
+            was = test_copy;
+            flog("/data/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
+        }
+        g_fg_copy = !g_fg_hdr_voted || test_copy;
+        /* diagnostic (build 13): /data/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
+         * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
+        g_fg_test_noresolve = stat("/data/ps5-fg-test-noresolve", &st) == 0;
+    }
     if (want == g_fg_on)
         return;
     g_fg_on = want;
@@ -589,9 +624,10 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
-    /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words */
-    /* bit 4 = the HUD boxes always on (default; off with /data/ps5-fg-huddetect): pass 7's check is skipped */
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_always ? 16u : 0u);
+    /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
+     * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
+     * bit 4 = the minimap and compass boxes always on (default; off with /data/ps5-fg-huddetect): their check is skipped */
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
@@ -622,8 +658,17 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
-    if ((pc.hud_mask & 17u) == 1u)
+    if (pc.hud_mask & 1u)
+    {
+        /* twice: half_ 0 - one invocation: the votes' reset and, unless the boxes are always on (bit 4), the minimap /
+         * compass check; half_ 1 - the money / bars / popup votes, shared by the group's 64 invocations */
+        pc.half_ = 0;
         fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, 1, 1);
+        pc.half_ = 1;
+        fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, 1, 1);
+    }
+    if (g_fg_test_noresolve)
+        pc.hud_mask |= 8u;
     for (uint32_t g = 0; g < gens; g++)
     {
         pc.t = g == 0 ? pc.t0 : pc.t1;

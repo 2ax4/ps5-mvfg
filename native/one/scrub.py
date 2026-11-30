@@ -22,4 +22,10 @@ for prefix in (b"/home/", b"/Users/"):
         total += n
         data = data.replace(old, new)
 print("scrub: %d paths in %s" % (total, src.rsplit("/", 1)[-1]))
+# the user name as any other path segment too (a checkout under /home/<user>/projects/<user>/... repeats it):
+# /<user>/ -> /xxxx/, same length, folder names only
+seg, segx = b"/" + user + b"/", b"/" + b"x" * len(user) + b"/"
+if data.count(seg):
+    print("scrub: %d more path segments in %s" % (data.count(seg), src.rsplit("/", 1)[-1]))
+    data = data.replace(seg, segx)
 open(dst, "wb").write(data)

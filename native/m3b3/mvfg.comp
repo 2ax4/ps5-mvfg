@@ -46,7 +46,7 @@ const uint CUT = 0x40000000u;
 layout(set = 0, binding = 0) uniform texture2D motion_tex;
 layout(set = 0, binding = 1) uniform texture2D depth_tex;
 layout(std430, set = 0, binding = 2) writeonly buffer Snap { uvec2 px[]; } snap;
-layout(std430, set = 0, binding = 3) buffer Tags { uint tag[4]; } tags;
+layout(std430, set = 0, binding = 3) buffer Tags { uint tag[16]; } tags;
 void main()
 {
     const uvec2 o = gl_GlobalInvocationID.xy;
@@ -169,9 +169,29 @@ void main()
         return;
     if (imageLoad(fine, o).w > 0.5)
         return;
-    const vec4 p = imageLoad(parent, min(o / 2, imageSize(parent) - 1));
-    if (p.w > 0.5)
-        imageStore(fine, o, vec4(p.xyz, 1.0));
+    /* build 25: the farthest valid cell among the parent and its 8 neighbours, not the parent alone. A hole is
+     * background that B hides; right beside a silhouette its parent cell holds only the occluder (the one valid
+     * child), so the hole got the occluder's motion and the scene stuck to the character for a frame, in blocks
+     * further out (real frames, 11.60, 204 px/frame: the band beside the character matched A unwarped). The cells
+     * around the parent were filled a level earlier and reach across the band to the background. */
+    const ivec2 psz = imageSize(parent), pc0 = min(o / 2, psz - 1);
+    vec4 best = vec4(0.0);
+    float bd = 1e30;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const ivec2 q = pc0 + ivec2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= psz.x || q.y >= psz.y)
+                continue;
+            const vec4 v = imageLoad(parent, q);
+            if (v.w > 0.5 && v.z < bd)
+            {
+                bd = v.z;
+                best = v;
+            }
+        }
+    if (best.w > 0.5)
+        imageStore(fine, o, vec4(best.xyz, 1.0));
 }
 #elif PASS == 6 || PASS == 7 // ---------------- resolve: the generated frame at time t, at 4K (7: its HUD check) -------
 layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1 (t = 0)
@@ -180,9 +200,9 @@ layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // motion a
 layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
 #if PASS == 7
-layout(std430, set = 0, binding = 5) buffer Tags { uint tag[4]; } tags;
+layout(std430, set = 0, binding = 5) buffer Tags { uint tag[16]; } tags;
 #else
-layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[4]; } tags;
+layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[16]; } tags;
 #endif
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
@@ -202,6 +222,71 @@ vec4 px(vec4 b)
     return vec4(float(w & 1023u), float((w >> 10) & 1023u), float((w >> 20) & 1023u), float(w >> 30) * 4.0) * 0.25;
 }
 vec4 fetch(sampler2D s, ivec2 q) { return px(texelFetch(s, q, 0)); }
+/* q is HUD in both real frames: the compass bar while it is up, or inside the extra HUD areas and the same in A and B
+ * (the HUD stays put while the world moves). Same areas and threshold as the resolve's rule. */
+bool on_hud(ivec2 q, ivec2 osz, bool compass_up)
+{
+    q = clamp(q, ivec2(0), osz - 1);
+    /* the compass bar while pass 7 sees it (the minimap has its own panel test in the resolve) */
+    if (compass_up && q.x >= 1320 && q.x < 2520 && q.y >= 30 && q.y < 170)
+        return true;
+    /* build 15: the areas tested per pixel here (the same in A and B within 24 -> HUD) are gone. On a soft, blurred
+     * background nearly every pixel passed, so the world beside the money and the bars lost its samples and came
+     * out as unwarped patches with speckles (owner 2026-11-30, daylight captures). The elements' boxes (pass 7:
+     * while they are up) are exact and enough - offline on those captures: the world clean, the HUD whole. */
+    return false;
+}
+/* build 26: is q on a piece of UI - any UI, known to this file or not? Its own pixel is the same in A and B, and among
+ * it and eight taps around it (4 and 12 px left, right, up, down) that are also the same in A and B, two clearly
+ * differ: a still edge. An overlay stays put with its outlines; the world under a moving camera has no still edges,
+ * and a smooth still background has no edges at all. (11.60, real frames: the control prompts at the bottom right
+ * came out whole but with dark copies of themselves beside and below.) */
+bool still_edge(ivec2 q, ivec2 osz)
+{
+    q = clamp(q, ivec2(0), osz - 1);
+    const vec3 b0 = fetch(frameB, q).rgb, d0 = abs(fetch(frameA, q).rgb - b0);
+    if (max(d0.r, max(d0.g, d0.b)) >= 4.0)
+        return false;
+    vec3 lo = b0, hi = b0;
+    for (int k = 0; k < 8; ++k)
+    {
+        const int r = k < 4 ? 4 : 12;
+        const ivec2 t = clamp(q + ivec2((k & 3) == 0 ? r : ((k & 3) == 1 ? -r : 0), (k & 3) == 2 ? r : ((k & 3) == 3 ? -r : 0)),
+                              ivec2(0), osz - 1);
+        const vec3 b = fetch(frameB, t).rgb, d = abs(fetch(frameA, t).rgb - b);
+        if (max(d.r, max(d.g, d.b)) < 4.0)
+        {
+            lo = min(lo, b);
+            hi = max(hi, b);
+        }
+    }
+    const vec3 span = hi - lo;
+    return max(span.r, max(span.g, span.b)) > 40.0;
+}
+/* build 27: the game's own mark for its UI. In its 8-bit display buffer the alpha of a world pixel is 0, 85 or 170 -
+ * or 255 on overexposed surfaces - and everything it draws as UI is 255: text with its outlines, icon discs, panels,
+ * the compass letters, prompts, markers (11.60, SDR, calibration frames: the minimap panel 99.3 % at 255, the
+ * centre of the scene 0.03-0.09 % apart from sunlit white). So a pixel that is 255 in A and in B and the same colour
+ * in both is UI that stays put, or white that looks the same held or warped. No boxes, and UI nobody listed. */
+/* q is UI in `own` (255 there) and still UI at the same place in `other`, about the same colour (64: UI fading in or
+ * out still counts) */
+bool ui_px(sampler2D own, sampler2D other, ivec2 q, ivec2 osz)
+{
+    q = clamp(q, ivec2(0), osz - 1);
+    const vec4 a = fetch(own, q);
+    if (a.a < 220.0)
+        return false;
+    const vec4 b = fetch(other, q);
+    const vec3 d = abs(a.rgb - b.rgb);
+    return b.a >= 220.0 && max(d.r, max(d.g, d.b)) < 64.0;
+}
+/* any of the four texels a bilinear sample of `own` at q reads */
+bool ui_at(sampler2D own, sampler2D other, vec2 q, ivec2 osz)
+{
+    const ivec2 i = ivec2(floor(q - 0.5));
+    return ui_px(own, other, i, osz) || ui_px(own, other, i + ivec2(1, 0), osz) ||
+           ui_px(own, other, i + ivec2(0, 1), osz) || ui_px(own, other, i + ivec2(1, 1), osz);
+}
 vec4 bilinear(sampler2D s, vec2 q, vec2 fsz)
 {
     if (!hdr())
@@ -248,6 +333,17 @@ bool rim_px(ivec2 q, ivec2 in_)
     return max(d.r, max(d.g, d.b)) < 6.0 && lo > 80.0 && hi - lo < 12.0 &&
            (b.r + b.g + b.b) - (i.r + i.g + i.b) >= 12.0;
 }
+/* build 9 (11.60 session, 4K captures 3466-3468 / 3926-3928 / 4274-4276, PS5 Pro SDR): there the panel is
+ * see-through, its rim the world lightened, so rim_px (unchanged A to B, neutral grey) never voted and the minimap
+ * was interpolated like the world - the hard ghosting. What holds there: the 3-pixel rim differs from the pixels 4 out
+ * and 4 in, in A and in B (offline: 22..26 of 26 points with the minimap up, 0..3 with it off or 40 px off the rim). */
+bool step_in(sampler2D s, ivec2 q, ivec2 o)
+{
+    const vec3 r = fetch(s, q).rgb;
+    const vec3 a = abs(r - fetch(s, q - o).rgb), b = abs(r - fetch(s, q + o).rgb);
+    return a.r + a.g + a.b >= 18.0 && b.r + b.g + b.b >= 18.0;
+}
+bool rim_step(ivec2 q, ivec2 o) { return step_in(frameA, q, o) && step_in(frameB, q, o); }
 bool moving_px(ivec2 q)
 {
     const vec3 d = abs(fetch(frameA, q).rgb - fetch(frameB, q).rgb);
@@ -285,45 +381,130 @@ bool compass_in(sampler2D s)
     return rmax < 12.0 && flo > rmax + 25.0 && fhi - flo < 12.0;
 }
 /* Both answers are the same for the whole frame, so pass 7 works them out once per block, in one invocation (~110
- * fetches), and leaves them in tags.tag[3] for both resolves: (block << 2) | HUD_MAP | HUD_COMPASS. Owner 2026-11-29:
+ * fetches), and leaves them in tags.tag[3] for both resolves: (block << 5) | HUD_* bits. Owner 2026-11-29:
  * every pixel near the boxes testing all the points itself stuttered the game; sharing the work through workgroup
  * shared memory instead left the boxes always on, then randomly on / the compass box never, in the game (shared memory
  * there did not behave as the offline checks of these tests on the screenshots said it should). */
 const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
+/* build 2 (11.60 session): the rest of the HUD, one box each, measured on 4K captures (PS5 Pro, 11.60): the money (top
+ * right), the status bars (top left) and the vehicle-name popup (above the minimap). Up = enough of a 16 x 2 grid in
+ * the box is the same in A and B (the HUD stays put while the world moves; offline on the captures: 8..32 of 32 with
+ * it up, any pan speed). A box over a still background reads up too - harmless, the real frame shows nothing different
+ * there. Hysteresis like the minimap's: up at >= 6, down at <= 2, else the last answer. */
+const uint HUD_MONEY = 4u, HUD_BARS = 8u, HUD_POPUP = 16u, HUD_SHIFT = 5u, HUD_SEQ = 0x07ffffffu;
+const ivec4 BOX_MONEY = ivec4(3465, 40, 3795, 285) /* build 15: three lines */, BOX_BARS = ivec4(60, 45, 540, 215),
+            BOX_POPUP = ivec4(60, 1515, 675, 1755); /* x0, y0, x1, y1 (exclusive) */
+bool in_box(ivec2 q, ivec4 b) { return q.x >= b.x && q.x < b.z && q.y >= b.y && q.y < b.w; }
+/* q is inside the box of an element that is up (pass 7) */
+bool in_up_box(ivec2 q, bool money, bool bars, bool popup)
+{
+    return (money && in_box(q, BOX_MONEY)) || (bars && in_box(q, BOX_BARS)) || (popup && in_box(q, BOX_POPUP));
+}
 #if PASS == 7
 void main()
 {
+    /* build 21: two dispatches of one work group. half_ 1 (the second): its 64 invocations share the money / bars /
+     * popup check below and add their votes to tags.tag[4..9]; half_ 0 (the first): one invocation, the minimap and
+     * the compass as before, and it zeroes those votes. */
+    if (pc.half_ == 1u)
+    {
+        if ((pc.hud_mask & 4u) == 0u)
+            return;
+        /* Is the element on screen? Before: 32 points of its box the same in A and B - which a smooth sky or wall
+         * passes with the HUD hidden (a held box over the scene) and a busy scene behind the see-through HUD fails
+         * with it up (ghost copies of the bars) - both seen in unattended captures on 11.60. Now a point votes only
+         * if it is the same in A and B AND so is a point 4 px beside it (or below it) AND the two differ clearly:
+         * a still edge. The scene has none while the camera moves; the HUD's text, bars and icons have many, in
+         * both directions (a pan along a wire or a roof line gives still edges in one direction only). Offline on
+         * seven real pairs: 0 and 0 with the HUD hidden, at least 21 and 8 with the element up. */
+        const ivec4 BOXES[3] = ivec4[3](ivec4(3495, 48, 3785, 205), BOX_BARS, BOX_POPUP);
+        const uint li = gl_LocalInvocationIndex;
+        uint idx = 0u;
+        for (int e = 0; e < 3; ++e)
+        {
+            const ivec4 b = BOXES[e];
+            uint nv = 0u, nh = 0u;
+            for (int y = b.y + 4; y < b.w - 8; y += 10)
+                for (int x = b.x + 4; x < b.z - 8; x += 12)
+                {
+                    if ((idx++ & 63u) != li)
+                        continue;
+                    const vec3 a0 = fetch(frameA, ivec2(x, y)).rgb, b0 = fetch(frameB, ivec2(x, y)).rgb;
+                    vec3 d = abs(a0 - b0);
+                    if (max(d.r, max(d.g, d.b)) >= 8.0)
+                        continue;
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        const ivec2 q = ivec2(x, y) + (k == 0 ? ivec2(4, 0) : ivec2(0, 4));
+                        const vec3 a1 = fetch(frameA, q).rgb, b1 = fetch(frameB, q).rgb;
+                        d = abs(a1 - b1);
+                        const vec3 c = abs(b0 - b1);
+                        if (max(d.r, max(d.g, d.b)) < 8.0 && max(c.r, max(c.g, c.b)) > 40.0)
+                        {
+                            if (k == 0)
+                                nv++;
+                            else
+                                nh++;
+                        }
+                    }
+                }
+            if (nv != 0u)
+                atomicAdd(tags.tag[4 + 2 * e], nv);
+            if (nh != 0u)
+                atomicAdd(tags.tag[5 + 2 * e], nh);
+        }
+        return;
+    }
     if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u)
         return;
-    uint n = 0u, around = 0u;
+    for (int i = 4; i < 10; ++i)
+        tags.tag[i] = 0u;
+    /* the boxes always on (bit 4, the default): no minimap / compass check - both count as up */
+    if ((pc.hud_mask & 16u) != 0u)
+    {
+        tags.tag[3] = (pc.seq << HUD_SHIFT) | HUD_MAP | HUD_COMPASS;
+        return;
+    }
+    uint n = 0u, around = 0u, steps = 0u;
     for (int i = 0; i < 16; ++i)
     {
         const int x = 110 + 34 * i;
-        n += rim_px(ivec2(x, 1769), ivec2(x, 1775)) ? 1u : 0u;
+        const bool st = rim_step(ivec2(x, 1769), ivec2(0, 4));
+        n += (rim_px(ivec2(x, 1769), ivec2(x, 1775)) || st) ? 1u : 0u;
+        steps += st ? 1u : 0u;
         around += moving_px(ivec2(x, 1758)) ? 1u : 0u;
     }
     for (int i = 0; i < 10; ++i)
     {
         const int y = 1810 + 28 * i;
-        n += rim_px(ivec2(65, y), ivec2(71, y)) ? 1u : 0u;
+        const bool st = rim_step(ivec2(65, y), ivec2(4, 0));
+        n += (rim_px(ivec2(65, y), ivec2(71, y)) || st) ? 1u : 0u;
+        steps += st ? 1u : 0u;
         around += moving_px(ivec2(54, y)) ? 1u : 0u;
     }
     const uint old = tags.tag[3];
-    const bool was_up = (old >> 2) == ((pc.seq - 1u) & 0x3fffffffu) && (old & HUD_MAP) != 0u;
-    const bool map = n >= 13u && around >= 6u ? true : (n <= 5u ? false : was_up);
+    const bool last = (old >> HUD_SHIFT) == ((pc.seq - 1u) & HUD_SEQ);
+    const bool was_up = last && (old & HUD_MAP) != 0u;
+    /* build 9: the see-through rim (steps) needs no moving world around it - a still scene has no rim edges there */
+    const bool map = n >= 13u && (around >= 6u || steps >= 13u) ? true : (n <= 5u ? false : was_up);
     const bool compass = compass_in(frameA) || compass_in(frameB);
-    tags.tag[3] = (pc.seq << 2) | (map ? HUD_MAP : 0u) | (compass ? HUD_COMPASS : 0u);
+    uint bits = (map ? HUD_MAP : 0u) | (compass ? HUD_COMPASS : 0u);
+    tags.tag[3] = (pc.seq << HUD_SHIFT) | bits;
 }
 #else
 void main()
 {
-    /* pass 7's answer for this block (another block's, or none: no boxes). Bit 4 (the default): the boxes always on,
-     * as before the check - in a console test the check missed the minimap in SDR and the minimap was warped */
+    /* pass 7's answer for this block (another block's, or none: no boxes). Bit 4 (the default): the minimap and
+     * compass boxes always on, as before the check - in a console test the check missed the minimap in SDR and the
+     * minimap was warped */
     const uint hud = tags.tag[3];
     const bool always = (pc.hud_mask & 17u) == 17u;
-    const bool fresh = (pc.hud_mask & 1u) != 0u && (hud >> 2) == (pc.seq & 0x3fffffffu);
+    const bool fresh = (pc.hud_mask & 1u) != 0u && (hud >> HUD_SHIFT) == (pc.seq & HUD_SEQ);
     const bool map_up = always || (fresh && (hud & HUD_MAP) != 0u);
     const bool compass_up = always || (fresh && (hud & HUD_COMPASS) != 0u);
+    /* an element is up with enough still edges in its box, in both directions (pass 7's votes) */
+    const bool money_up = fresh && tags.tag[4] >= 6u && tags.tag[5] >= 3u, bars_up = fresh && tags.tag[6] >= 6u && tags.tag[7] >= 3u,
+               popup_up = fresh && tags.tag[8] >= 6u && tags.tag[9] >= 3u;
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     const ivec2 osz = imageSize(outImg);
     if (p.x >= osz.x || p.y >= osz.y)
@@ -375,6 +556,21 @@ void main()
          * means the point was not there). Offline: deck frame 2851 error 17.28 -> 16.70, driving unchanged. */
         const float zA = metres(dA), zP = metres(v.z);
         visA = zA > zP * 0.97 - 0.05 && zA < zP * 1.3 + 1.0;
+        /* build 22: A's own pixel at an occluder's outline is a mix of the two surfaces with the depth of one of
+         * them; trusted as background it drew a thin displaced outline of the character or a post in the scene
+         * behind (real frames, 11.60, 150 px/frame pan: curly lines in the sky). So A is also hidden when a texel
+         * beside the sampled one is clearly nearer than the point (10 %: a floor seen at a slant stays visible). */
+        if (visA)
+        {
+            float dn = dA;
+            for (int k = 0; k < 4; ++k)
+            {
+                const ivec2 rn = clamp(ra + ivec2(k == 0 ? 1 : (k == 1 ? -1 : 0), k == 2 ? 1 : (k == 3 ? -1 : 0)),
+                                       ivec2(0), ivec2(RW - 1u, RH - 1u));
+                dn = max(dn, uintBitsToFloat(snap.px[slot_of(prev) * RN + uint(rn.y) * RW + uint(rn.x)].y));
+            }
+            visA = metres(dn) > zP * 0.90 - 0.05;
+        }
     }
     bool visB = !hole && inB;
     /* the world next to the minimap (owner 2026-11-29 videos: white speckles, then a second panel offset down-left,
@@ -389,12 +585,71 @@ void main()
         visA = visA && !panelA;
         visB = visB && !panelB;
     }
+    /* the rest of the HUD as a SOURCE (11.60 session, frame-by-frame capture: during a fast pan, translucent copies of
+     * the money appeared up to ~200 px beside it): a world pixel whose warped sample lands on the HUD in A or B would
+     * paste a shifted copy of it. Such a sample is rejected - the HUD was covering the world there - and the other
+     * frame's is used; with both covered, the nearer real frame. The minimap is the panel test above. */
+    bool hudBoth = false;
+    if ((pc.hud_mask & 4u) != 0u && length(m) > 2.0)
+    {
+        const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up) || on_hud(ivec2(qA), osz, compass_up));
+        const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up) || on_hud(ivec2(qB), osz, compass_up));
+        visA = visA && !hA;
+        visB = visB && !hB;
+        hudBoth = hA && hB;
+        /* build 15: one sample thrown out for landing on the HUD and the other frame does not show the point (off
+         * the screen in a fast pan, hidden): nothing to warp from - the blend of the two put copies of the money's
+         * icons beside it (offline, 330 px/frame pan). The nearer real frame instead. */
+        hudBoth = hudBoth || (hA && !visB) || (hB && !visA);
+    }
+    if ((panelA && !visB) || (panelB && !visA))
+        hudBoth = true;
+    /* build 26: UI nobody told us about (prompts, wanted stars, notifications, markers). Where the two warped
+     * samples disagree, one that sits on a still edge (still_edge above) is a piece of UI the world's motion carried
+     * here: thrown out like the known HUD's; both, or the other not visible: the nearer real frame. Looked at only
+     * where the samples disagree (17-27 % of the pixels of a pan offline, then the edge taps for 2-4 %); offline it
+     * changed under 0.1 % of the pixels of a pan and left the world's error as it was. */
+    /* build 27: with 8-bit buffers the alpha mark does this job, exactly and for less: a warped sample that read a
+     * still UI texel (its filtered alpha is above 170 only if one of its four texels is 255) is thrown out. Offline
+     * on three calibration sets: 0.1-1 % of the pixels change; on the two with UI nobody listed (a navigation panel,
+     * markers) their error falls from 23-27 to 6. The still-edge test below stays for 10-bit buffers (2-bit alpha). */
+    if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0)
+    {
+        /* build 28: asked only where the two samples disagree, with texel reads. Build 27 asked where the filtered
+         * sample's own alpha was above 170 - and never threw a sample out on the console (copies of the money
+         * beside it again, real frames): the alpha of a filtered sample is not the texels' there. */
+        const vec3 dq = abs(cA.rgb - cB.rgb);
+        const bool differ = max(dq.r, max(dq.g, dq.b)) > 12.0 || !inA || !inB;
+        const bool sA = differ && inA && ui_at(frameA, frameB, qA, osz), sB = differ && inB && ui_at(frameB, frameA, qB, osz);
+        if (sA || sB)
+        {
+            visA = visA && !sA;
+            visB = visB && !sB;
+            hudBoth = hudBoth || (sA && sB) || (sA && !visB) || (sB && !visA);
+        }
+    }
+    if (hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && inA && inB)
+    {
+        const vec3 dq = abs(cA.rgb - cB.rgb);
+        if (max(dq.r, max(dq.g, dq.b)) > 12.0)
+        {
+            const bool eA = still_edge(ivec2(qA), osz), eB = still_edge(ivec2(qB), osz);
+            if (eA || eB)
+            {
+                visA = visA && !eA;
+                visB = visB && !eB;
+                hudBoth = hudBoth || (eA && eB) || (eA && !visB) || (eB && !visA);
+            }
+        }
+    }
     float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : 1.0 - pc.t));
     if (panelA != panelB)
         wA = panelA ? 0.0 : 1.0;
     vec4 o = cA * wA + cB * (1.0 - wA);
     /* the HUD: the same at the same place in A and B while the scene moves under it -> keep it in place */
     const vec4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
+    if (hudBoth)
+        o = pc.t < 0.5 ? a0 : b0; /* both samples were HUD: the world here is unknown, show the nearer real frame */
     const vec3 dd = abs(a0.rgb - b0.rgb);
     const float du = max(dd.r, max(dd.g, dd.b));
     if (du < 3.0 && length(m) > 2.0)
@@ -409,6 +664,12 @@ void main()
         const float dw = max(dwv.r, max(dwv.g, dwv.b));
         if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
             o = a0 * (1.0 - pc.t) + b0 * pc.t;
+        /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,
+         * a light, a reflection - things the motion vectors do not describe): blending them is the double image
+         * (owner 2026-11-30: ghosting on lights and markers; a calibration set showed a floating marker twice, half
+         * see-through). The sample nearer in time alone: one solid copy. */
+        else if (dw > 40.0 && !hudBoth)
+            o = pc.t < 0.5 ? cA : cB;
     }
     if (panelA && panelB)
         o = pc.t < 0.5 ? a0 : b0;
@@ -424,9 +685,65 @@ void main()
          * in half: the outside half was warped with the world) */
         const bool minimap = always ? (p.x >= 40 && p.x < 720 && p.y >= 1720 && p.y < 2150) : on_minimap(c, 0.0);
         const bool compass = p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
-        if ((minimap && map_up) || (compass && compass_up))
+        if (minimap && map_up)
             o = pc.t < 0.5 ? a0 : b0;
+        /* build 2: an element that is up (pass 7) - its whole box from the nearer real frame, like the minimap */
+        /* build 24: not the whole box any more (the scene inside it was a frame behind: a faint rectangle around the
+         * money, the bars and the popup in a fast pan) - only the HUD's own pixels, found as in the minimap's strip:
+         * a pixel of the nearer real frame the world's motion does not explain, or whose two warped samples
+         * disagree, or that is the same in A and B, or that has such a still pixel 2 px beside it (outlines, edges).
+         * The scene between the letters is interpolated. Offline on a day and a night pan (330 and 112 px/frame):
+         * text, bars, icons and the popup whole, no rectangle. */
+        /* build 25: the compass box the same way (a post behind it was cut off at the box's edge) */
+        else if ((compass && compass_up) || ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up)))
+        {
+            const vec4 n0 = pc.t < 0.5 ? a0 : b0;
+            const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
+            const vec3 en = abs(n0.rgb - other.rgb), dwr = abs(cA.rgb - cB.rgb);
+            bool hudpx = du < 3.0 || max(en.r, max(en.g, en.b)) > 40.0 || max(dwr.r, max(dwr.g, dwr.b)) > 40.0;
+            for (int k = 0; k < 4 && !hudpx; k++)
+            {
+                const ivec2 q = clamp(p + ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0)),
+                                      ivec2(0), osz - 1);
+                const vec3 e = abs(fetch(frameA, q).rgb - fetch(frameB, q).rgb);
+                hudpx = max(e.r, max(e.g, e.b)) < 3.0;
+            }
+            if (hudpx)
+                o = n0;
+        }
+        /* build 14: the strip around the minimap where the blips on its rim stick out (owner 2026-11-30, 11.60: the
+         * anchor and the N marker came out cut in half at the rim, with fragments beside them - the half on the
+         * panel was held, the half outside warped with the world). They slide along the rim, so they are not the
+         * same in A and B either. In the strip (34 px): a pixel of the nearer real frame that the world's motion does
+         * not explain (it is not where the motion says it was in the other frame) is a blip -> shown from that
+         * frame; a pixel whose two warped samples disagree got a blip in one of them -> the nearer real frame too;
+         * the rest is the world, interpolated. Offline on the 11.60 calibration sets (frame k from k-1 and k+1): the
+         * blips whole in all three, the world around the panel as before. */
+        else if (map_up && on_minimap(c, 34.0))
+        {
+            const vec4 n0 = pc.t < 0.5 ? a0 : b0;
+            const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
+            const vec3 en = abs(n0.rgb - other.rgb), dwr = abs(cA.rgb - cB.rgb);
+            if (max(en.r, max(en.g, en.b)) > 40.0 || max(dwr.r, max(dwr.g, dwr.b)) > 40.0)
+                o = n0;
+        }
+        /* build 24: further out (to 110 px) a world pixel can still get a blip through one of its warped samples in
+         * a fast pan (a sliver of the anchor 45 px beside the panel, real frames at 150 px/frame): where the two
+         * samples disagree there, the nearer real frame */
+        else if (map_up && on_minimap(c, 110.0))
+        {
+            const vec3 dwr = abs(cA.rgb - cB.rgb);
+            if (max(dwr.r, max(dwr.g, dwr.b)) > 40.0)
+                o = pc.t < 0.5 ? a0 : b0;
+        }
+        /* build 15: the per-pixel hold in the fixed areas (unchanged within 24 -> the nearer real frame) is gone with
+         * on_hud's areas: on soft backgrounds it held the world (the blurred patches around the HUD). */
     }
+    /* build 27: and a pixel that is itself still UI by its alpha keeps the nearer real frame, wherever it is (the
+     * minimap and its strip keep their own rules: its map moves under the 255) */
+    if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= 220.0 && b0.a >= 220.0 && du < 64.0 &&
+        !(map_up && on_minimap(c, 110.0)))
+        o = pc.t < 0.5 ? a0 : b0;
     imageStore(outImg, p, bytes(o.rgb, b0.a));
 }
 #endif

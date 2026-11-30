@@ -14,6 +14,7 @@
  * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
  */
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -442,12 +443,39 @@ static void sensors_finish(void) {
         pthread_join(g_sensors_th, NULL);
 }
 #endif
+/* the live switches in /data that are not the normal settings (mvfg, flow*, nosuspend): diagnostics that change what
+ * frame generation does (nohudextra, nohudmask, hidegens, off, gens0/1, ...). A forgotten one cost several test rounds
+ * (an 11.60 session's HUD rules were off for days), so they are listed at every start. */
+static void report_switches(void) {
+    DIR *d = opendir("/data");
+    if (!d)
+        return;
+    char list[512];
+    size_t n = 0;
+    list[0] = 0;
+    for (struct dirent *e; (e = readdir(d)) != NULL;) {
+        const char *name = e->d_name;
+        if (strncmp(name, "ps5-fg-", 7) != 0)
+            continue;
+        const char *sw = name + 7;
+        if (!strcmp(sw, "mvfg") || !strncmp(sw, "flow", 4) || !strcmp(sw, "nosuspend") || !strcmp(sw, "loader.txt"))
+            continue;
+        const int k = snprintf(list + n, sizeof(list) - n, " %s", sw);
+        if (k > 0 && (size_t)k < sizeof(list) - n)
+            n += (size_t)k;
+    }
+    closedir(d);
+    if (n)
+        out("NOTE: diagnostic switches are set in /data (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
+            "<name> unless you mean to test them\n", list);
+}
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
+    report_switches();
 #if ONE_TESTER
     if (!tester_dll_ok()) {
         out("ps5-fg: done\n");
