@@ -14,6 +14,21 @@
 
 #define GP_BASE 0x400000u /* the XML's addresses are the eboot's at its usual base */
 
+/* A base PS5 cannot start the game with frame generation unless "GPU memory -1 GiB" is on: the game's one 6236 MiB GPU
+ * block no longer fits after our display buffers (a tester's 11.20 log: 6126 MiB left, rc 0x80020023, crash). So on a
+ * base PS5 that patch is applied even when its switch is off. Base and Pro differ in direct memory: 12438 MiB on base
+ * consoles, 13654 MiB on a Pro (the game's own sceKernelGetDirectMemorySize in the logs). The line sits between the
+ * two; a reading below 8 GiB is not trusted (it would mean this process sees another budget) and changes nothing. */
+int64_t sceKernelGetDirectMemorySize(void); /* libkernel (ps5platform/kernel.h) */
+#define GP_DMS_BASE_MAX (INT64_C(13056) << 20) /* 12.75 GiB */
+#define GP_DMS_PLAUSIBLE (INT64_C(8) << 30)
+/* 1 = a base PS5 by its direct memory; *mib = what this process reads */
+static int gp_base_ps5(int64_t *mib) {
+    const int64_t dms = sceKernelGetDirectMemorySize();
+    *mib = dms >> 20;
+    return dms >= GP_DMS_PLAUSIBLE && dms < GP_DMS_BASE_MAX;
+}
+
 static int gp_on(const char *id) {
     char p[64];
     snprintf(p, sizeof(p), "/data/ps5-fg-patch-%s", id);
@@ -31,14 +46,27 @@ int one_patch_game(int pid) {
     if (!base)
         return 0;
     int want[GP_COUNT], n = 0, fps = 0;
+    int64_t dms_mib = 0;
+    const int base_ps5 = gp_base_ps5(&dms_mib);
+    static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
     for (int i = 0; i < GP_COUNT; i++) {
         want[i] = gp_on(GP_PATCHES[i].id);
         if (want[i] && gp_is_fps(GP_PATCHES[i].id) && fps++) {
             out("game patches: %s also switched on - only one frame-rate patch at a time, skipped\n", GP_PATCHES[i].id);
             want[i] = 0;
         }
+        if (!want[i] && base_ps5 && strcmp(GP_PATCHES[i].id, "gpumem") == 0) {
+            want[i] = 1;
+            if (!said)
+                out("game patches: base PS5 (direct memory %lld MiB): \"%s\" applied automatically - the game cannot "
+                    "start with frame generation without it\n", (long long)dms_mib, GP_PATCHES[i].name);
+        }
         n += want[i];
     }
+    if (!said)
+        out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
+            base_ps5 ? "base PS5" : dms_mib >= (GP_DMS_BASE_MAX >> 20) ? "PS5 Pro" : "not known (nothing automatic)");
+    said = 1;
     if (!n) {
         out("game patches: none switched on\n");
         return 1;
