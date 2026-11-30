@@ -80,7 +80,8 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
-static volatile bool g_fg_blocked = false; /* HDR detected but the 10-bit resolve is not trusted: no generation */
+static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
+static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 static uint64_t g_fg_last_seq = ~0ull; /* the last block that recorded a snapshot (seq) */
 static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
 static VkPipeline g_fg_pipe[FG_PASSES] = {};
@@ -384,14 +385,19 @@ static void mvfg_poll(void)
     {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
-        if (stat("/data/ps5-fg-hdr", &st) == 0)
-            hdr = true, how = "forced by /data/ps5-fg-hdr";
+        const bool forced_hdr = stat("/data/ps5-fg-hdr", &st) == 0;
+        if (forced_hdr)
+            hdr = true, how = "forced by /data/ps5-fg-hdr", g_fg_hdr_voted = true;
         else if (stat("/data/ps5-fg-sdr", &st) == 0)
-            hdr = false, how = "forced by /data/ps5-fg-sdr";
+            hdr = false, how = "forced by /data/ps5-fg-sdr", g_fg_hdr_voted = true;
         else
         {
-            /* three polls in a row must agree before it changes (a black or a white screen says nothing) */
+            /* three polls in a row must agree before it changes (a black or a white screen says nothing). Until the
+             * detector says something definite, generation stays in copy mode - a guess here writes garbage into our
+             * display buffers and the game keeps presenting them. */
             const int d = mvfg_detect_hdr();
+            if (d >= 0)
+                g_fg_hdr_voted = true;
             if (d < 0 || (d == 1) == g_fg_hdr)
                 g_fg_hdr_votes = 0;
             else if (++g_fg_hdr_votes >= 3)
@@ -418,21 +424,13 @@ static void mvfg_poll(void)
         flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
-    /* tip 2026-11-30: with 10-bit display buffers the resolve's unpack/repack is WRONG on this driver (generated
-     * frames come out hue-scrambled), so HDR must not select this generator by itself any more - it stays off, and
-     * the LSFG path (which also mis-handles 10-bit) is not used either. The flag remains as the opt-in for testing. */
+    /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and the
+     * output stays 8-bit (the driver converts on present - verified 2026-11-30). LSFG cannot be used there (it blends
+     * the packed words as four bytes), so HDR selects mvfg by itself. Until the detector has voted, our display
+     * buffers get the real frame copied through instead of a guess. */
     const bool mvfg_flag = stat("/data/ps5-fg-mvfg", &st) == 0;
-    const bool hdr_forced = stat("/data/ps5-fg-hdr", &st) == 0;
-    const bool hdr_block = g_fg_hdr && !hdr_forced;
-    if (hdr_block != g_fg_blocked)
-    {
-        g_fg_blocked = hdr_block;
-        flog("/data/ps5-worker.txt", "live: %s\n",
-             hdr_block ? "10-bit (HDR) display buffers: frame generation OFF (the 10-bit resolve is broken as of "
-                         "2026-11-30; /data/ps5-fg-hdr forces the experimental path)"
-                       : "8-bit (SDR) display buffers: frame generation allowed");
-    }
-    const bool want = g_fg_ready && mvfg_flag;
+    const bool want = g_fg_ready && (mvfg_flag || g_fg_hdr);
+    g_fg_copy = !g_fg_hdr_voted;
     if (want == g_fg_on)
         return;
     g_fg_on = want;
@@ -456,6 +454,23 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
 static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
     const uint64_t count = g_backend->Advance();
+    if (g_fg_copy)
+    {
+        /* generation blocked (10-bit buffers without the opt-in, or the detector has not voted yet): our display
+         * buffers are still presented, so write the real frame through instead of leaving them stale */
+        fg_push pc = {};
+        pc.seq = (uint32_t)seq;
+        pc.ntimes = gens;
+        pc.hud_mask = 8u; /* bit 3: copy the real frame */
+        for (uint32_t g = 0; g < gens; g++)
+        {
+            pc.t = 0.5f;
+            pc.half_ = g;
+            fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
+        }
+        g_fg_gen_blocks++;
+        return true;
+    }
     uint32_t words[3][8];
     uint64_t in[22];
     if (!mv_snapshot(words, in))
@@ -472,7 +487,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u); /* bit 1: 10-bit display buffers (mvfg.comp) */
+    /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words */
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;

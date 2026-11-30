@@ -207,14 +207,11 @@ vec4 bilinear(sampler2D s, vec2 q, vec2 fsz)
     const vec4 c01 = fetch(s, clamp(i + ivec2(0, 1), ivec2(0), hi)), c11 = fetch(s, clamp(i + ivec2(1, 1), ivec2(0), hi));
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
-/* a colour in 8-bit units (alpha: the display's own, 0..255 or 0..3) back to the image's four bytes */
+/* a colour in 8-bit units back to the image's four bytes. The output image stays RGBA8: the driver converts it to the
+ * 10-bit display buffer on present (verified 2026-11-30 - packing those words ourselves gave double-converted garbage). */
 vec4 bytes(vec3 c, float a)
 {
-    if (!hdr())
-        return vec4(c, a) / 255.0;
-    const uvec3 v = uvec3(clamp(c * 4.0 + 0.5, vec3(0.0), vec3(1023.0)));
-    const uint w = v.r | (v.g << 10) | (v.b << 20) | (uint(clamp(a + 0.5, 0.0, 3.0)) << 30);
-    return vec4(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u), float(w >> 24)) / 255.0;
+    return vec4(c, a) / 255.0;
 }
 void main()
 {
@@ -222,6 +219,13 @@ void main()
     const ivec2 osz = imageSize(outImg);
     if (p.x >= osz.x || p.y >= osz.y)
         return;
+    /* copy mode (bit 3): generation is off, but our display buffers are still presented - keep them valid by writing
+     * the real frame through. Never leave one holding an old generated frame. */
+    if ((pc.hud_mask & 8u) != 0u)
+    {
+        imageStore(outImg, p, texelFetch(frameB, p, 0));
+        return;
+    }
     /* a menu (owner 2026-11-28: the bottom-right button hints ghosted): the game stops calling its upscaler, so the
      * motion is the last world frame's and would drag the menu's text along it. A or B without world motion (in the
      * menu, entering it, leaving it): the nearer real frame, like the HUD rectangles. */

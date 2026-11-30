@@ -868,10 +868,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     {
 #if G6_MVFG
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
-         * g_fg_blocked: 10-bit (HDR) buffers without the opt-in flag - neither generator is trusted, so real only. */
-        const bool has_gens = g_fg_blocked ? false
-                                          : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
-                                                     : g_backend->Record(cmd, gens, target));
+         * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
+         * buffers never hold an old generated frame (the game keeps presenting them). */
+        const bool has_gens = g_fg_ready && g_fg_copy
+                                  ? mvfg_record(cmd, seq, gens, target)
+                                  : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
+                                             : g_backend->Record(cmd, gens, target));
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
