@@ -225,6 +225,9 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
+#if !ONE_60 && !ONE_CONTROL
+#include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
+#endif
 
 #if !ONE_60 && !ONE_CONTROL
 #include "inputs_report.inc"
@@ -370,6 +373,32 @@ static int take_armed_lock(pid_t *other) {
     return 1;
 }
 
+/* The module's stats overlay needs readings the game process may not take (sensors.inc). The auto-launcher samples them
+ * when it runs; sent on its own, this payload stays while the game runs and samples them itself - no longer the armed
+ * payload (the lock is dropped, so a later send or the launcher arms the next launch as usual). */
+#if !ONE_60 && !ONE_CONTROL
+static void stay_for_sensors(pid_t pid) {
+    if (sensors_launcher_running())
+        return;
+    drop_armed_lock();
+    out("stats overlay: no auto-launcher running - this payload stays and reads the sensors while the game runs\n");
+    sensors_resolve();
+    int logged = 0;
+    while (proc_stopped(pid) >= 0) {
+        sleep_ms(1000);
+        if (!sensors_wanted() || sensors_launcher_running()) {
+            sensors_reset();
+            continue;
+        }
+        char diag[384];
+        sensors_sample(diag, sizeof(diag));
+        if (logged++ == 2) /* once, with the CPU use known */
+            out("sensors: %s", diag);
+    }
+    out("stats overlay: the game closed - the sensor readings stop\n");
+}
+#endif
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
@@ -455,6 +484,10 @@ int main(void) {
                 (unsigned long)rs.seen_calls, (unsigned long)rs.expand_count, (long)rs.expand_rc);
     }
     out("module loader returned %d\nps5-fg: done\n", r);
+#if !ONE_60 /* the 30->60 module has no overlay */
+    if (r == 0)
+        stay_for_sensors(pid);
+#endif
     return r;
 #endif
 }
