@@ -340,16 +340,22 @@ int main(void) {
             nap(1);
         }
         logf_("cycle %u: the game started (pid %d)\n", cycle, (int)pid);
-        int loaded = 0, healthy = 0;
+        int loaded = 0, healthy = 0, off = 0;
         while (find_game() == pid) {
             if (!loaded && file_has(LOADER_LOG, "module loader returned 0")) {
                 loaded = 1;
                 touch(GUARD);
                 logf_("cycle %u: frame generation loaded\n", cycle);
             }
-            if (loaded && !healthy) {
+            if (loaded && !healthy && !off) {
                 const long g = run_generated();
-                if (g >= HEALTHY_GEN) {
+                /* generation switched off in the menu (gens0): no generated frames is the expected result, not a
+                 * session that failed - clear the guard, or the next launch would run without it and say it broke */
+                if (g >= 0 && exists("/data/ps5-fg-gens0")) {
+                    off = 1;
+                    (void)unlink(GUARD);
+                    logf_("cycle %u: frame generation is switched off (gens0) - nothing to wait for\n", cycle);
+                } else if (g >= HEALTHY_GEN) {
                     healthy = 1;
                     (void)unlink(GUARD);
                     logf_("cycle %u: frame generation running (%ld generated frames)\n", cycle, g);
@@ -358,7 +364,9 @@ int main(void) {
             nap(2);
         }
         logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
-              healthy ? "ran" : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
+              healthy ? "ran"
+                     : off ? "is switched off"
+                           : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
         nap(2);
     }
     return 0;
