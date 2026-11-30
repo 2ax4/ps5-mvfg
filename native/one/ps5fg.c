@@ -224,6 +224,7 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 }
 
 #include "checks.inc"
+#include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 
 #if !ONE_60 && !ONE_CONTROL
 #include "inputs_report.inc"

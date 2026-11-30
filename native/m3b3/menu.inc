@@ -33,7 +33,9 @@
 #define MENU_FRAME_BYTES (3840ull * 2176ull * 4ull) /* the layout menu_draw.h places its region in */
 
 static volatile int g_mval[MI_COUNT] = {};
+static volatile int g_pval[PI_COUNT] = {}; /* the game patches page */
 static volatile bool g_menu_open = false;
+static volatile int g_menu_page = 0;
 static volatile int g_menu_sel = 0;
 static volatile uint32_t g_menu_change = 1; /* bumped on every visible change (the menu is drawn again) */
 static volatile uint32_t g_menu_values = 0; /* bumped on every value change (the worker writes the switches) */
@@ -92,6 +94,12 @@ static void menu_read_switches(void)
     g_mval[MI_HUDRECT] = flag_on("nohudmask") ? 1 : 0;
     g_mval[MI_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_mval[MI_FLOW] = flag_on("flow100") ? 3 : flag_on("flow75") ? 2 : flag_on("flow50") ? 1 : 0;
+    g_pval[PI_FPS] = flag_on("patch-fps-unlock") ? 1 : flag_on("patch-fps-40") ? 2 : flag_on("patch-fps-full") ? 3 : 0;
+    g_pval[PI_120HZ] = flag_on("patch-120hz") ? 1 : 0;
+    g_pval[PI_BLUR] = flag_on("patch-noblur") ? 1 : 0;
+    g_pval[PI_PSSR] = flag_on("patch-pssr-off") ? 1 : 0;
+    g_pval[PI_FPSCOUNTER] = flag_on("patch-fpscounter") ? 1 : 0;
+    g_pval[PI_GPUMEM] = flag_on("patch-gpumem") ? 1 : 0;
 }
 /* the worker: the switches from the items' values */
 static void menu_write_switches(void)
@@ -107,6 +115,63 @@ static void menu_write_switches(void)
     flag_set("flow50", g_mval[MI_FLOW] == 1);
     flag_set("flow75", g_mval[MI_FLOW] == 2);
     flag_set("flow100", g_mval[MI_FLOW] == 3);
+    /* the game patches: the one payload applies them at the next launch (native/one/patches.inc) */
+    flag_set("patch-fps-unlock", g_pval[PI_FPS] == 1);
+    flag_set("patch-fps-40", g_pval[PI_FPS] == 2);
+    flag_set("patch-fps-full", g_pval[PI_FPS] == 3);
+    flag_set("patch-120hz", g_pval[PI_120HZ] == 1);
+    flag_set("patch-noblur", g_pval[PI_BLUR] == 1);
+    flag_set("patch-pssr-off", g_pval[PI_PSSR] == 1);
+    flag_set("patch-fpscounter", g_pval[PI_FPSCOUNTER] == 1);
+    flag_set("patch-gpumem", g_pval[PI_GPUMEM] == 1);
+}
+
+/* ---- 120 Hz output without the PS Patch System: the call its "120 Hz forced" makes (ps-patch-system,
+ * host/shellcode/user_videoout_120hz.cpp: IsOutputSupported(handle, 15) > 0, then ConfigureOutput(handle, 15), after
+ * the game's sceVideoOutOpen and before each RegisterBuffers). Ours comes later: at bring-up, right before the refresh
+ * is measured, and from the menu at once - whether that late call takes is what the logs say. Its error text suggests
+ * the PS Patch System may also patch ShellCore for it; IsOutputSupported's answer shows that. ---- */
+extern "C" int32_t sceVideoOutIsOutputSupported(int32_t handle, uint32_t request, const void *, const void *,
+                                                const void *);
+extern "C" int32_t sceVideoOutConfigureOutput(int32_t handle, uint32_t request, const void *, const void *, const void *);
+#define MENU_OUT_120HZ 15u
+static int32_t g_hz_handle = -1;
+static uint64_t g_hz_remeasure_t = 0;
+static int g_hz_applied = 0; /* the menu value it was last applied for */
+static void measure_refresh(int32_t handle); /* loop_label_inline.inc */
+/* query, and configure when asked; true when the output was configured */
+static bool menu_hz_apply(int32_t handle, bool configure, const char *when)
+{
+    const int32_t sup = sceVideoOutIsOutputSupported(handle, MENU_OUT_120HZ, nullptr, nullptr, nullptr);
+    if (!configure)
+    {
+        flog("/data/ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x (AUTO: not configured)\n",
+             when, (int)handle, (unsigned)sup);
+        return false;
+    }
+    if (sup <= 0)
+    {
+        flog("/data/ps5-worker.txt",
+             "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> not offered (the screen, or ShellCore refuses)\n",
+             when, (int)handle, (unsigned)sup);
+        return false;
+    }
+    const int32_t cfg = sceVideoOutConfigureOutput(handle, MENU_OUT_120HZ, nullptr, nullptr, nullptr);
+    flog("/data/ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> ConfigureOutput = %#x%s\n",
+         when, (int)handle, (unsigned)sup, (unsigned)cfg, cfg == 0 ? " (ok)" : "");
+    return cfg == 0;
+}
+/* bring-up (lsfg_test.cpp), before measure_refresh: always the query (the probe), the call when switched on */
+static void menu_hz_bringup(int32_t handle)
+{
+    g_hz_handle = handle;
+    const bool want = flag_on("patch-120hz");
+    g_hz_applied = want ? 1 : 0;
+    if (menu_hz_apply(handle, want, "bring-up"))
+    {
+        usleep(1500000); /* let the output settle before the refresh is measured */
+        g_hz_remeasure_t = tsc() + NS_TO_TSC(5000000000ull); /* and once more later, in case it took longer */
+    }
 }
 
 static bool menu_hdr_now(void)
@@ -156,7 +221,7 @@ static void menu_input(uint32_t b, uint64_t now)
         g_menu_open = !g_menu_open;
         if (g_menu_open)
         {
-            g_menu_sel = 0;
+            g_menu_page = 0, g_menu_sel = 0;
             g_menu_opens++;
         }
         g_menu_change++;
@@ -178,23 +243,41 @@ static void menu_input(uint32_t b, uint64_t now)
             g_mpad_repeat_t = now + NS_TO_TSC(120000000ull);
         }
     }
+    int count = 0;
+    const md_item *items = md_page_items(g_menu_page, &count);
+    volatile int *vals = g_menu_page ? g_pval : g_mval;
     if (nav & MB_UP)
-        g_menu_sel = (g_menu_sel + MI_COUNT - 1) % MI_COUNT, g_menu_change++;
+        g_menu_sel = (g_menu_sel + count - 1) % count, g_menu_change++;
     if (nav & MB_DOWN)
-        g_menu_sel = (g_menu_sel + 1) % MI_COUNT, g_menu_change++;
-    const int d = (pressed & (MB_RIGHT | MB_CROSS)) ? 1 : (pressed & MB_LEFT) ? -1 : 0;
+        g_menu_sel = (g_menu_sel + 1) % count, g_menu_change++;
     const int s = g_menu_sel;
-    if (s == MI_CLOSE && (pressed & MB_CROSS))
-        g_menu_open = false, g_menu_change++;
-    else if (d && s < MI_CLOSE)
+    if (pressed & MB_CIRCLE) /* back a page, or close */
     {
-        const int n = MD_ITEMS[s].nvals;
-        g_mval[s] = (g_mval[s] + n + d) % n;
+        if (g_menu_page)
+            g_menu_page = 0, g_menu_sel = MI_PATCHES;
+        else
+            g_menu_open = false;
+        g_menu_change++;
+        return;
+    }
+    if (!items[s].nvals) /* the action rows */
+    {
+        if (!g_menu_page && s == MI_PATCHES && (pressed & (MB_CROSS | MB_RIGHT)))
+            g_menu_page = 1, g_menu_sel = 0, g_menu_change++;
+        else if (!g_menu_page && s == MI_CLOSE && (pressed & MB_CROSS))
+            g_menu_open = false, g_menu_change++;
+        else if (g_menu_page && s == PI_BACK && (pressed & (MB_CROSS | MB_LEFT)))
+            g_menu_page = 0, g_menu_sel = MI_PATCHES, g_menu_change++;
+        return;
+    }
+    const int d = (pressed & (MB_RIGHT | MB_CROSS)) ? 1 : (pressed & MB_LEFT) ? -1 : 0;
+    if (d)
+    {
+        const int n = items[s].nvals;
+        vals[s] = (vals[s] + n + d) % n;
         g_menu_values++;
         g_menu_change++;
     }
-    if (pressed & MB_CIRCLE)
-        g_menu_open = false, g_menu_change++;
 }
 /* this handle's buttons in, all handles' buttons out (those read in the last 0.1 s) */
 static uint32_t menu_pad_merge(int32_t handle, uint32_t b, uint64_t now)
@@ -337,9 +420,12 @@ static void *menu_thread(void *arg)
             continue;
         }
         md_view v = {};
+        v.page = g_menu_page;
         v.sel = g_menu_sel;
-        for (int i = 0; i < MI_COUNT; i++)
-            v.vals[i] = g_mval[i];
+        int count = 0;
+        (void)md_page_items(v.page, &count);
+        for (int i = 0; i < count; i++)
+            v.vals[i] = v.page ? g_pval[i] : g_mval[i];
         v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
         v.hdr = hdr;
         const uint64_t t0 = tsc();
@@ -498,13 +584,30 @@ static void menu_poll(void)
              open ? "opened" : "closed", (unsigned long long)g_menu_opens, (unsigned long long)g_menu_pad_calls,
              (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends, pads);
     }
+    /* 120 Hz output switched on from the menu: the call at once, the refresh measured again 2 s later (the generated
+     * frames per real one follow it). Back to AUTO: the output stays as it is until the next launch. */
+    if (g_hz_handle >= 0 && g_pval[PI_120HZ] != g_hz_applied)
+    {
+        g_hz_applied = g_pval[PI_120HZ];
+        if (g_hz_applied && menu_hz_apply(g_hz_handle, true, "menu"))
+            g_hz_remeasure_t = tsc() + NS_TO_TSC(2000000000ull);
+        else if (!g_hz_applied)
+            flog("/data/ps5-worker.txt", "120 Hz output: AUTO - the output stays as it is until the next launch\n");
+    }
+    if (g_hz_remeasure_t && tsc() >= g_hz_remeasure_t)
+    {
+        g_hz_remeasure_t = 0;
+        measure_refresh(g_hz_handle); /* logs "refresh: ..." */
+    }
     const uint32_t v = g_menu_values;
     if (v == g_menu_values_applied)
         return;
     g_menu_values_applied = v;
     menu_write_switches();
     flog("/data/ps5-worker.txt",
-         "menu: switches written (gen %d engine %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d)\n",
+         "menu: switches written (gen %d engine %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d | patches: "
+         "fps %d 120hz %d noblur %d pssroff %d fpscounter %d gpumem %d)\n",
          g_mval[MI_GEN], g_mval[MI_ENGINE], g_mval[MI_HUDBOX], g_mval[MI_STALE], g_mval[MI_CUT], g_mval[MI_HUDRECT],
-         g_mval[MI_LSFGHDR], g_mval[MI_FLOW]);
+         g_mval[MI_LSFGHDR], g_mval[MI_FLOW], g_pval[PI_FPS], g_pval[PI_120HZ], g_pval[PI_BLUR], g_pval[PI_PSSR],
+         g_pval[PI_FPSCOUNTER], g_pval[PI_GPUMEM]);
 }

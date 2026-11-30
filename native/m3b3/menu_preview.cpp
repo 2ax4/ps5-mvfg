@@ -1,7 +1,7 @@
 /* menu_preview.cpp - run the in-game menu's console code (menu_draw.h) on a PC: one frame in the display buffers'
  * layout (3840 x 2176, 64KB_R_X tiles) through md_render + md_convert + md_copy_frame, as show() does on the console.
  * menu_preview.py builds and drives it (PNG in, PNG out, SDR and HDR).
- *   menu_preview <sel> <hdr 0|1> <values, one digit an item> <frame-in.raw> <frame-out.raw>
+ *   menu_preview <sel> <hdr 0|1> <values, one digit an item> <frame-in.raw> <frame-out.raw> [page 0|1]
  * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format. */
 #include <chrono>
 #include <stdlib.h>
@@ -31,22 +31,28 @@ int main(int argc, char **argv)
     md_view v = {};
     v.sel = atoi(argv[1]);
     v.hdr = atoi(argv[2]) != 0;
-    for (int i = 0; i < MI_COUNT && argv[3][i]; i++)
+    v.page = argc > 6 ? atoi(argv[6]) : 0;
+    for (int i = 0; i < MD_MAX_ITEMS && argv[3][i]; i++)
         v.vals[i] = argv[3][i] - '0';
     v.real_fps = 40, v.gen_fps = 80;
 
-    /* the help lines must fit between the panel's margins */
-    for (int i = 0; i < MI_COUNT; i++)
-        for (const char *h = MD_ITEMS[i].help; *h;)
-        {
-            const float w = md_text_w(MF_HELP, h, 0.f);
-            if (w > MD_W - 2 * MD_L)
-                printf("WARN: item %d help line is %.0f px wide (room: %d)\n", i, w, MD_W - 2 * MD_L);
-            while (*h && *h != '\n')
-                h++;
-            if (*h)
-                h++;
-        }
+    /* the help lines must fit between the panel's margins, on both pages */
+    for (int page = 0; page < 2; page++)
+    {
+        int count = 0;
+        const md_item *items = md_page_items(page, &count);
+        for (int i = 0; i < count; i++)
+            for (const char *h = items[i].help; *h;)
+            {
+                const float w = md_text_w(MF_HELP, h, 0.f);
+                if (w > MD_W - 2 * MD_L)
+                    printf("WARN: page %d item %d help line is %.0f px wide (room: %d)\n", page, i, w, MD_W - 2 * MD_L);
+                while (*h && *h != '\n')
+                    h++;
+                if (*h)
+                    h++;
+            }
+    }
 
     const size_t bytes = (size_t)FW * FH * 4u;
     uint8_t *lin = (uint8_t *)malloc(bytes);

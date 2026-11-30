@@ -48,15 +48,42 @@ enum
     MI_HUDRECT,
     MI_LSFGHDR,
     MI_FLOW,
+    MI_PATCHES, /* -> the game patches page */
     MI_CLOSE,
     MI_COUNT
 };
+/* the game patches page: /data/ps5-fg-patch-* (the one payload applies them at launch, native/one/patches.inc) */
+enum
+{
+    PI_FPS,
+    PI_120HZ,
+    PI_BLUR,
+    PI_PSSR,
+    PI_FPSCOUNTER,
+    PI_GPUMEM,
+    PI_BACK,
+    PI_COUNT
+};
+#define MD_MAX_ITEMS 10
 struct md_item
 {
     const char *icon, *label;
-    int nvals;
+    int nvals; /* 0: an action row (a chevron unless it goes back) */
     const char *vals[4];
     const char *help; /* one or two lines ('\n') */
+};
+static const md_item MD_PITEMS[PI_COUNT] = {
+    {"◷", "Frame rate", 4, {"OFF", "UNLOCKED", "40 LOCK", "FULL"},
+     "UNLOCKED lifts the game’s 30 fps cap (frame generation\nsets the base). 40 LOCK / FULL: flip-rate variants."},
+    {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
+     "FORCED asks for 120 Hz output (needs a 120 Hz screen):\nright away and at every launch."},
+    {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
+    {"◈", "PSSR upscaler", 2, {"AUTO", "OFF"},
+     "OFF: the upscaler frame generation reads (needed on\n11.60 backports that keep PSSR). Next launch."},
+    {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
+    {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},
+     "Base PS5 only: 1 GiB less for the game, room for frame\ngeneration. Not needed on a PS5 Pro. Next launch."},
+    {"←", "Back", 0, {}, "Circle goes back too."},
 };
 static const md_item MD_ITEMS[MI_COUNT] = {
     {"⚡", "Frame generation", 3, {"AUTO", "1×", "OFF"},
@@ -75,17 +102,25 @@ static const md_item MD_ITEMS[MI_COUNT] = {
      "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
     {"≋", "LSFG flow scale", 4, {"AUTO", "50%", "75%", "100%"},
      "LSFG’s optical-flow resolution: lower is faster.\nApplies at the next launch."},
+    {"⚙", "Game patches", 0, {},
+     "Frame rate, 120 Hz, motion blur and more, applied by this\npayload: no PS Patch System needed for them."},
     {"✕", "Close", 0, {}, "Circle closes the menu too.\nL1 + R1 + touchpad opens it again."},
 };
 
 /* what one picture of the menu shows */
 struct md_view
 {
+    int page; /* 0 the main page, 1 game patches */
     int sel;
-    int vals[MI_COUNT];
-    int real_fps, gen_fps; /* < 0: still measuring */
+    int vals[MD_MAX_ITEMS]; /* the page's values */
+    int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
 };
+static inline const md_item *md_page_items(int page, int *count)
+{
+    *count = page ? (int)PI_COUNT : (int)MI_COUNT;
+    return page ? MD_PITEMS : MD_ITEMS;
+}
 
 /* ---- small maths without libm ---- */
 struct md_rgb
@@ -369,7 +404,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
-    md_text(cv, MF_SUB, L + 2, MD_INSET + 136, "PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
+    md_text(cv, MF_SUB, L + 2, MD_INSET + 136, v.page ? "GAME PATCHES" : "PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
     md_text(cv, MF_SPARK, (float)sx, (float)sy, "✦", md_rgb{255, 120, 230}, 0.f);
@@ -395,27 +430,31 @@ static void md_render(uint16_t *cv, const md_view &v)
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
 
-    /* the rows */
-    for (int i = 0; i < MI_COUNT; i++)
+    /* the rows (ten fit at 90 px a row, nine at the mock-up's 98) */
+    int count = 0;
+    const md_item *items = md_page_items(v.page, &count);
+    const float row_h = count > 9 ? 90.f : (float)MD_ROW_H;
+    for (int i = 0; i < count; i++)
     {
-        const md_item &it = MD_ITEMS[i];
-        const float ry = MD_Y0 + (float)i * MD_ROW_H, rc = ry + MD_ROW_H / 2.f;
+        const md_item &it = items[i];
+        const float ry = MD_Y0 + (float)i * row_h, rc = ry + row_h / 2.f;
         const bool sel = i == v.sel;
         if (sel) /* a glowing magenta capsule */
         {
-            const float chw = MD_W / 2.f - MD_INSET - 22, chh = MD_ROW_H / 2.f - 8, cr = (MD_ROW_H - 16) / 2.f;
+            const float chw = MD_W / 2.f - MD_INSET - 22, chh = row_h / 2.f - 8, cr = (row_h - 16) / 2.f;
             md_capsule(cv, MD_W / 2.f, rc, chw, chh, cr, MD_MAG, 0.45f, 8.f, 0.f, 0.f, 1.f);
             md_capsule(cv, MD_W / 2.f, rc, chw, chh, cr, MD_MAG, 0.f, 1.f, 0.16f, 1.f, 1.f);
         }
-        else if (i < MI_COUNT - 1) /* separators */
-            md_hline(cv, ry + MD_ROW_H, 0.8f, L, MD_W - L, MD_WHITE, 0.07f, false);
+        else if (i < count - 1) /* separators */
+            md_hline(cv, ry + row_h, 0.8f, L, MD_W - L, MD_WHITE, 0.07f, false);
         const md_rgb ic = sel ? MD_MAG : (i % 2 == 0 ? md_rgb{120, 200, 255} : md_rgb{200, 140, 255});
         md_text(cv, MF_ICON, L + 4, rc - 30, it.icon, ic, 0.f);
         md_text(cv, sel ? MF_ROWB : MF_ROW, L + 82, rc - 26, it.label, sel ? MD_WHITE : md_rgb{226, 230, 242}, 0.f);
         const float rx_end = MD_W - L + 6;
         if (!it.nvals)
         {
-            md_text(cv, MF_CHEV, rx_end - 28, rc - 34, "›", md_rgb{220, 226, 240}, 0.f);
+            if (strcmp(it.icon, "←") != 0) /* "Back" has no chevron */
+                md_text(cv, MF_CHEV, rx_end - 28, rc - 34, "›", md_rgb{220, 226, 240}, 0.f);
             continue;
         }
         int vi = v.vals[i];
@@ -444,8 +483,8 @@ static void md_render(uint16_t *cv, const md_view &v)
 
     /* help (up to two lines), footer: credit with the X logo, the shortcut */
     {
-        const char *h = (v.sel >= 0 && v.sel < MI_COUNT) ? MD_ITEMS[v.sel].help : "";
-        float y = MD_Y0 + MI_COUNT * MD_ROW_H + 26;
+        const char *h = (v.sel >= 0 && v.sel < count) ? items[v.sel].help : "";
+        float y = MD_Y0 + (float)count * row_h + (count > 9 ? 20.f : 26.f);
         for (int line = 0; line < 2 && *h; line++, y += 36.f)
         {
             md_text(cv, MF_HELP, L, y, h, md_rgb{154, 163, 192}, 0.f);

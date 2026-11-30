@@ -2096,6 +2096,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
              (unsigned long long)g_tsc_hz, (unsigned long long)hz, (unsigned long long)g_period_ticks);
 #if G6_MULTIGEN
         /* 40->120: 120 Hz -> 2 generated per real at a 40 fps base, 60 Hz -> 1 at 30 (loop_label_multi.inc) */
+#ifdef G6_HAS_MENU
+        if (g_reg_handle >= 0)
+            menu_hz_bringup(g_reg_handle); /* 120 Hz output (menu.inc), before the refresh is measured */
+#endif
         if (g_reg_handle >= 0)
             measure_refresh(g_reg_handle);
         else

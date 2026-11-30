@@ -1,7 +1,7 @@
 """Preview the in-game menu with its console code (menu_draw.h via menu_preview.cpp) over a real frame, in SDR and in
 HDR (the frame is PQ-encoded, run through the menu's HDR path, decoded back for the PNG). Run in WSL (needs g++, PIL,
 numpy):
-    python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, one digit an item]
+    python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, one digit an item] [page 0|1]
 Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size)."""
 import os
 import subprocess
@@ -17,7 +17,8 @@ RX, RY, RW, RH = 2560, 384, 1024, 1408
 
 src, prefix = sys.argv[1], sys.argv[2]
 sel = sys.argv[3] if len(sys.argv) > 3 else '1'
-vals = sys.argv[4] if len(sys.argv) > 4 else '000000000'
+vals = sys.argv[4] if len(sys.argv) > 4 else '0000000000'
+page = sys.argv[5] if len(sys.argv) > 5 else '0'
 
 subprocess.run(['g++', '-std=c++20', '-O2', '-mavx2', '-Wall', '-Wextra', '-o', BIN,
                 os.path.join(HERE, 'menu_preview.cpp')], check=True)
@@ -61,7 +62,7 @@ for hdr in (0, 1):
         q = np.round(rgb * 255).astype(np.uint32)
         raw = (q[..., 0] | (q[..., 1] << 8) | (q[..., 2] << 16) | (255 << 24)).astype('<u4')
     raw.tofile('/tmp/menu_in.raw')
-    r = subprocess.run([BIN, sel, str(hdr), vals, '/tmp/menu_in.raw', '/tmp/menu_out.raw'], check=True,
+    r = subprocess.run([BIN, sel, str(hdr), vals, '/tmp/menu_in.raw', '/tmp/menu_out.raw', page], check=True,
                        capture_output=True, text=True)
     print('HDR' if hdr else 'SDR', r.stdout.strip())
     o = np.fromfile('/tmp/menu_out.raw', '<u4').reshape(FH, FW)

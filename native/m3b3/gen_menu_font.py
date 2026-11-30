@@ -18,7 +18,8 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'menu_font.h')
 
 ASCII = ''.join(chr(c) for c in range(32, 127))
 CAPS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-ICONS = '⚡✦▣☰✂◉☀≋✕'  # the rows' icons
+ICONS = ('⚡✦▣☰✂◉☀≋✕'  # the main page's icons
+         '⚙◷↻≈◈▤▦←')     # game patches, and the patches page's
 # (enum name, ttf, px, characters) - the order is the MF_* enum in the header
 FACES = [
     ('MF_TITLE', BOLD, 86, CAPS),
