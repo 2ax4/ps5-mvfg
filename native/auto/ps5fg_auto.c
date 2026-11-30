@@ -161,6 +161,13 @@ static int file_has(const char *path, const char *needle) {
     static char buf[65536];
     return read_text(path, buf, sizeof(buf)) && strstr(buf, needle) != NULL;
 }
+/* real frames the module handled so far ("flips=N" starts the run log's first line); -1 = not there yet */
+static long run_flips(void) {
+    char buf[1024];
+    if (!read_text(RUN_LOG, buf, sizeof(buf)) || strncmp(buf, "flips=", 6) != 0)
+        return -1;
+    return strtol(buf + 6, NULL, 10);
+}
 /* generated frames so far, from the module's run log ("... gen=N ..." on its first line); -1 = not there yet */
 static long run_generated(void) {
     char buf[1024];
@@ -347,26 +354,24 @@ int main(void) {
                 touch(GUARD);
                 logf_("cycle %u: frame generation loaded\n", cycle);
             }
-            if (loaded && !healthy && !off) {
-                const long g = run_generated();
-                /* generation switched off in the menu (gens0): no generated frames is the expected result, not a
-                 * session that failed - clear the guard, or the next launch would run without it and say it broke */
-                if (g >= 0 && exists("/data/ps5-fg-gens0")) {
-                    off = 1;
-                    (void)unlink(GUARD);
-                    logf_("cycle %u: frame generation is switched off (gens0) - nothing to wait for\n", cycle);
-                } else if (g >= HEALTHY_GEN) {
+            if (loaded && !healthy) {
+                /* generation switched off in the menu (gens0): no generated frames is expected, so judge the session
+                 * by real frames - the module still counts them, and a bring-up crash still leaves the guard */
+                const int gen_off = exists("/data/ps5-fg-gens0");
+                const long n = gen_off ? run_flips() : run_generated();
+                if (n >= HEALTHY_GEN) {
                     healthy = 1;
+                    off = gen_off;
                     (void)unlink(GUARD);
-                    logf_("cycle %u: frame generation running (%ld generated frames)\n", cycle, g);
+                    logf_("cycle %u: frame generation running (%ld %s)\n", cycle, n,
+                          gen_off ? "real frames, generation switched off" : "generated frames");
                 }
             }
             nap(2);
         }
         logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
-              healthy ? "ran"
-                     : off ? "is switched off"
-                           : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
+              healthy ? (off ? "ran, generation switched off" : "ran")
+                      : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
         nap(2);
     }
     return 0;
