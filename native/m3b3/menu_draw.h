@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.5 TEST 4"
+#define MD_VERSION "V0.5 TEST 5"
 #endif
 
 /* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc) ---- */
@@ -80,15 +80,15 @@ static const md_item MD_PITEMS[PI_COUNT] = {
     {"▣", "Stats overlay", 2, {"OFF", "ON"},
      "Top left: real and total fps, CPU and GPU temperature,\nCPU use, GPU clock, fan and power. Applies at once."},
     {"◷", "Frame rate", 4, {"OFF", "UNLOCKED", "40 LOCK", "FULL"},
-     "UNLOCKED lifts the game’s 30 fps cap (frame generation\nsets the base). 40 LOCK / FULL: flip-rate variants."},
+     "UNLOCKED lifts the 30 cap. 40 LOCK needs 120 Hz output\n(a 120 Hz screen). Applies at the next launch."},
     {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
      "FORCED asks for 120 Hz output (needs a 120 Hz screen):\nright away and at every launch."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"◈", "PSSR upscaler", 2, {"AUTO", "OFF"},
-     "OFF: the upscaler frame generation reads (needed on\n11.60 backports that keep PSSR). Next launch."},
+     "Switched off by itself at every launch (frame generation\nneeds the other upscaler). Nothing to set here."},
     {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
     {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},
-     "Base PS5 only: 1 GiB less for the game, room for frame\ngeneration. Not needed on a PS5 Pro. Next launch."},
+     "Base PS5: applied by itself (1 GiB less for the game,\nroom for frame generation). Not used on a PS5 Pro."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"⊗", "Close game fix", 2, {"OFF", "ON"},
