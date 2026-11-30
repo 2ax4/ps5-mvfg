@@ -153,7 +153,20 @@ static void report_other_games(void) {
             break;
         app_info_t ai;
         memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && looks_like_title_id(ai.title_id)) {
+        const int air = sceKernelGetAppInfo(ki->ki_pid, &ai);
+        if (air != 0 && strstr(ki->ki_comm, "eboot") != NULL) {
+            static pid_t unread[6];
+            static int nunread;
+            int known = 0;
+            for (int k = 0; k < nunread; k++)
+                known |= unread[k] == ki->ki_pid;
+            if (!known && nunread < 6) {
+                unread[nunread++] = ki->ki_pid;
+                out("an eboot process (pid %d, \"%.19s\") is running, but its app info cannot be read (rc %#x): it "
+                    "cannot be recognised as the game\n", (int)ki->ki_pid, ki->ki_comm, (unsigned)air);
+            }
+        }
+        if (air == 0 && looks_like_title_id(ai.title_id)) {
             const int ours = memcmp(ai.title_id, TITLE_ID, 9) == 0, eboot = strstr(ki->ki_comm, "eboot") != NULL;
             int known = 0;
             for (int k = 0; k < nseen; k++)
@@ -252,27 +265,42 @@ int M2INJ_PATCH(int pid);
 
 /* Try to install the hook on `pid`. Returns 1 if installed (or already ours), 0 if the process is not ready yet,
  * -1 (M2INJ_VERIFY builds only) if the game is not the build these addresses are for - nothing written. */
+static const char *g_why = ""; /* why the last try_install said "not ready yet" (the wait loop reports it) */
 static int try_install(pid_t pid, uintptr_t *data_out) {
     const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
-    if (!base)
+    if (!base) {
+        g_why = "its image base cannot be read yet";
         return 0;
+    }
     uint8_t stub[6];
-    if (rd(pid, base + VA_REG_STUB, stub, 6) != 0 || stub[0] != 0xff || stub[1] != 0x25)
+    if (rd(pid, base + VA_REG_STUB, stub, 6) != 0) {
+        g_why = "its code cannot be read (the RegisterBuffers2 stub)";
         return 0;
+    }
+    if (stub[0] != 0xff || stub[1] != 0x25) {
+        g_why = "the RegisterBuffers2 stub is not the expected jump (another game version?)";
+        return 0;
+    }
     int32_t disp = 0;
     memcpy(&disp, stub + 2, 4);
     const uintptr_t got = base + VA_REG_STUB + 6 + (intptr_t)disp;
-    if (got != base + VA_REG_GOT)
+    if (got != base + VA_REG_GOT) {
+        g_why = "the RegisterBuffers2 stub jumps through another slot (another game version?)";
         return 0;
+    }
     const uintptr_t cave = base + VA_CAVE, data = base + VA_DATA;
     uint64_t cur = 0;
-    if (rd(pid, got, &cur, 8) != 0)
+    if (rd(pid, got, &cur, 8) != 0) {
+        g_why = "its RegisterBuffers2 slot cannot be read";
         return 0;
+    }
     *data_out = data;
     if (cur == cave)
         return 1; /* already hooked */
-    if (!cur || (cur >= base && cur < base + VA_EBOOT_END))
+    if (!cur || (cur >= base && cur < base + VA_EBOOT_END)) {
+        g_why = "RegisterBuffers2 is not linked yet (normal for the first moments of a launch)";
         return 0; /* GOT not linked yet */
+    }
 #ifdef M2INJ_VERIFY
     if (!M2INJ_VERIFY((int)pid, base))
         return -1;
@@ -285,8 +313,10 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
     const uintptr_t fdms = lib_sym(pid, kl, 3, "sceKernelGetDirectMemorySize");
     const uintptr_t fav = lib_sym(pid, kl, 3, "sceKernelAvailableDirectMemorySize");
     const uintptr_t fmp = lib_sym(pid, kl, 3, "mprotect");
-    if (!fa || !fm)
+    if (!fa || !fm) {
+        g_why = "the game's memory functions cannot be found";
         return 0;
+    }
 
     static uint8_t blob[VA_CAVE_END - VA_CAVE];
     memcpy(blob, reghook_blob, reghook_blob_len);
@@ -358,10 +388,14 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 #ifdef NO_LATE_ALLOC
     s.late_done = 1; /* control build: hook2 only logs the game's requests, it allocates nothing of ours */
 #endif
-    if (wr(pid, data, &s, sizeof(s)) != 0 || wr(pid, cave, blob, reghook_blob_len) != 0)
+    if (wr(pid, data, &s, sizeof(s)) != 0 || wr(pid, cave, blob, reghook_blob_len) != 0) {
+        g_why = "writing the hook into the game failed";
         return 0;
-    if (set_got(pid, got, cave) != 0)
+    }
+    if (set_got(pid, got, cave) != 0) {
+        g_why = "pointing RegisterBuffers2 at the hook failed";
         return 0;
+    }
     out("hooked pid %d (installed before/at startup)\n", pid);
     return 1;
 }
@@ -398,13 +432,25 @@ int main(void) {
 #ifdef M2INJ_PATCH
     pid_t patched = 0;
 #endif
+    pid_t seen_pid = 0;
+    int seen_at = 0;
     for (int i = 0; (forever || i < iters) && !hooked; i++) {
         pid_t pid = find_game();
         if (pid <= 0 && i % (2000 / POLL_MS) == 0)
             report_other_games();
+        if (pid > 0 && pid != seen_pid) {
+            seen_pid = pid;
+            seen_at = i;
+        }
+        /* a found game normally takes ~150 ms to hook: past 5 s say why not, then every 30 s (else a silent wait) */
+        const int since = pid > 0 ? (i - seen_at) * POLL_MS : 0;
+        const int tell = pid > 0 && since >= 5000 && (since - 5000) % 30000 < POLL_MS;
 #ifdef M2INJ_PATCH
         if (pid > 0 && pid != patched) {
             if (!M2INJ_PATCH((int)pid)) {
+                if (tell)
+                    out("found the game (pid %d) %d s ago, but its code cannot be read yet for the game patches - still "
+                        "trying\n", (int)pid, since / 1000);
                 sleep_ms(POLL_MS);
                 continue;
             }
@@ -419,8 +465,12 @@ int main(void) {
         }
         if (t > 0)
             hooked = pid;
-        else
+        else {
+            if (tell)
+                out("found the game (pid %d) %d s ago; the launch hook cannot go in yet: %s - still trying\n", (int)pid,
+                    since / 1000, g_why);
             sleep_ms(POLL_MS);
+        }
         if (!forever && i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
             out("...still watching for a fresh game launch (%ds)\n", (i + 1) * POLL_MS / 1000);
     }
