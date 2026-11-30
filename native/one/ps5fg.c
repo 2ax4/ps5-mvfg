@@ -65,6 +65,9 @@ int m3b3c_main(void);
 #ifndef ONE_CONTROL
 #define ONE_CONTROL 0 /* build.sh CONTROL=1: the launch hook with no buffers and no memory of ours, no module */
 #endif
+#ifndef ONE_DIAG
+#define ONE_DIAG 0 /* build.sh DIAG=1: a fingerprint mismatch is a warning, not a stop */
+#endif
 #if ONE_60
 #define ONE_NAME_V "30->60, Lossless Scaling (the module of m3b3c.elf 9ee710a7)"
 #else
@@ -75,7 +78,7 @@ int m3b3c_main(void);
 #else
 #define ONE_NAME_T ONE_NAME_V
 #endif
-#ifdef ONE_DIAG
+#if ONE_DIAG
 #define ONE_NAME ONE_NAME_T ", DIAGNOSTIC (version check is a warning)"
 #else
 #define ONE_NAME ONE_NAME_T
@@ -277,7 +280,10 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
         return 0;
     }
     uint8_t gap[STUB_LEN];
-    rd(pid, stub, gap, sizeof(gap));
+    if (rd(pid, stub, gap, sizeof(gap)) != 0) {
+        out("could not read the cave gap at %#lx: stopping\n", (unsigned long)stub);
+        return 0;
+    }
     for (size_t i = 1; i < sizeof(gap); i++)
         if (gap[i] != gap[0]) {
             out("the cave gap at %#lx is not empty padding: stopping\n", (unsigned long)stub);
