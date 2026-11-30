@@ -160,6 +160,10 @@ static void take(struct snap *x) {
      * the old when the page fills; check 6 validates the ring and the canary on its own */
     g_shared->h2_n = g_shared->h2_seq = g_shared->h2_total = 0;
     memset(g_shared->h2, 0, sizeof(g_shared->h2));
+    /* raw_rec / game_bufs are diagnostics added after the original hook: the old code never writes
+     * them, so they would always differ. Checks 4-6 cover them where they matter. */
+    memset(g_shared->raw_rec, 0, sizeof(g_shared->raw_rec));
+    memset(g_shared->game_bufs, 0, sizeof(g_shared->game_bufs));
     memcpy(x->page, g_page, sizeof(g_page));
     memcpy(x->log, g_log, sizeof(g_log));
     x->got2 = g_got2;
