@@ -35,12 +35,15 @@ static int gp_model(int64_t *mib) {
  * the motion vectors from PSSR's apply instead of the fallback's (#73 / #36: the same inputs, 1440p colour, depth and
  * vectors). Three things follow at launch:
  *  - no automatic "PSSR off" (a switched-on /data/ps5-fg-patch-pssr-off is overruled too, and said so);
- *  - a copy whose PSSR check is already off (the 13.00 backport, the PS Patch System's "PSSR off") gets the check's
- *    first 3 bytes back - only when its other 13 bytes are the original stub's and the import slot it jumps through is
- *    filled (a system library, or the stub's own lazy-binding path);
- *  - on a Pro "GPU memory -1 GiB" goes on by itself: PSSR's ~1 GiB sits below the game's GPU block, and with it live a
- *    stock 13.00 Pro had 24 MiB left after that block - our module region and 1 GiB pool did not fit (black screen).
- *    -1 GiB gives that room back (#36 ran PSSR with the block at 4700 MiB, 1536 MiB smaller, for 320 s).
+ *  - a copy whose PSSR check is already off (the PS Patch System's "PSSR off") gets the check's first 3 bytes back -
+ *    only when its other 13 bytes are the original stub's and the import slot it jumps through is filled (a system
+ *    library, or the stub's own lazy-binding path). The owner's 13.00 backport goes further: its import slot is fixed
+ *    to eboot+0x12d1, "xor eax,eax; ret" (2026-12-01, the Desktop eboot.elf and the console agree) - PSSR's system
+ *    call is taken out, so nothing here can bring PSSR back on that copy, and it is said so;
+ *  - on a Pro, when PSSR will really be live, "GPU memory -1 GiB" goes on by itself: PSSR's ~1 GiB sits below the
+ *    game's GPU block, and with it live a stock 13.00 Pro had 24 MiB left after that block - our module region and
+ *    1 GiB pool did not fit (black screen). -1 GiB gives that room back (#36 ran PSSR with the block at 4700 MiB,
+ *    1536 MiB smaller, for 320 s).
  * A base PS5 has no PSSR: the switch changes nothing there. */
 #define GP_PSSR_STUB 0x8f67550u
 static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x68, 0x06,
@@ -50,21 +53,23 @@ static int gp_keep_pssr(void) {
     struct stat st;
     return stat("/data/ps5-fg-keep-pssr", &st) == 0;
 }
-/* with the game stopped: 1 PSSR's check put back, 0 nothing to do (the game's own check is there), -1 left as it is */
-static int gp_pssr_restore(pid_t pid, uintptr_t base) {
+/* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
+enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
+static int gp_pssr_plan(pid_t pid, uintptr_t base, int say) {
     uint8_t cur[16];
-    if (rd(pid, base + GP_PSSR_STUB, cur, sizeof(cur)) != 0) {
-        out("PSSR: the check at %#x cannot be read - left as it is\n", GP_PSSR_STUB);
-        return -1;
-    }
+    if (rd(pid, base + GP_PSSR_STUB, cur, sizeof(cur)) != 0)
+        return GP_PSSR_UNREADABLE;
     if (memcmp(cur, GP_PSSR_ORIG, sizeof(cur)) == 0) {
-        out("PSSR: the game's own check is in place - PSSR stays on\n");
-        return 0;
+        if (say)
+            out("PSSR: the game's own check is in place - PSSR stays on\n");
+        return GP_PSSR_LIVE;
     }
     if (memcmp(cur, GP_PSSR_OFF, 3) != 0 || memcmp(cur + 3, GP_PSSR_ORIG + 3, sizeof(cur) - 3) != 0) {
-        out("PSSR: the check at %#x holds %02x %02x %02x %02x ... (not the game's, not \"PSSR off\") - left as it is; "
-            "PSSR stays as this copy has it\n", GP_PSSR_STUB, cur[0], cur[1], cur[2], cur[3]);
-        return -1;
+        if (say)
+            out("PSSR: the check at %#x holds %02x %02x %02x %02x ... (not the game's, not \"PSSR off\") - left as it "
+                "is; frame generation goes on with the other upscaler, GPU memory stays as it is\n", GP_PSSR_STUB,
+                cur[0], cur[1], cur[2], cur[3]);
+        return GP_PSSR_NO;
     }
     int32_t d;
     memcpy(&d, GP_PSSR_ORIG + 2, 4);
@@ -73,19 +78,30 @@ static int gp_pssr_restore(pid_t pid, uintptr_t base) {
     const int linked = rd(pid, got, &tgt, 8) == 0 && tgt;
     const int in_eboot = tgt >= base && tgt < base + VA_EBOOT_END;
     if (!linked || (in_eboot && tgt != stub + 6)) {
-        out("PSSR: this copy has PSSR switched off, and the check's import slot %#lx holds %#lx (%s) - PSSR cannot be "
-            "switched back on safely here; frame generation goes on with the other upscaler\n",
-            (unsigned long)got, (unsigned long)tgt, !linked ? "empty" : "not the stub's own path");
-        return -1;
+        uint8_t fn[3] = {0};
+        const int no = linked && rd(pid, (uintptr_t)tgt, fn, sizeof(fn)) == 0 && memcmp(fn, GP_PSSR_OFF, 3) == 0;
+        if (say)
+            out("PSSR: this copy took PSSR out - the check's import slot %#lx %s%s: PSSR cannot be switched on in this "
+                "copy; frame generation goes on with the other upscaler, GPU memory stays as it is\n",
+                (unsigned long)got, !linked ? "is empty" : no ? "points at a function that always answers \"no PSSR\""
+                                                              : "points at code of its own",
+                !linked ? "" : no ? " (a backport's)" : "");
+        return GP_PSSR_NO;
     }
-    if (wr(pid, stub, GP_PSSR_ORIG, 3) != 0 || rd(pid, stub, cur, sizeof(cur)) != 0 ||
+    if (say)
+        out("PSSR: this copy has the check switched off; its import -> %#lx (%s) - putting the check back\n",
+            (unsigned long)tgt, in_eboot ? "bound at its first call" : "a system library");
+    return GP_PSSR_RESTORE;
+}
+/* with the game stopped, after gp_pssr_plan said GP_PSSR_RESTORE */
+static void gp_pssr_restore(pid_t pid, uintptr_t base) {
+    uint8_t cur[16];
+    if (wr(pid, base + GP_PSSR_STUB, GP_PSSR_ORIG, 3) != 0 || rd(pid, base + GP_PSSR_STUB, cur, sizeof(cur)) != 0 ||
         memcmp(cur, GP_PSSR_ORIG, sizeof(cur)) != 0) {
         out("PSSR: could not put the check back at %#x\n", GP_PSSR_STUB);
-        return -1;
+        return;
     }
-    out("PSSR: switched back on - the check at %#x is the game's again (its import -> %#lx, %s)\n", GP_PSSR_STUB,
-        (unsigned long)tgt, in_eboot ? "bound at its first call" : "a system library");
-    return 1;
+    out("PSSR: switched back on - the check at %#x is the game's again\n", GP_PSSR_STUB);
 }
 
 static int gp_on(const char *id) {
@@ -116,6 +132,16 @@ int one_patch_game(int pid) {
     const int model = gp_model(&dms_mib);
     const int keep = gp_keep_pssr();
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
+    /* PSSR ON: whether PSSR can really be live decides "PSSR off" and the GPU memory below (read-only here) */
+    int pssr = GP_PSSR_NO;
+    if (keep && model != GP_MODEL_BASE) {
+        if (!said)
+            out("PSSR: the menu's PSSR row is ON (/data/ps5-fg-keep-pssr)\n");
+        pssr = gp_pssr_plan((pid_t)pid, base, !said);
+        if (pssr == GP_PSSR_UNREADABLE)
+            return 0; /* the game's code is not readable yet */
+    }
+    const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -123,14 +149,14 @@ int one_patch_game(int pid) {
             out("game patches: %s also switched on - only one frame-rate patch at a time, skipped\n", id);
             want[i] = 0;
         }
-        if (strcmp(id, "gpumem") == 0 && !want[i] && (model == GP_MODEL_BASE || (keep && model == GP_MODEL_PRO))) {
+        if (strcmp(id, "gpumem") == 0 && !want[i] && (model == GP_MODEL_BASE || (pssr_live && model == GP_MODEL_PRO))) {
             want[i] = 1;
             if (!said && model == GP_MODEL_BASE)
                 out("game patches: base PS5 (direct memory %lld MiB): \"%s\" switched on automatically - the game cannot "
                     "start with frame generation without it\n", (long long)dms_mib, GP_PATCHES[i].name);
             else if (!said)
-                out("game patches: PSSR is kept on this Pro: \"%s\" switched on automatically - PSSR's memory and frame "
-                    "generation's do not both fit otherwise\n", GP_PATCHES[i].name);
+                out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
+                    "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
         }
         /* PSSR off, always (unless the menu's PSSR row is ON): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a
@@ -154,12 +180,11 @@ int one_patch_game(int pid) {
     if (!said) {
         out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
             model == GP_MODEL_BASE ? "base PS5" : model == GP_MODEL_PRO ? "PS5 Pro" : "not known (nothing automatic)");
-        if (keep)
-            out("PSSR: the menu's PSSR row is ON (/data/ps5-fg-keep-pssr)%s\n",
-                model == GP_MODEL_BASE ? ", but a base PS5 has no PSSR - nothing changes" : "");
+        if (keep && model == GP_MODEL_BASE)
+            out("PSSR: the menu's PSSR row is ON, but a base PS5 has no PSSR - nothing changes\n");
     }
     said = 1;
-    const int restore = keep && model != GP_MODEL_BASE;
+    const int restore = pssr == GP_PSSR_RESTORE;
     if (!n && !restore && !up_want) {
         out("game patches: none switched on\n");
         up_write_list();
@@ -211,7 +236,7 @@ int one_patch_game(int pid) {
         out("game patches: %s (%u sites): %s\n", p->name, p->nlines, what);
     }
     if (restore)
-        (void)gp_pssr_restore((pid_t)pid, base);
+        gp_pssr_restore((pid_t)pid, base);
     up_apply((pid_t)pid, base, want);
     if (stopped)
         for (int i = 0; i < 10; i++) {
