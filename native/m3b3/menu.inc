@@ -272,7 +272,6 @@ static void menu_read_switches(void)
     g_pval[PI_FPS] = flag_on("patch-fps-unlock") ? 1 : flag_on("patch-fps-40") ? 2 : flag_on("patch-fps-full") ? 3 : 0;
     g_pval[PI_120HZ] = flag_on("patch-120hz") ? 1 : 0;
     g_pval[PI_BLUR] = flag_on("patch-noblur") ? 1 : 0;
-    g_pval[PI_PSSR] = flag_on("keep-pssr") ? 1 : 0; /* ON = PSSR kept (native/one/patches.inc) */
     g_pval[PI_FPSCOUNTER] = flag_on("patch-fpscounter") ? 1 : 0;
     g_pval[PI_GPUMEM] = flag_on("patch-gpumem") ? 1 : 0;
     g_pval[PI_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
@@ -301,9 +300,8 @@ static void menu_write_switches(void)
     flag_set("patch-fps-full", g_pval[PI_FPS] == 3);
     flag_set("patch-120hz", g_pval[PI_120HZ] == 1);
     flag_set("patch-noblur", g_pval[PI_BLUR] == 1);
-    flag_set("keep-pssr", g_pval[PI_PSSR] == 1);
-    if (g_pval[PI_PSSR] == 1) /* the old "PSSR off" switch would fight it (older builds read it) */
-        flag_set("patch-pssr-off", false);
+    /* PSSR: off by itself at every launch (native/one/patches.inc); /data/ps5-fg-keep-pssr (experimental) is not a menu
+     * item - the menu leaves it and /data/ps5-fg-patch-pssr-off alone */
     flag_set("patch-fpscounter", g_pval[PI_FPSCOUNTER] == 1);
     flag_set("patch-gpumem", g_pval[PI_GPUMEM] == 1);
     flag_set("patch-skipintro", g_pval[PI_SKIPINTRO] == 1);
@@ -1084,8 +1082,8 @@ static void menu_poll(void)
     menu_write_switches();
     flog("/data/ps5-worker.txt",
          "menu: switches written (gen %d engine %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d | stats %d | "
-         "patches: fps %d 120hz %d noblur %d keeppssr %d fpscounter %d gpumem %d | your XML patches on %d of %d)\n",
+         "patches: fps %d 120hz %d noblur %d fpscounter %d gpumem %d | your XML patches on %d of %d)\n",
          g_mval[MI_GEN], g_mval[MI_ENGINE], g_mval[MI_HUDBOX], g_mval[MI_STALE], g_mval[MI_CUT], g_mval[MI_HUDRECT],
-         g_mval[MI_LSFGHDR], g_mval[MI_FLOW], g_pval[PI_STATS], g_pval[PI_FPS], g_pval[PI_120HZ], g_pval[PI_BLUR], g_pval[PI_PSSR],
+         g_mval[MI_LSFGHDR], g_mval[MI_FLOW], g_pval[PI_STATS], g_pval[PI_FPS], g_pval[PI_120HZ], g_pval[PI_BLUR],
          g_pval[PI_FPSCOUNTER], g_pval[PI_GPUMEM], mx_count_on(), g_mx_n);
 }

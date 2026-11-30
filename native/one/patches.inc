@@ -31,7 +31,8 @@ static int gp_model(int64_t *mib) {
     return dms < GP_DMS_PLAUSIBLE ? GP_MODEL_UNKNOWN : dms < GP_DMS_BASE_MAX ? GP_MODEL_BASE : GP_MODEL_PRO;
 }
 
-/* PSSR ON (the menu's PSSR row, /data/ps5-fg-keep-pssr): the game keeps its PSSR upscaler and frame generation reads
+/* PSSR ON (/data/ps5-fg-keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
+ * the owner's 13.00 backport took it out, see below): the game keeps its PSSR upscaler and frame generation reads
  * the motion vectors from PSSR's apply instead of the fallback's (#73 / #36: the same inputs, 1440p colour, depth and
  * vectors). Three things follow at launch:
  *  - no automatic "PSSR off" (a switched-on /data/ps5-fg-patch-pssr-off is overruled too, and said so);
@@ -136,7 +137,7 @@ int one_patch_game(int pid) {
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
         if (!said)
-            out("PSSR: the menu's PSSR row is ON (/data/ps5-fg-keep-pssr)\n");
+            out("PSSR: /data/ps5-fg-keep-pssr is there - keeping PSSR (experimental)\n");
         pssr = gp_pssr_plan((pid_t)pid, base, !said);
         if (pssr == GP_PSSR_UNREADABLE)
             return 0; /* the game's code is not readable yet */
@@ -158,21 +159,21 @@ int one_patch_game(int pid) {
                 out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
                     "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
         }
-        /* PSSR off, always (unless the menu's PSSR row is ON): frame generation reads its motion vectors from the
+        /* PSSR off, always (unless /data/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a
          * tester's 13.00 Pro with the stock code: 24 MiB left, our module's memory failed, black screen). A copy that
          * already has it (a backport, the PS Patch System) is left as it is. */
         if (strcmp(id, "pssr-off") == 0) {
             if (keep) {
                 if (want[i] && !said)
-                    out("game patches: \"%s\" is switched on, but the menu's PSSR row is ON - not applied\n",
+                    out("game patches: \"%s\" is switched on, but /data/ps5-fg-keep-pssr is there - not applied\n",
                         GP_PATCHES[i].name);
                 want[i] = 0;
             } else if (!want[i]) {
                 want[i] = 1;
                 if (!said)
                     out("game patches: \"%s\" switched on automatically (frame generation uses the non-PSSR upscaler; "
-                        "the menu's PSSR row turns this off on a PS5 Pro)\n", GP_PATCHES[i].name);
+                        "/data/ps5-fg-keep-pssr turns this off, experimental)\n", GP_PATCHES[i].name);
             }
         }
         n += want[i];
@@ -181,7 +182,7 @@ int one_patch_game(int pid) {
         out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
             model == GP_MODEL_BASE ? "base PS5" : model == GP_MODEL_PRO ? "PS5 Pro" : "not known (nothing automatic)");
         if (keep && model == GP_MODEL_BASE)
-            out("PSSR: the menu's PSSR row is ON, but a base PS5 has no PSSR - nothing changes\n");
+            out("PSSR: /data/ps5-fg-keep-pssr is there, but a base PS5 has no PSSR - nothing changes\n");
     }
     said = 1;
     const int restore = pssr == GP_PSSR_RESTORE;

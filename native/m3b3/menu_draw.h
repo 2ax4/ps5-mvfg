@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.5 TEST 8"
+#define MD_VERSION "V0.5"
 #endif
 
 /* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc) ---- */
@@ -60,7 +60,6 @@ enum
     PI_FPS,
     PI_120HZ,
     PI_BLUR,
-    PI_PSSR,
     PI_FPSCOUNTER,
     PI_GPUMEM,
     PI_SKIPINTRO,
@@ -86,11 +85,9 @@ static const md_item MD_PITEMS[PI_COUNT] = {
     {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
      "FORCED asks for 120 Hz output (needs a 120 Hz screen):\nright away and at every launch."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
-    {"◈", "PSSR upscaler", 2, {"OFF", "ON"},
-     "ON (PS5 Pro): PSSR upscales and frame generation stays\non, GPU memory -1 GiB with it. Applies at the next launch."},
     {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
     {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},
-     "Base PS5 (and a Pro with PSSR ON): applied by itself -\n1 GiB less for the game, room for frame generation."},
+     "Base PS5: applied by itself (1 GiB less for the game,\nroom for frame generation). Not used on a PS5 Pro."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"⊗", "Close game fix", 2, {"OFF", "ON"},

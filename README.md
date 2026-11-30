@@ -88,11 +88,13 @@ fallback upscaler, and on a Pro the ~1 GiB PSSR takes stays free for frame gener
 backports, the game's own files on 13.xx) need this. Without the payload: the PS Patch System entry in
 `patches/PPSA38500.xml`, or `native/patch/pssroff.elf` (build: `bash native/patch/build.sh`), sent once before starting
 the game. All of them write `31 c0 c3` at `eboot+0x8f67550`, which is what the 13.00 backport writes.
-The menu's **PSSR upscaler: ON** (`/data/ps5-fg-keep-pssr`) keeps PSSR *and* frame generation: the motion vectors come
-from PSSR's apply, which reads the same 1440p colour, depth and vectors (holdmysocks' #73, idarius' #36). At the next
-launch the payload then skips "PSSR off", gives a copy whose check is already off (the 13.00 backport, the PS Patch
-System) its first 3 bytes back - only when the other 13 are the original stub's and its import slot is filled - and
-switches **GPU memory -1 GiB** on by itself on a Pro, so PSSR and frame generation both fit. A base PS5 has no PSSR.
+*Experimental, no menu item:* the folder `/data/ps5-fg-keep-pssr` keeps PSSR *and* frame generation - the motion
+vectors then come from PSSR's apply, which reads the same 1440p colour, depth and vectors (holdmysocks' #73, idarius'
+#36). At the next launch the payload skips "PSSR off", gives a copy whose check was switched off by a patch its first
+3 bytes back (only when the other 13 are the original stub's and its import slot is filled), and switches **GPU memory
+-1 GiB** on by itself on a Pro so PSSR and frame generation both fit. Not yet confirmed on a copy that keeps PSSR: the
+13.00 backport build of the game takes PSSR's system call out (its import slot points at a function that always
+answers "no PSSR"), and the payload says so and leaves PSSR off. A base PS5 has no PSSR.
 
 **Your own XML patches** (the **Overlay & patches** page > **Your XML patches**): patches in the PS Patch System's XML
 format, from its own file `/data/user/patches/xml_prospero/PPSA38500.xml` and from every `*.xml` in
@@ -125,7 +127,7 @@ duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NO
 game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
 
 **Game patches without the PS Patch System** (the menu's **Overlay & patches** page): frame rate (OFF / UNLOCKED /
-40 LOCK / FULL), 120 Hz output, motion blur, PSSR, the game's FPS counter, GPU memory -1 GiB, skip intro logos
+40 LOCK / FULL), 120 Hz output, motion blur, the game's FPS counter, GPU memory -1 GiB, skip intro logos
 (ZiZc3's patch) and the close game fix (Eizovoid's patch: no hang / CE-108255-1 closing after a save). The payload applies
 the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
 as `patches/PPSA38500.xml` (`native/one/game_patches.h`, written by `patches/make_xml.py`) and only where the game still
@@ -174,7 +176,7 @@ This project is built on its contributors' work. Thank you:
 - **[@thenayr](https://github.com/thenayr)**: following the game's display buffers across re-registrations (#25),
   HUD boxes only while the minimap / compass is on screen (#27), and 13.60 without the backport (#26, in review).
 - **[@holdmysocks](https://github.com/holdmysocks)**: the runtime PSSR + fallback upscaler hooks (#73), behind the
-  menu's PSSR switch.
+  experimental keep-PSSR folder.
 - **[@idarius](https://github.com/idarius)**: the 13.60 firmware row for a PS5 Pro with the backport (#21), its
   13.60 test sessions, and frame generation with PSSR left on (#36, in review).
 - **[@ljk1291](https://github.com/ljk1291)**: LSFG with 10-bit (HDR) display buffers (#29, opt-in), and finding that
