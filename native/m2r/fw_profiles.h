@@ -64,6 +64,12 @@ static const struct fw_profile FW_PROFILES[] = {
      * timeouts or command-build failures. Short session, visual quality unconfirmed: tested stays 0.
      * Base-console builds require SF_POOL_BYTES=0 and the base PS5 GPU-memory game patch. */
     {0x04500000u, "4.50", 0, 0, 4, 12, 0},
+    /* Base PS5, 13.40 (raw 0x13400002, fwprobe 2026-11-30): game fingerprint PASS
+     * (f0dbef4206a1328c); PSSR stub already patched by the console's backport (31 c0 c3 33);
+     * RegisterBuffers2/SetFlip GOTs ok; 13.00's 0x800299610 is mapped but is not a memory function,
+     * so no fallback; the second allocator's GOT is already resolved at arm (0x800299610).
+     * Same recipe as 11.40/4.50. No full frame-gen session yet, so tested stays 0. */
+    {0x13400000u, "13.40", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 

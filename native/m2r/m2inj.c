@@ -380,6 +380,19 @@ int main(void) {
         if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
             out("...hooked pid %d, waiting for its registration (%ds)\n", hooked, (i + 1) * POLL_MS / 1000);
     }
+    /* seen_calls is bumped at the TOP of the hook; the buffer allocation and the combined registration happen
+     * afterwards on the game's thread. The first poll can catch it mid-flight (alloc fields still zero, count 0),
+     * so wait for the hook to finish before reading the result. */
+    for (int i = 0; i < 15000 / POLL_MS; i++) {
+        rd(hooked, data, &s, sizeof(s));
+        if (s.seen_calls > 0 && s.alloc_done && (s.expanded || s.expand_count > 0))
+            break;
+        if (!proc_alive(hooked))
+            break;
+        sleep_ms(POLL_MS);
+        if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
+            out("...hooked pid %d, waiting for the registration to finish (%ds)\n", hooked, (i + 1) * POLL_MS / 1000);
+    }
     rd(hooked, data, &s, sizeof(s));
     out("seen_calls %lu\n", (unsigned long)s.seen_calls);
     if (s.seen_calls == 0) {
