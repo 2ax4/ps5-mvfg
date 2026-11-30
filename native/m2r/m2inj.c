@@ -351,7 +351,8 @@ int main(void) {
 #endif
         const int t = pid > 0 ? try_install(pid, &data) : 0;
         if (t < 0) {
-            out("this game is not the build these addresses were made for: nothing written\nm2inj: done\n");
+            out("the game's code cave is not empty (a module is already resident): nothing written. Close the game and "
+                "send this again.\nm2inj: done\n");
             return 2;
         }
         if (t > 0)

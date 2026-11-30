@@ -67,21 +67,28 @@ int one_verify_game(int pid, uintptr_t base) {
     const int fp_ok = h == FP_HASH && mismatch == 0;
     out("game check: code fingerprint %016lx (expected %016lx), %d region(s) differ, code cave %s\n",
         (unsigned long)h, (unsigned long)FP_HASH, mismatch, cave_ok ? "empty" : "NOT EMPTY");
-#if ONE_DIAG
+    /* The fingerprint is a REPORT now, not a gate (2026-11-30): a backport patches bytes in place, so every address we
+     * write stays valid while the fingerprints differ. What must hold is (a) the code cave is empty (no module already
+     * resident) and (b) every individual write site still has its expected original bytes - m2inj's stub/GOT checks,
+     * m3b3c's SetFlip check, mvview's apply-original and the world-wait stub all refuse on their own. Anything at a
+     * site we do not recognise is skipped, so a foreign build gets "nothing done", not a half-patched game. */
     if (!cave_ok) {
-        out("game check: a module is already resident (cave not empty) -> refusing even in diagnostic mode\n");
+        out("game check: a module is already resident (code cave not empty) -> refusing\n");
         return 0;
     }
+#if !ONE_DIAG
     if (!fp_ok)
-        out("game check: DIAGNOSTIC BUILD - the code differs from the build this was made for, but continuing anyway.\n"
-            "  The per-site guards still protect each write; the game may still crash on an unvalidated build.\n");
+        out("game check: a different build or backport (the fingerprint differs). Continuing: every write is checked\n"
+            "  against its own original bytes first; unrecognised sites are skipped.\n");
     else
         out("game check: the build this was made for\n");
     return 1;
 #else
-    const int ok = fp_ok && cave_ok;
-    out("game check: %s\n", ok ? "the build this was made for" : "A DIFFERENT BUILD: not touching it");
-    return ok;
+    if (!fp_ok)
+        out("game check: DIAGNOSTIC BUILD - the code differs, continuing anyway (per-site guards still apply).\n");
+    else
+        out("game check: the build this was made for\n");
+    return 1;
 #endif
 }
 

@@ -35,6 +35,11 @@ Built and tested against one title so far (PPSA38500). Moving to another game me
 
 Not tied to the game: the Vulkan driver (`driver/`), the Lossless Scaling port, the frame pacing and the presentation loop.
 
+**The code fingerprint is a report, not a gate** (2026-11-30). A different build or backport logs which regions differ and
+then continues: every write site is verified against its own original bytes and skipped when they do not match, and the
+code cave must still be empty. Backports (PSSR on/off, patched eboots baked into a PKG) therefore run without
+regenerating `fingerprint.h`; a genuinely different game build writes nothing, because no site matches.
+
 ## What is tied to the firmware
 
 Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_profiles.h`, picked at startup from

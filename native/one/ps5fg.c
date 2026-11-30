@@ -481,8 +481,8 @@ int main(void) {
         return 1;
     }
     if (m2 == 2) {
-        out("This is not the game build this was made for (see the game check above): nothing was written into the "
-            "game. It needs the PPSA38500 build with the same backport.\nps5-fg: done\n");
+        out("The game's code cave is not empty (a module is already resident): nothing was written. Close the game and\n"
+            "send this again after a fresh launch.\nps5-fg: done\n");
         return 1;
     }
     if (m2 != 0) {
