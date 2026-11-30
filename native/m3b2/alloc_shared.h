@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define A_MAGIC UINT64_C(0x6132334d36415447)
+#define A_MAGIC UINT64_C(0x6132334d46355350) /* "PS5FM32a" */
 #define A_PLACEHOLDER UINT64_C(0x5a5a4132425a5a5a)
 
 struct alloc_shared {

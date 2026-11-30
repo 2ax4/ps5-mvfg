@@ -5,7 +5,7 @@
 #pragma once
 #include <stdint.h>
 
-#define ALLOCMON_MAGIC UINT64_C(0x6e6f6d4136544147)       /* "GAT6Amon" */
+#define ALLOCMON_MAGIC UINT64_C(0x6e6f6d4146355350)       /* "PS5FAmon" */
 #define ALLOCMON_PLACEHOLDER UINT64_C(0x5a5a4d41425a5a5a) /* movabs immediate the payload patches */
 #define ALLOCMON_ORIG_PLACEHOLDER UINT64_C(0x5a5a4f52495a5a5a) /* per-blob forward target */
 #define ALLOCMON_SRC_PLACEHOLDER UINT64_C(0x5a5a5349445a5a5a)  /* per-blob source id */
