@@ -10,7 +10,12 @@
  * unresolved and the SetFlip hook takes the memory late instead).
  *
  * The -D build knobs (NBUF, MOD_MEM_TYPE, REGHOOK_ALLOC) still override the row for diagnostic builds.
- * A firmware with no row is refused unless built with -DFW_ALLOW_UNKNOWN=1 (then FW_GENERIC is used).
+ * A firmware with no row runs with FW_GENERIC and is logged as untested (2026-11-30): every row has the same recipe
+ * (4 buffers, type 12, no early region) and the one per-firmware value, alloc2_fallback, is optional (0 is always
+ * safe). So the rows record what has been tried, they are not needed to run. Whether a console has room for the
+ * buffers depends on its free direct memory (console model, backport), not on the firmware, and a failed allocation
+ * leaves the game's own registration alone. -DFW_REFUSE_UNKNOWN=1 restores the old refusal. A version that cannot be
+ * read (0) is always refused.
  */
 #pragma once
 #include <stdint.h>
@@ -67,16 +72,19 @@ static const struct fw_profile FW_PROFILES[] = {
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 
-/* NULL = no row for this firmware (and FW_ALLOW_UNKNOWN is off) */
+/* the firmware's row; &FW_GENERIC for a firmware with no row (untested); NULL = the version could not be read, or no
+ * row in a FW_REFUSE_UNKNOWN build */
 static inline const struct fw_profile *fw_profile_for(uint32_t raw_fw) {
     const uint32_t fw = raw_fw & 0xffff0000u;
+    if (!fw)
+        return 0;
     for (unsigned i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++)
         if (FW_PROFILES[i].fw == fw)
             return &FW_PROFILES[i];
-#if defined(FW_ALLOW_UNKNOWN) && FW_ALLOW_UNKNOWN
-    return &FW_GENERIC;
-#else
+#if defined(FW_REFUSE_UNKNOWN) && FW_REFUSE_UNKNOWN
     return 0;
+#else
+    return &FW_GENERIC;
 #endif
 }
 

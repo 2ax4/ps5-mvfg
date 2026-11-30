@@ -469,14 +469,20 @@ int main(void) {
         out("armed by the auto-launcher: launch the game whenever you like\n");
     }
     const int m2 = m2inj_main();
-    if (m2 == 3) { /* m2inj: no row for this firmware in fw_profiles.h */
+    if (m2 == 3) { /* m2inj: no profile - the firmware version could not be read (or a FW_REFUSE_UNKNOWN build) */
         const uint32_t fw = kernel_get_fw_version();
-        out("This firmware (%#x) is not supported yet: frame generation needs a memory recipe per firmware, and this "
-            "build has none for it. Nothing was written into the game. To help add it, run fwprobe.elf twice and post "
-            "both /data/ps5-fwprobe-*.txt files (README, \"To add one\").\nps5-fg: done\n", fw);
         char msg[160];
-        snprintf(msg, sizeof(msg), "Frame generation: firmware %x.%02x is not supported yet.\nNothing was changed.",
-                 (fw >> 24) & 0xff, (fw >> 16) & 0xff);
+        if (!(fw & 0xffff0000u)) {
+            out("The firmware version could not be read (%#x), so nothing was written into the game. Please report it "
+                "with this file.\nps5-fg: done\n", fw);
+            snprintf(msg, sizeof(msg), "Frame generation: the firmware version could not be read.\nNothing was changed.");
+        } else {
+            out("This build refuses untested firmware (%#x has no row in fw_profiles.h). Nothing was written into the "
+                "game. To help add it, run fwprobe.elf twice and post both /data/ps5-fwprobe-*.txt files (README, \"To "
+                "add one\").\nps5-fg: done\n", fw);
+            snprintf(msg, sizeof(msg), "Frame generation: firmware %x.%02x is not supported by this build.\nNothing was "
+                     "changed.", (fw >> 24) & 0xff, (fw >> 16) & 0xff);
+        }
         notify(msg);
         return 1;
     }

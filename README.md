@@ -42,8 +42,14 @@ regenerating `fingerprint.h`; a genuinely different game build writes nothing, b
 
 ## What is tied to the firmware
 
-Only the launch hook's memory recipe, one row per firmware in `native/m2r/fw_profiles.h`, picked at startup from
-`kernel_get_fw_version()`. A firmware without a row is refused before anything is written.
+Nothing that needs a row to run. `native/m2r/fw_profiles.h` has one row per firmware someone has tried, picked at
+startup from `kernel_get_fw_version()`. Every row has the same memory recipe (4 extra display buffers, memory type 12),
+and the one per-firmware value, an allocator fallback address, is optional. A firmware without a row therefore runs
+with that generic recipe and the loader log says it is untested. What decides whether a console has room is its free memory
+(console model and backport), not the firmware. Short of memory, either our buffers cannot be allocated (then none
+are added, the game's own display registration goes through unchanged and frame generation does not start), or they
+fit and the game's own large GPU block no longer does, so the game stops at start-up: the base PS5 case, fixed by the
+"GPU memory -1 GiB" patch below.
 
 | Firmware | Status |
 |---|---|

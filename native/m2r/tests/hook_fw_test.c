@@ -5,7 +5,8 @@
  * and the working tree's (new_*) - with sp() pointed at g_shared instead of the patched movabs immediate.
  *
  * Checks:
- *   1. fw_profile_for: the rows, the version mask, unknown firmware refused.
+ *   1. fw_profile_for: the rows, the version mask, unknown firmware -> FW_GENERIC, an unreadable version refused;
+ *      every row shares FW_GENERIC's recipe.
  *   2. fw_alloc2_at_arm with the 13.00 row == the original m2inj expression for every value the original handled.
  *   3. 13.00 scenarios: old and new reghook leave the same shared struct and make the same calls, byte for byte.
  *   4. 11.60 scenarios: the 13.00 library address is never called; hook2 is installed only from a resolved slot.
@@ -52,8 +53,13 @@ static void logf_(const char *fmt, ...) {
 }
 static int64_t g_next_phys;
 static uint64_t g_next_virt;
+static int g_alloc_calls, g_alloc_fail_at = -1; /* scenario 7: this allocation (0-based) fails, as with no free memory */
 static int32_t f_alloc(int64_t a, int64_t b, uint64_t len, uint64_t al, int32_t type, int64_t *phys) {
     logf_("alloc %lx %lx %lx %lx %d\n", (long)a, (long)b, (unsigned long)len, (unsigned long)al, type);
+    if (g_alloc_calls++ == g_alloc_fail_at) {
+        *phys = 0;
+        return (int32_t)0x80020023u; /* the "no direct memory" code seen on the console */
+    }
     *phys = g_next_phys;
     g_next_phys += (int64_t)len;
     return 0;
@@ -110,6 +116,8 @@ static void arm(uint64_t fn_alloc2, uint64_t got_val, uint32_t mod_mem_type) {
     g_log[0] = 0;
     g_next_phys = 0x100000000;
     g_next_virt = 0x9000000000;
+    g_alloc_calls = 0;
+    g_alloc_fail_at = -1;
     g_got2 = got_val;
     struct reg_shared *s = g_shared;
     s->magic = REG_MAGIC;
@@ -210,8 +218,18 @@ int main(void) {
     CHECK(fw_profile_for(0x13000012u) == &FW_PROFILES[0], "13.00 with a low-word revision");
     CHECK(fw_profile_for(0x11600000u) == &FW_PROFILES[1], "11.60 row");
     CHECK(fw_profile_for(0x11600005u) == &FW_PROFILES[1], "11.60 with a low-word revision");
-    CHECK(fw_profile_for(0x12000000u) == 0, "12.00 must be refused (no row)");
+    CHECK(fw_profile_for(0x12000000u) == &FW_GENERIC, "12.00 (no row) runs with the generic recipe");
+    CHECK(fw_profile_for(0x11200005u) == &FW_GENERIC, "11.20 (no row, low-word revision) runs with the generic recipe");
     CHECK(fw_profile_for(0) == 0, "0 (version unreadable) must be refused");
+    CHECK(fw_profile_for(0x0000ffffu) == 0, "a version with only the low word set must be refused");
+    CHECK(FW_GENERIC.alloc2_fallback == 0 && FW_GENERIC.nbuf == 4 && FW_GENERIC.mod_mem_type == 12 &&
+              FW_GENERIC.want_mod_region == 0,
+          "the generic recipe: no fallback address, 4 buffers, type 12, no early region");
+    for (unsigned i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++)
+        CHECK(FW_PROFILES[i].nbuf == FW_GENERIC.nbuf && FW_PROFILES[i].mod_mem_type == FW_GENERIC.mod_mem_type &&
+                  FW_PROFILES[i].want_mod_region == FW_GENERIC.want_mod_region,
+              "every row shares the generic recipe (only alloc2_fallback may differ) - else unknown firmware is not "
+              "covered by what the rows proved");
     CHECK(FW_PROFILES[0].alloc2_fallback == UINT64_C(0x800299610) && FW_PROFILES[0].nbuf == 4 &&
               FW_PROFILES[0].mod_mem_type == 12 && FW_PROFILES[0].want_mod_region == 0,
           "13.00 row must hold the original constants (0x800299610, NBUF 4, type 12, no early region)");
@@ -315,6 +333,25 @@ int main(void) {
                (unsigned long)g_shared->h2_n, (unsigned long)g_shared->h2_seq);
         CHECK(!new_over, "the new hook2 must not write past reg_shared's page");
         CHECK(g_shared->h2_seq == 70, "every call must still be counted");
+    }
+
+    printf("7. one of our buffers cannot be allocated (an untested firmware or console with less free memory)\n");
+    {
+        arm(lib13, lib13, 12);
+        g_alloc_fail_at = 2; /* the third of our four */
+        new_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        CHECK(strstr(g_log, "count2") && !strstr(g_log, "count6"),
+              "the game's own registration (count 2) must go through, with none of ours:\n%s", g_log);
+        CHECK(g_shared->expanded == 0 && g_shared->want_expand == 0 && g_shared->final_count == 0,
+              "nothing may be marked as ours: expanded %lu want_expand %lu final %lu",
+              (unsigned long)g_shared->expanded, (unsigned long)g_shared->want_expand,
+              (unsigned long)g_shared->final_count);
+        new_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        int allocs = 0;
+        for (const char *q = g_log; *q; q = strchr(q, '\n') ? strchr(q, '\n') + 1 : q + strlen(q))
+            allocs += !strncmp(q, "alloc ", 6);
+        CHECK(allocs == 3, "allocation must stop at the failed one and not be retried later (%d allocations)", allocs);
+        printf("  new: the game registers its own 2 buffers, ours are not appended, no further allocation\n");
     }
 
     printf(fails ? "\nFAILED: %d check(s)\n" : "\nall checks passed\n", fails);

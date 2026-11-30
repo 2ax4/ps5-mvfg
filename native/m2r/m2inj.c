@@ -323,14 +323,22 @@ int main(void) {
     raise_rights();
     const uint32_t fw = kernel_get_fw_version();
     g_fw = fw_profile_for(fw);
+    char list[160] = ""; /* the rows this build has, from the table itself */
+    for (size_t i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++)
+        snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%s", i ? ", " : "", FW_PROFILES[i].name);
     if (!g_fw) {
-        char list[160] = ""; /* the rows this build has, from the table itself */
-        for (size_t i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++)
-            snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%s", i ? ", " : "", FW_PROFILES[i].name);
-        out("firmware %#x has no profile in fw_profiles.h (supported: %s): nothing done\nm2inj: done\n", fw, list);
+        /* "has no profile in fw_profiles.h" is the auto-launcher's stop marker: keep it in this line */
+        out("firmware %#x has no profile in fw_profiles.h (%s; rows: %s): nothing done\nm2inj: done\n", fw,
+            (fw & 0xffff0000u) ? "this build refuses untested firmware" : "the firmware version could not be read",
+            list);
         return 3; /* M2INJ_NO_PROFILE: the one payload explains it */
     }
-    out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
+    if (g_fw == &FW_GENERIC)
+        out("firmware %#x: no row in fw_profiles.h (rows: %s) - UNTESTED firmware, trying the generic recipe (the one "
+            "every row uses: %u buffers, memory type %u). Please report how it goes.\n",
+            fw, list, (unsigned)g_fw->nbuf, (unsigned)g_fw->mod_mem_type);
+    else
+        out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
     pid_t hooked = 0;
     uintptr_t data = 0;
     const int forever = m2inj_wait_launch_s < 0;
