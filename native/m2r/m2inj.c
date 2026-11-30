@@ -305,7 +305,7 @@ int main(void) {
     const uint32_t fw = kernel_get_fw_version();
     g_fw = fw_profile_for(fw);
     if (!g_fw) {
-        out("firmware %#x has no profile in fw_profiles.h (supported: 13.00, 11.60): nothing done\nm2inj: done\n", fw);
+        out("firmware %#x has no profile in fw_profiles.h (supported: 13.00, 13.60, 11.60, 11.40): nothing done\nm2inj: done\n", fw);
         return 1;
     }
     out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
