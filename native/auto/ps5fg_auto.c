@@ -226,6 +226,16 @@ static void take_auto_lock(void) {
             usleep(300000);
         }
         logf_("replaced the running launcher (pid %d)\n", (int)p);
+        /* a payload the old launcher armed carries the old build: with the game closed it is only waiting - end it, so
+         * this launcher arms its own (with the game running it may be loading: leave it) */
+        const pid_t armed = pid_in(ARMED_LOCK);
+        if (alive(armed) && find_game() <= 0) {
+            (void)kill(armed, SIGKILL);
+            usleep(300000);
+            (void)unlink(ARMED_LOCK);
+            (void)unlink(AUTOARM_FLAG);
+            logf_("stopped the payload the old launcher had armed (pid %d)\n", (int)armed);
+        }
     }
     (void)unlink(AUTO_STOP);
 }
