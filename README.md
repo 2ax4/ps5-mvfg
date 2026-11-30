@@ -94,3 +94,29 @@ It runs the original `reghook.c` (from the repo's first commit) and the current 
 requires the 13.00 behaviour to stay byte-identical.
 
 Not included: Lossless.dll (a paid app - each user needs their own copy), builds, frame captures, working notes.
+
+## Contributors
+
+This project is built on its contributors' work. Thank you:
+
+- **[@bsk193](https://github.com/bsk193)**: 11.60 support, the per-firmware profiles, the "PSSR off" patch, the
+  firmware probe, and re-registering our buffers on every registration (#4).
+- **[@dr00tb](https://github.com/dr00tb)**: mvfg HDR detection (#8), the reproducible local toolchain (#9), launch
+  diagnostics (#10), probe labels (#11), the scrub check (#12), and the PSSR-check research (#7).
+- **[@artjsalina5](https://github.com/artjsalina5)**: the base PS5 11.40 results and docs (#6), and the base-PS5
+  firmware row, GPU memory -1 GiB patch and built-in FPS counter (ported from #15).
+- **[@thenayr](https://github.com/thenayr)**: following the game's display buffers across re-registrations (#25),
+  HUD boxes only while the minimap / compass is on screen (#27), and 13.60 without the backport (#26, in review).
+- **[@idarius](https://github.com/idarius)**: the 13.60 firmware row for a PS5 Pro with the backport (#21) and its
+  13.60 test sessions.
+- **[@ljk1291](https://github.com/ljk1291)**: LSFG with 10-bit (HDR) display buffers (#29, opt-in), and finding that
+  `mvfg_spv.h` no longer matched `mvfg.comp` - the basis of the HDR packing fix.
+- **[@hadobedo](https://github.com/hadobedo)**: the Lossless.dll-free 40 -> 120 build, base PS5 on 4.51 / 6.02 / 8.00
+  and VI-Patch support (#19, in review), and showing that packed HDR output is the correct one.
+- **[@newHeath](https://github.com/newHeath)**: mvfg disocclusion and shadow tuning, the live near plane and render
+  size, and the Zen 2 copy (#22, being evaluated).
+- **[@XarquiZ](https://github.com/XarquiZ)**: base PS5 and 13.60 MVFG-only work and the early patcher (#24, in
+  review).
+- **[@emrankha97](https://github.com/emrankha97)**: PS5 Pro 13.60 backport support and the PSSR mode (#33, in
+  review).
+- **[@Dreh42](https://github.com/Dreh42)**: the base PS5 13.60 backport fingerprint and memory findings (#5).
