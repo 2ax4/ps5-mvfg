@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.4"
+#define MD_VERSION "V0.5 TEST"
 #endif
 
 /* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc) ---- */
