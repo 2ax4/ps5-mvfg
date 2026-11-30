@@ -58,8 +58,21 @@ int one_patch_game(int pid) {
         if (!want[i] && base_ps5 && strcmp(GP_PATCHES[i].id, "gpumem") == 0) {
             want[i] = 1;
             if (!said)
-                out("game patches: base PS5 (direct memory %lld MiB): \"%s\" applied automatically - the game cannot "
+                out("game patches: base PS5 (direct memory %lld MiB): \"%s\" switched on automatically - the game cannot "
                     "start with frame generation without it\n", (long long)dms_mib, GP_PATCHES[i].name);
+        }
+        /* PSSR off, always (unless /data/ps5-fg-keep-pssr): frame generation reads its motion vectors from the non-PSSR
+         * upscaler, the world wait counts that upscaler's calls, and with PSSR live a Pro has ~1 GiB less free after the
+         * game's GPU block (a tester's 13.00 Pro with the stock code: 24 MiB left, our module's memory failed, black
+         * screen). A copy that already has it (a backport, the PS Patch System) is left as it is. */
+        if (!want[i] && strcmp(GP_PATCHES[i].id, "pssr-off") == 0) {
+            struct stat ks;
+            if (stat("/data/ps5-fg-keep-pssr", &ks) != 0) {
+                want[i] = 1;
+                if (!said)
+                    out("game patches: \"%s\" switched on automatically (frame generation needs the non-PSSR upscaler; "
+                        "/data/ps5-fg-keep-pssr turns this off)\n", GP_PATCHES[i].name);
+            }
         }
         n += want[i];
     }

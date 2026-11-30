@@ -79,10 +79,11 @@ the unmodified game, one generated frame per real one. The frozen `VARIANT=60` p
 still flashes green in HDR. Set HDR before launching the game: switching it in-game pauses frame generation (the
 game's own frames are shown) until it is switched back.
 
-**11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
-the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in
-`patches/PPSA38500.xml`, or `native/patch/pssroff.elf` (build: `bash native/patch/build.sh`): send it once before
-starting the game. It stays running and patches every launch, like the VI-Patch payload. Both write `31 c0 c3` at
+**Copies that keep PSSR** (11.60 backports, the game's own files on 13.xx: the game uses PSSR's upscaler instead of
+the fallback the frame generation reads, and on a Pro PSSR also takes about 1 GiB of the memory the frame generation
+needs): the payload applies **"PSSR off"** by itself at every launch (`/data/ps5-fg-keep-pssr` turns that off, for
+experiments). Without the payload: the PS Patch System entry in `patches/PPSA38500.xml`, or `native/patch/pssroff.elf`
+(build: `bash native/patch/build.sh`), sent once before starting the game. All of them write `31 c0 c3` at
 `eboot+0x8f67550`, which is what the 13.00 backport writes.
 
 **Motion blur off** (optional, any console): the **"Motion blur off (cleaner generated frames)"** entry in
