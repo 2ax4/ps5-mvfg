@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 
@@ -143,6 +144,40 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     return -1;
 }
 
+#define GPUMEM_FLAG "/data/ps5-pssroff-gpumem"
+
+static const uint32_t VA_GPUMEM[10] = {
+    0x00c7a3e1u, 0x00c7a627u, 0x0148f3b7u, 0x064a230eu, 0x067a2cf2u,
+    0x08480de4u, 0x084811d7u, 0x085443a4u, 0x08b032ecu, 0x08b03968u,
+};
+static const uint8_t GPU_ORIG[8]  = {0x00, 0x00, 0xc0, 0x85, 0x01, 0x00, 0x00, 0x00};
+static const uint8_t GPU_PATCH[8] = {0x00, 0x00, 0xc0, 0x45, 0x01, 0x00, 0x00, 0x00};
+
+static int want_gpumem(void) {
+#if defined(BASEPS5) && BASEPS5
+    return 1;
+#else
+    struct stat st;
+    return stat(GPUMEM_FLAG, &st) == 0;
+#endif
+}
+
+static void patch_gpumem(pid_t pid, uintptr_t base) {
+    int ok = 0;
+    for (int i = 0; i < 10; i++) {
+        uint8_t cur[8];
+        if (rd(pid, base + VA_GPUMEM[i], cur, 8) != 0)
+            continue;
+        if (!memcmp(cur, GPU_PATCH, 8)) {
+            ok++;
+            continue;
+        }
+        if (!memcmp(cur, GPU_ORIG, 8) && wr(pid, base + VA_GPUMEM[i], GPU_PATCH, 8) == 0)
+            ok++;
+    }
+    out("pid %d: GPU memory -1 GiB patched %d/10 sites\n", (int)pid, ok);
+}
+
 /* 1 applied, 2 already patched, -1 not this build / could not write, 0 not readable yet */
 static int patch_once(pid_t pid, uintptr_t base) {
     uint8_t cur[16];
@@ -162,6 +197,8 @@ static int patch_once(pid_t pid, uintptr_t base) {
         for (int i = 0; i < 50 && proc_state(pid) != 1; i++)
             sleep_ms(2);
     const int r = wr(pid, base + VA_PSSR_STUB, PATCH, sizeof(PATCH));
+    if (r == 0 && want_gpumem())
+        patch_gpumem(pid, base);
     if (stopped)
         for (int i = 0; i < 10; i++) {
             kill(pid, SIGCONT);
