@@ -184,11 +184,13 @@ __attribute__((target("avx2"))) static void frame_copy(void *dst, const void *sr
     g_copies++;
 }
 
+#include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
+
 /* our buffer b, filled from src, flipped; true when VideoOut took it */
 static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int32_t mode, int64_t arg, int tries,
                  int32_t *rc_out)
 {
-    frame_copy((void *)(uintptr_t)g_our_bufs[b], src, (size_t)g_buf_bytes, gpu_src);
+    menu_frame_copy((void *)(uintptr_t)g_our_bufs[b], src, (size_t)g_buf_bytes, gpu_src); /* frame_copy (+ the menu) */
     const int32_t rc = flip_retry(handle, (int32_t)(g_our_start + b), mode, arg, tries);
     if (rc_out)
         *rc_out = rc;
@@ -266,6 +268,7 @@ static const char *fg_off_reason(void)
 static void poll_live_switches(void)
 {
     struct stat st;
+    menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
     uint32_t want = g_gens_auto;
     if (stat("/data/ps5-fg-gens0", &st) == 0)
         want = 0;
@@ -676,6 +679,7 @@ static void present_now(const present_job &j)
             stop_loop("a real flip into our buffers failed");
         }
     }
+    menu_status(g_real_flips, g_submit_ok);
     g_present_last_ns = TSC_NS(t0, tsc());
     g_copyout_ns += g_present_last_ns;
     g_present_jobs++;
@@ -1121,6 +1125,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
 static void *frame_worker(void *arg)
 {
     (void)arg;
+    menu_install(); /* hook the pad for the in-game menu (menu.inc) */
     uint64_t done = __atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE);
     g_worker_done = done;
     __atomic_store_n(&g_chain_gate, done, __ATOMIC_RELEASE);

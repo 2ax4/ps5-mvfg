@@ -504,6 +504,19 @@ dyn_done:
     s.fn_calloc = calloc_fn;
     s.fn_realloc = realloc_fn;
     s.fn_posix_memalign = posix_memalign_fn;
+    /* the stats overlay's sensors (optional: an unresolved one only shows "--") */
+    s.fn_cpu_temp = lib_sym(pid, kl, 3, "sceKernelGetCpuTemperature");
+    s.fn_soc_temp = lib_sym(pid, kl, 3, "sceKernelGetSocSensorTemperature");
+    s.fn_fan_duty = lib_sym(pid, kl, 3, "sceKernelGetCurrentFanDuty");
+    s.fn_cpu_usage = lib_sym(pid, kl, 3, "sceKernelGetCpuUsage");
+    s.fn_thread_name = lib_sym(pid, kl, 3, "sceKernelGetThreadName");
+    s.fn_soc_clock = lib_sym(pid, kl, 3, "sceKernelGetSocClock");
+    s.fn_soc_power = lib_sym(pid, kl, 3, "sceKernelGetSocPowerConsumption");
+    out("  stats sensors: cpu temp %#lx soc temp %#lx fan %#lx cpu usage %#lx thread name %#lx soc clock %#lx "
+        "soc power %#lx\n",
+        (unsigned long)s.fn_cpu_temp, (unsigned long)s.fn_soc_temp, (unsigned long)s.fn_fan_duty,
+        (unsigned long)s.fn_cpu_usage, (unsigned long)s.fn_thread_name, (unsigned long)s.fn_soc_clock,
+        (unsigned long)s.fn_soc_power);
     s.thread_entry_addr = cave + THREAD_ENTRY_OFF;
     s.alloc_size = total_size;
     s.entry_offset = entry_offset;
@@ -733,7 +746,9 @@ dyn_done:
                     soname[k] = 0;
                     /* the module records ".prx"; kernel_dynlib_handle wants ".sprx" */
                     const size_t sl = strlen(soname);
-                    if (sl >= 4 && strcmp(soname + sl - 4, ".prx") == 0)
+                    /* ".sprx" is one byte longer than ".prx": only rename when it still fits
+                     * (sl == 63 would write the NUL one byte past soname[64]) */
+                    if (sl >= 4 && sl + 1 < sizeof(soname) && strcmp(soname + sl - 4, ".prx") == 0)
                         strcpy(soname + sl - 4, ".sprx");
                 }
                 char nid[32];

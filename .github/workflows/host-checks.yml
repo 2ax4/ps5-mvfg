@@ -1,0 +1,31 @@
+name: host checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The reghook test compares the current code against the repo's first commit, so it needs full history.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Shell and Python syntax
+        run: |
+          while IFS= read -r f; do bash -n "$f"; done < <(git ls-files '*.sh')
+          git ls-files -z '*.py' | xargs -0 python3 -m compileall -q
+
+      # Needs no PS5 SDK or shader compiler: it compares the stored source hashes with the .comp files.
+      - name: Shader headers match their sources
+        run: bash native/m3b3/check_spv_headers.sh
+
+      - name: Firmware and reghook host test
+        run: bash native/m2r/tests/run_hook_fw_test.sh

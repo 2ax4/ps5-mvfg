@@ -13,6 +13,7 @@
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
  * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
  */
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -22,6 +23,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 
@@ -33,6 +35,7 @@
 #include "alloc_shared.h"
 
 int m2inj_main(void);
+extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
 
 #define TITLE_ID "PPSA38500"
@@ -46,6 +49,11 @@ int m3b3c_main(void);
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
 #define LOG_PATH "/data/ps5-fg-loader.txt"
+/* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
+ * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
+ * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
+#define AUTOARM_FLAG "/data/ps5-fg-autoarm"
+#define ARMED_LOCK "/data/ps5-fg-armed.pid"
 #ifndef ONE_60
 #define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
 #endif
@@ -57,6 +65,9 @@ int m3b3c_main(void);
 #ifndef ONE_CONTROL
 #define ONE_CONTROL 0 /* build.sh CONTROL=1: the launch hook with no buffers and no memory of ours, no module */
 #endif
+#ifndef ONE_DIAG
+#define ONE_DIAG 0 /* build.sh DIAG=1: a fingerprint mismatch is a warning, not a stop */
+#endif
 #if ONE_60
 #define ONE_NAME_V "30->60, Lossless Scaling (the module of m3b3c.elf 9ee710a7)"
 #else
@@ -67,7 +78,7 @@ int m3b3c_main(void);
 #else
 #define ONE_NAME_T ONE_NAME_V
 #endif
-#ifdef ONE_DIAG
+#if ONE_DIAG
 #define ONE_NAME ONE_NAME_T ", DIAGNOSTIC (version check is a warning)"
 #else
 #define ONE_NAME ONE_NAME_T
@@ -216,7 +227,12 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
     g_reg_seen = rs.seen_calls;
 }
 
+#include "locks.inc" /* the lock files, with the owner's start time (shared with the auto-launcher) */
 #include "checks.inc"
+#include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
+#if !ONE_60 && !ONE_CONTROL
+#include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
+#endif
 
 #if !ONE_60 && !ONE_CONTROL
 #include "inputs_report.inc"
@@ -264,7 +280,10 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
         return 0;
     }
     uint8_t gap[STUB_LEN];
-    rd(pid, stub, gap, sizeof(gap));
+    if (rd(pid, stub, gap, sizeof(gap)) != 0) {
+        out("could not read the cave gap at %#lx: stopping\n", (unsigned long)stub);
+        return 0;
+    }
     for (size_t i = 1; i < sizeof(gap); i++)
         if (gap[i] != gap[0]) {
             out("the cave gap at %#lx is not empty padding: stopping\n", (unsigned long)stub);
@@ -331,6 +350,75 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
     return world;
 }
 
+static pid_t armed_lock_pid(void) {
+    char b[16] = {0};
+    const int fd = open(ARMED_LOCK, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    (void)!read(fd, b, sizeof(b) - 1);
+    close(fd);
+    return (pid_t)atoi(b);
+}
+static void drop_armed_lock(void) {
+    if (armed_lock_pid() == getpid())
+        (void)unlink(ARMED_LOCK);
+}
+/* 1 = this payload is the armed one; 0 = another live payload already waits for the launch (locks.inc: a lock left
+ * from before a console restart names no owner, even when its pid is in use again) */
+static int take_armed_lock(pid_t *other) {
+    const pid_t p = lock_owner(ARMED_LOCK, NULL);
+    if (p > 0 && p != getpid()) {
+        *other = p;
+        return 0;
+    }
+    lock_write(ARMED_LOCK);
+    atexit(drop_armed_lock);
+    return 1;
+}
+
+/* The module's stats overlay needs readings the game process may not take (sensors.inc). The auto-launcher samples them
+ * when it runs; sent on its own, this payload stays while the game runs and samples them itself - no longer the armed
+ * payload (the lock is dropped, so a later send or the launcher arms the next launch as usual). */
+#if !ONE_60 && !ONE_CONTROL
+static pid_t g_sensors_pid;
+static pthread_t g_sensors_th;
+static int g_sensors_on;
+static void *sensors_loop(void *arg) {
+    (void)arg;
+    int logged = 0;
+    while (lock_proc_start(g_sensors_pid) >= 0) { /* the game runs (locks.inc: no shared buffer, unlike proc_stopped) */
+        sleep_ms(1000);
+        if (!sensors_wanted() || sensors_launcher_running()) {
+            sensors_reset();
+            continue;
+        }
+        char diag[384];
+        sensors_sample(diag, sizeof(diag));
+        if (logged++ == 2) /* once, with the CPU use known */
+            out("sensors: %s", diag);
+    }
+    out("stats overlay: the game closed - the sensor readings stop\n");
+    return NULL;
+}
+/* right after a good module load, so the overlay has its readings from the start (a thread: the registration watch
+ * below goes on meanwhile) */
+static void sensors_start(pid_t pid) {
+    if (sensors_launcher_running())
+        return;
+    drop_armed_lock();
+    sensors_resolve();
+    g_sensors_pid = pid;
+    g_sensors_on = pthread_create(&g_sensors_th, NULL, sensors_loop, NULL) == 0;
+    out("stats overlay: no auto-launcher running - this payload %s the sensors while the game runs\n",
+        g_sensors_on ? "stays and reads" : "could not start a thread to read");
+}
+/* then this payload stays until the game closes */
+static void sensors_finish(void) {
+    if (g_sensors_on)
+        pthread_join(g_sensors_th, NULL);
+}
+#endif
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
@@ -346,6 +434,15 @@ int main(void) {
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
         return 1;
+    }
+    pid_t other = 0;
+    if (!take_armed_lock(&other)) {
+        out("another ps5-fg payload (pid %d) is already waiting for the launch: nothing done\nps5-fg: done\n", (int)other);
+        return 1;
+    }
+    if (unlink(AUTOARM_FLAG) == 0) {
+        m2inj_wait_launch_s = -1;
+        out("armed by the auto-launcher: launch the game whenever you like\n");
     }
     const int m2 = m2inj_main();
     if (m2 == 2) {
@@ -391,6 +488,10 @@ int main(void) {
     watch_registrations(pid, base, "before the module load");
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
+#if !ONE_60 /* the 30->60 module has no overlay */
+    if (r == 0)
+        sensors_start(pid);
+#endif
 #if !ONE_60 /* the 30->60 module has no apply hook to publish the inputs */
     if (r == 0)
         report_inputs(pid, base);
@@ -407,6 +508,9 @@ int main(void) {
                 (unsigned long)rs.seen_calls, (unsigned long)rs.expand_count, (long)rs.expand_rc);
     }
     out("module loader returned %d\nps5-fg: done\n", r);
+#if !ONE_60
+    sensors_finish();
+#endif
     return r;
 #endif
 }

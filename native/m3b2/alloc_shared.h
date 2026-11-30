@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define A_MAGIC UINT64_C(0x6132334d36415447)
+#define A_MAGIC UINT64_C(0x6132334d46355350) /* "PS5FM32a" */
 #define A_PLACEHOLDER UINT64_C(0x5a5a4132425a5a5a)
 
 struct alloc_shared {
@@ -79,4 +79,14 @@ struct alloc_shared {
     uint64_t first_avail_size;
     uint64_t first_avail_phys;
     uint64_t first_probe_done;
+    /* the stats overlay (m3b3/menu.inc): sensor functions the loader resolves by name in the game's libkernel
+     * (0 = not exported there - that value shows "--"; importing them directly would abort the module load).
+     * Their use follows PrefBar (X1NONs/PrefBar, GPL-3.0). Appended: every field above keeps its offset. */
+    uint64_t fn_cpu_temp;    /* int sceKernelGetCpuTemperature(int *celsius) */
+    uint64_t fn_soc_temp;    /* int sceKernelGetSocSensorTemperature(int sensor, int *celsius) - sensor 0 */
+    uint64_t fn_fan_duty;    /* int sceKernelGetCurrentFanDuty(uint16_t *duty_q10, uint64_t *chassis) */
+    uint64_t fn_cpu_usage;   /* int sceKernelGetCpuUsage(struct { int32 lo; uint32 tid; ts user, sys; } *, int32 *n) */
+    uint64_t fn_thread_name; /* int sceKernelGetThreadName(uint32_t tid, char *name) */
+    uint64_t fn_soc_clock;   /* int sceKernelGetSocClock(uint32_t domains[32]) - [20] = GPU MHz */
+    uint64_t fn_soc_power;   /* int sceKernelGetSocPowerConsumption(uint32_t raw[28]) - mW in raw[lane * 3] */
 };

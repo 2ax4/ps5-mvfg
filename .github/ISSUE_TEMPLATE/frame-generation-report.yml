@@ -1,0 +1,70 @@
+name: Frame generation test report
+description: Report visual artifacts, uneven motion, or measured FPS.
+title: "[Frame generation]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search for an existing report first. If the same issue is already open, add new evidence there.
+        Test reports with and without visible issues are both useful.
+
+  - type: input
+    id: setup
+    attributes:
+      label: Console, firmware and game version
+      placeholder: "PS5 Pro, firmware 13.00, PPSA38500 01.002.001"
+    validations:
+      required: true
+
+  - type: input
+    id: build
+    attributes:
+      label: Build and frame generation mode
+      description: Give the release tag or commit, the asset filename, and the mode selected.
+      placeholder: "v0.2, mvfg120.elf, MVFG"
+    validations:
+      required: true
+
+  - type: input
+    id: display
+    attributes:
+      label: Signal and image settings
+      description: Give the actual signal seen by the display, plus HDR, VRR and internal render scale if known.
+      placeholder: "4K at 120 Hz, HDR on, VRR off, 60% internal scale"
+    validations:
+      required: true
+
+  - type: textarea
+    id: comparison
+    attributes:
+      label: Scene and comparison
+      description: |
+        Describe the location or camera motion and where on screen the effect appears. If possible, repeat
+        the same route with frame generation off and on, keeping the other settings the same. Say what
+        changed, or say if you could only try one mode. Include the duration of each run.
+      placeholder: "Example: 60 seconds on the same street, turning the camera past a car. The trail behind the car appears only with frame generation on."
+    validations:
+      required: true
+
+  - type: textarea
+    id: measurements
+    attributes:
+      label: FPS readings and their sources
+      description: |
+        If measured, list game FPS, generated FPS and display FPS separately, with the source for each.
+        The game's FPS counter measures game frames. Module telemetry can report game and generated
+        rates. Keep their sum separate from an independently measured display rate. A 120 Hz signal
+        alone does not establish 120 FPS. Leave unmeasured values blank.
+      placeholder: |
+        Game FPS (source):
+        Generated FPS (source):
+        Display FPS (source):
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Clips, screenshots or relevant log excerpts
+      description: |
+        If the issue appears at a specific moment, give a timestamp and say whether the footage came from
+        the console recorder or an external capture. Remove IP addresses, account names and other private
+        data before sharing. Short excerpts are enough.
