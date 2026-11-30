@@ -72,17 +72,13 @@ static bool flag_on(const char *name)
 {
     char p[64];
     snprintf(p, sizeof(p), "/data/ps5-fg-%s", name);
-    struct stat st;
-    return stat(p, &st) == 0;
+    return sw_on(p); /* loop_label_inline.inc's switch cache: the worker never waits on /data */
 }
 static void flag_set(const char *name, bool on)
 {
     char p[64];
     snprintf(p, sizeof(p), "/data/ps5-fg-%s", name);
-    if (on)
-        (void)mkdir(p, 0777);
-    else if (rmdir(p) != 0)
-        (void)unlink(p); /* a file switch */
+    sw_set(p, on); /* at once in the cache; the housekeeping thread writes it */
 }
 
 /* ---- page 2, the players' own XML patches. The payload lists every entry it found at launch in

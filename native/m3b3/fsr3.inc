@@ -621,8 +621,7 @@ static bool fsr3_active(void)
 }
 static void fsr3_poll(void)
 {
-    struct stat st;
-    const bool flag = stat("/data/ps5-fg-fsr3", &st) == 0;
+    const bool flag = sw_on("/data/ps5-fg-fsr3");
     if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE)
     {
         g_fsr3_tried = true;
@@ -635,21 +634,21 @@ static void fsr3_poll(void)
     /* the diagnostic switches only while FSR3 can run: three stat() calls less per poll for everyone else */
     if (g_fsr3_ready && flag)
     {
-        const bool noof = stat("/data/ps5-fg-fsr3-noof", &st) == 0;
+        const bool noof = sw_on("/data/ps5-fg-fsr3-noof");
         if (noof != g_fsr3_noof)
         {
             g_fsr3_noof = noof;
             flog("/data/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
                  noof ? "OFF (FI resolve only)" : "ON");
         }
-        const bool allb = stat("/data/ps5-fg-fsr3-allbarriers", &st) == 0;
+        const bool allb = sw_on("/data/ps5-fg-fsr3-allbarriers");
         if (allb != g_fsr3_allbarriers)
         {
             g_fsr3_allbarriers = allb;
             flog("/data/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
                  allb ? "OFF (barrier after every dispatch)" : "ON (grouped dispatches)");
         }
-        const bool dbg = stat("/data/ps5-fg-fsr3-dbg", &st) == 0;
+        const bool dbg = sw_on("/data/ps5-fg-fsr3-dbg");
         if (dbg != g_fsr3_dbg)
         {
             g_fsr3_dbg = dbg;

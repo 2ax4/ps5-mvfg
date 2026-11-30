@@ -174,15 +174,14 @@ static bool lsfg_hdr_prepare(uint32_t gens, uint32_t target)
     const uint64_t now = tsc();
     if (now >= g_lh_next_poll)
     {
-        struct stat st;
-        const bool rc = stat(LH_RAWCHECK_FLAG, &st) == 0;
+        const bool rc = sw_on(LH_RAWCHECK_FLAG);
         if (rc != g_lh_rawcheck)
         {
             g_lh_rawcheck = rc;
             flog(LH_LOG, "live: LSFG raw-view self-test %s\n",
                  rc ? "ON (" LH_RAWCHECK_FLAG ": ps5vk's own 8_8_8_8 words, installed by the module)" : "off");
         }
-        g_lh_forced = stat("/data/ps5-fg-hdr", &st) == 0 || stat("/data/ps5-fg-sdr", &st) == 0;
+        g_lh_forced = sw_on("/data/ps5-fg-hdr") || sw_on("/data/ps5-fg-sdr");
         g_lh_next_poll = now + NS_TO_TSC(500000000ull);
     }
 #if G6_FSR3
