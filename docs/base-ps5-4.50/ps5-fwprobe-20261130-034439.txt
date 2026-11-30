@@ -1,0 +1,37 @@
+fwprobe: read-only firmware probe for the game frame generation (writes nothing into the game)
+[1] firmware: kernel_get_fw_version 0x04500005 (masked 0x04500000) -> fw_profiles.h row: NONE (the payload would refuse this firmware)
+close the game if it is open, then launch it now (waiting up to 300 s)...
+game pid 94, eboot base 0x400000; RegisterBuffers2 linked 224 ms after the process appeared (= m2inj's arm moment)
+[2] game check (the one payload's, before it writes anything):
+  code fingerprint f0dbef4206a1328c (expected f0dbef4206a1328c), code cave empty
+  -> PASS: this is the build the addresses are for
+  PSSR check: patched (first bytes 31 c0 c3 33), as the 13.00 backport does
+  RegisterBuffers2 stub -> its GOT: ok; SetFlip stub -> its GOT: ok
+[4] memory functions in the game process:
+  sceKernelAllocateDirectMemory        0x000800017d60 libkernel.sprx
+  sceKernelAllocateMainDirectMemory    0x000800017ec0 libkernel.sprx
+  sceKernelMapDirectMemory             0x0008000182c0 libkernel.sprx
+  sceKernelGetDirectMemorySize         0x000800017780 libkernel.sprx
+  sceKernelAvailableDirectMemorySize   0x000800019610 libkernel.sprx
+  mmap                                 0x000800012970 libkernel.sprx
+  mprotect                             0x000800000840 libkernel.sprx
+[5] m2inj's required functions (AllocateDirectMemory + MapDirectMemory): both resolve
+  13.00's fallback 0x800299610 on this firmware: mapped, not any of the functions above
+[3] second allocator GOT slot 0xa7eb400:
+  at the arm moment: 0x800209600  RESOLVED (a system-library address)
+  [6] +98 ms: active upscaler 0 (none yet, vtable 0)
+  [6] +3142 ms: active upscaler 0xb7d2db0 (the FALLBACK, as on 13.00, vtable 0xa74c4e0 = the fallback's)
+  +174361 ms after arm: 0  EMPTY
+  [6] +174635 ms: active upscaler 0 (none yet, vtable 0)
+  (the game closed while watching)
+  after 240 s: 0  EMPTY (1 change)
+SUMMARY
+  firmware row: none
+  game check: PASS
+  upscaler: the fallback (where frame generation reads motion vectors): OK
+  slot resolved at arm: m2inj arms hook2 with it directly (no fallback is ever used)
+ROW for native/m2r/fw_profiles.h (FW_PROFILES[]):
+    {0x04500000u, "4.50", 0, 0, 4, 12, 0}, /* fwprobe: game check PASS; allocator slot never resolved (fallback 0) */
+  (4, 12, 0 = 13.00's buffers / memory type / no early region, copied: set tested = 1 only after a full session works)
+results: /data/ps5-fwprobe-20261130-034439.txt (and /data/ps5-fwprobe.txt)
+fwprobe: done
