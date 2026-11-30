@@ -27,14 +27,6 @@ struct fw_profile {
 };
 
 static const struct fw_profile FW_PROFILES[] = {
-    /* Base PS5, 4.50 (raw 0x04500005, 2026-11-30): two read-only fwprobe launches observed a
-     * matching game fingerprint, the fallback upscaler, and the second allocator already resolved
-     * at arm (0x800209600 both times). The second run held that address for the full 240 s.
-     * Keep the fallback at 0: 13.00's address is not a memory function on this firmware.
-     * A 229 s mvfg session at 119.88 Hz ran at 29.9 real + 59.4 generated fps, with no marker
-     * timeouts or command-build failures. Short session, visual quality unconfirmed: tested stays 0.
-     * Base-console builds require SF_POOL_BYTES=0 and the base PS5 GPU-memory game patch. */
-    {0x04500000u, "4.50", 0, 0, 4, 12, 0},
     /* the author's console: PS5 Pro, 13.00, backport shim - the values the original code had */
     {0x13000000u, "13.00", 1, UINT64_C(0x800299610), 4, 12, 0},
     /* 13.00's library address does not apply, the rest is 13.00's recipe (which its comments say behaves "exactly
@@ -63,6 +55,15 @@ static const struct fw_profile FW_PROFILES[] = {
      * (the fg-mvfg flag directory: 30.0 + 29.9). Without a backport 13.60 leaves ~135 MiB after the game's blocks
      * (PSSR off alone does not change that), so the backport is required. Short sessions only, so tested stays 0. */
     {0x13600000u, "13.60", 0, UINT64_C(0x800299610), 4, 12, 0},
+    /* (after the existing rows: tests/hook_fw_test.c expects 13.00 first and 11.60 second)
+     * Base PS5, 4.50 (raw 0x04500005, 2026-11-30): two read-only fwprobe launches observed a
+     * matching game fingerprint, the fallback upscaler, and the second allocator already resolved
+     * at arm (0x800209600 both times). The second run held that address for the full 240 s.
+     * Keep the fallback at 0: 13.00's address is not a memory function on this firmware.
+     * A 229 s mvfg session at 119.88 Hz ran at 29.9 real + 59.4 generated fps, with no marker
+     * timeouts or command-build failures. Short session, visual quality unconfirmed: tested stays 0.
+     * Base-console builds require SF_POOL_BYTES=0 and the base PS5 GPU-memory game patch. */
+    {0x04500000u, "4.50", 0, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 
