@@ -44,7 +44,7 @@ static int g_fg_hdr_votes = 0;
  * sampled byte >= 0xc0 and not nearly all 0xff. Read-only, 4096 pixels spread over the buffer. */
 static int mvfg_detect_hdr(void)
 {
-    const volatile uint8_t *b = (const volatile uint8_t *)(uintptr_t)g_game_bufs[0];
+    const volatile uint8_t *b = (const volatile uint8_t *)(uintptr_t)game_buf(0);
     if (!b)
         return -1;
     const uint32_t npx = 3840u * 2176u, n = 4096u;
@@ -395,13 +395,13 @@ static void mvfg_log_reg(const char *why)
     }
     flog("/data/ps5-worker.txt",
          "reg: %s | game calls %llu, combined %llu (last rc %lld), expanded %llu, total %llu | last handle %#llx set %llu "
-         "start %llu count %llu attr %#llx | game buffers %#llx %#llx (at load %#llx %#llx) | attr1 %016llx %016llx "
+         "start %llu count %llu attr %#llx | game buffers (latest registration) %#llx %#llx | attr1 %016llx %016llx "
          "%016llx %016llx %016llx %016llx %016llx %016llx\n",
          why, (unsigned long long)r->seen_calls, (unsigned long long)r->expand_count, (long long)r->expand_rc,
          (unsigned long long)r->expanded, (unsigned long long)r->final_count, (unsigned long long)r->last[0],
          (unsigned long long)r->last[1], (unsigned long long)r->last[2], (unsigned long long)r->last[3],
          (unsigned long long)r->last[4], (unsigned long long)r->game_bufs[0], (unsigned long long)r->game_bufs[1],
-         (unsigned long long)g_game_bufs[0], (unsigned long long)g_game_bufs[1], (unsigned long long)r->attr1[0],
+         (unsigned long long)r->attr1[0],
          (unsigned long long)r->attr1[1], (unsigned long long)r->attr1[2], (unsigned long long)r->attr1[3],
          (unsigned long long)r->attr1[4], (unsigned long long)r->attr1[5], (unsigned long long)r->attr1[6],
          (unsigned long long)r->attr1[7]);
