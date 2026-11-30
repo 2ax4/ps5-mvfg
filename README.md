@@ -68,6 +68,11 @@ the frame generation reads): apply the **"PSSR off"** patch first. Either the PS
 starting the game. It stays running and patches every launch, like the VI-Patch payload. Both write `31 c0 c3` at
 `eboot+0x8f67550`, which is what the 13.00 backport writes.
 
+**Motion blur off** (optional, any console): the **"Motion blur off (cleaner generated frames)"** entry in
+`patches/PPSA38500.xml` turns the game's motion blur off at both places it is read. Blur smears exactly what frame
+generation interpolates, so edges around the player and cars come out cleaner. The sites are leomars32012-cyber's,
+as applied by LPZ Framegen.
+
 To add one:
 
 1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
@@ -122,3 +127,8 @@ This project is built on its contributors' work. Thank you:
 - **[@Dreh42](https://github.com/Dreh42)**: the base PS5 13.60 backport fingerprint and memory findings (#5).
 - **[@Aznracer](https://github.com/Aznracer)**: 13.60 Pro tuning of the motion-vector resolve, a live tuning tool, and
   confirming packed HDR output on 13.60 (#34, in review).
+- **[@Lilpez](https://github.com/Lilpez)** ([LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen), GPL-3.0): the
+  motion-blur-off patch as applied there, the launch-time GPU-memory cut approach and its base PS5 13.60 results, and
+  ideas this project is adopting (launcher, crash fallback, in-game menu, Guard).
+- **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (from their
+  FPS unlocker; no code included).

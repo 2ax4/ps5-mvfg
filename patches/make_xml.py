@@ -36,18 +36,28 @@ fps_counter = [(0x01b51dec, "74", "eb"),
                (0x0564aa50, "0f85a2000000", "909090909090"),
                (0x09369480, "00" * 36, "56488d05c83c04028d710483fe05720383ee05488b0cc8482b0cf04889c8488b0cf25ec3"),
                (0x01b51e92, "488d05b7b28509c1e103488b0401488b0c11", "e8e975810790909090909090909090909090")]
+# motion blur off: both reads of the motion-blur setting (mov al,[rax+0x528]) become xor al,al. Blur smears exactly what
+# frame generation interpolates. Sites as documented by leomars32012-cyber's FPS unlocker, applied this way by
+# LPZ Framegen (Lilpez, GPL-3.0); no code from either project is included.
+motion_blur_off = [(0x04467792, "8a8028050000", "30c090909090"),
+                   (0x068bbf36, "8a8028050000", "30c090909090")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
   ("PSSR off (frame generation on backports that keep PSSR)", "Makes the game use its non-PSSR upscaler, as the 13.00 backport does: the frame generation reads its motion vectors there. Needed on 11.60 backports that leave the PSSR check alone. Can be combined with one FPS patch.", "ps5-mvfg", pssr_off),
   ("GPU memory -1 GiB (base PS5 frame generation)", "Base PS5: makes the game's single 6236 MiB GPU memory block 1 GiB smaller, so the frame generation's display buffers and memory fit (a base PS5 has ~76 MiB spare, and the game stops at startup without this). Tested on a base PS5, 11.40: plays normally, frame generation runs at stock resolution. Not needed on a PS5 Pro.", "ps5-mvfg", arena_minus_1g),
   ("Built-in FPS counter", "The game's own FPS / CPU / GPU counter at the bottom of the screen, with its FPS and CPU fields fixed. Uses 36 bytes at 0x09369480 in the code's free tail: check other patches you combine it with do not use that range.", "ps5-mvfg", fps_counter),
+  ("Motion blur off (cleaner generated frames)", "Turns the game's motion blur off at both places it is read: the blur smears what frame generation interpolates (fewer smeared edges around the player and cars). Sites from leomars32012-cyber's FPS unlocker, as used by LPZ Framegen (Lilpez). Can be combined with the other patches.", "leomars32012-cyber / LPZ Framegen", motion_blur_off),
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
 ]
 ok = True
 for name, note, author, lines in variants:
     for addr, o, n in lines:
         got = orig(addr, len(o) // 2).hex()
+        # a backport's eboot (the only plain ELF most people have) already carries the PSSR stub: for that one patch,
+        # the site holding the new bytes counts as a match
+        if lines is pssr_off and got == n:
+            print(f"note: {name} {addr:#x} already holds {n} (a backport eboot)"); continue
         if got != o or len(o) != len(n): ok = False; print(f"MISMATCH {name} {addr:#x}: eboot {got} expected {o} new {n}")
 print("all original bytes match this eboot" if ok else "NOT WRITING")
 if not ok: sys.exit(1)

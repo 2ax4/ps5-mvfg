@@ -50,6 +50,12 @@
       <Line Type="bytes" Address="0x01b51e92" Value="e8e975810790909090909090909090909090" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Motion blur off (cleaner generated frames)" Note="Turns the game's motion blur off at both places it is read: the blur smears what frame generation interpolates (fewer smeared edges around the player and cars). Sites from leomars32012-cyber's FPS unlocker, as used by LPZ Framegen (Lilpez). Can be combined with the other patches." Author="leomars32012-cyber / LPZ Framegen" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04467792" Value="30c090909090" />
+      <Line Type="bytes" Address="0x068bbf36" Value="30c090909090" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Locked 40 FPS (120 Hz)" Note="Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch." Author="Criminal + flip-rate edit" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
