@@ -20,6 +20,10 @@
 extern "C" void ps5vk_ps5_set_raw_view(VkImageView view, const uint32_t *words); /* patch_driver_ps5rawview.py */
 
 #define MV_ACTIVE_ADDR (GAME_BASE + 0xb3d2138ull)  /* the active upscaler */
+#define MV_OBJ_PSSR (GAME_BASE + 0xb3d2b70ull)     /* PSSR upscaler (PS5 Pro) */
+#define MV_VT_PSSR (GAME_BASE + 0xa34c440ull)
+#define MV_APPLY_SLOT_PSSR (MV_VT_PSSR + 13ull * 8ull)
+#define MV_APPLY_ORIG_PSSR (GAME_BASE + 0x62e6c60ull)
 #define MV_OBJ_FALLBACK (GAME_BASE + 0xb3d2db0ull) /* the fallback upscaler (PSSR is stubbed off on 13.00) */
 #define MV_VT_FALLBACK (GAME_BASE + 0xa34c4e0ull)
 #define MV_APPLY_SLOT (MV_VT_FALLBACK + 13ull * 8ull)
@@ -119,7 +123,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         g_mv_calls++;
         const bool flag = ((g_mv_in[7] >> 40) & 0xffu) != 0; /* +0x3d */
         bool fov_jump = false;
-        if (mv_plausible(b))
+        if (b == MV_OBJ_FALLBACK && mv_plausible(b))
         {
             float fov, prev, thr;
             const uint32_t fbits = (uint32_t)g_mv_in[9]; /* +0x48 */
@@ -173,25 +177,36 @@ static bool mv_snapshot(uint32_t words[3][8], uint64_t in[22])
 static bool mv_install_hook(void)
 {
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
-    const uint64_t vptr = active ? *(volatile uint64_t *)(uintptr_t)active : 0;
-    const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MV_APPLY_SLOT;
-    flog("/data/ps5-worker.txt", "mvview: active upscaler %#llx (%s, vptr %#llx), apply slot %#llx -> %#llx (expected %#llx)\n",
-         (unsigned long long)active, active == MV_OBJ_FALLBACK ? "the fallback" : "NOT the fallback",
-         (unsigned long long)vptr, (unsigned long long)MV_APPLY_SLOT, (unsigned long long)cur,
-         (unsigned long long)MV_APPLY_ORIG);
-    if (cur != MV_APPLY_ORIG)
+    const uint64_t vptr = mv_plausible(active) ? *(volatile uint64_t *)(uintptr_t)active : 0;
+    const bool is_pssr = (vptr == MV_VT_PSSR);
+    const bool is_fb = (vptr == MV_VT_FALLBACK);
+    if (!is_pssr && !is_fb)
+    {
+        flog("/data/ps5-worker.txt", "mvview: active upscaler %#llx has unknown vptr %#llx: refusing to hook\n",
+             (unsigned long long)active, (unsigned long long)vptr);
+        return false;
+    }
+    const uint64_t slot = is_pssr ? MV_APPLY_SLOT_PSSR : MV_APPLY_SLOT;
+    const uint64_t expected = is_pssr ? MV_APPLY_ORIG_PSSR : MV_APPLY_ORIG;
+    const uint64_t cur = *(volatile uint64_t *)(uintptr_t)slot;
+    flog("/data/ps5-worker.txt",
+         "mvview: active upscaler %#llx (%s, vptr %#llx), apply slot %#llx -> %#llx (expected %#llx)\n",
+         (unsigned long long)active, is_pssr ? "PSSR" : "the fallback",
+         (unsigned long long)vptr, (unsigned long long)slot, (unsigned long long)cur,
+         (unsigned long long)expected);
+    if (cur != expected)
         return false;
     g_mv_orig = cur;
-    const uint64_t page = MV_APPLY_SLOT & ~0x3fffull;
+    const uint64_t page = slot & ~0x3fffull;
     if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3 /* PROT_READ|PROT_WRITE */) != 0)
     {
         flog("/data/ps5-worker.txt", "mvview: mprotect refused the vtable page\n");
         return false;
     }
-    *(volatile uint64_t *)(uintptr_t)MV_APPLY_SLOT = (uint64_t)(uintptr_t)&mv_apply_hook;
+    *(volatile uint64_t *)(uintptr_t)slot = (uint64_t)(uintptr_t)&mv_apply_hook;
     const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
-    flog("/data/ps5-worker.txt", "mvview: apply hooked (slot now %#llx; RELRO back rc %d)\n",
-         (unsigned long long)*(volatile uint64_t *)(uintptr_t)MV_APPLY_SLOT, back);
+    flog("/data/ps5-worker.txt", "mvview: %s apply hooked (slot now %#llx; RELRO back rc %d)\n",
+         is_pssr ? "PSSR" : "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
     return true;
 }
 
