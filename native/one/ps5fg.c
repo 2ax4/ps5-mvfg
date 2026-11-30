@@ -13,6 +13,7 @@
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
  * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
  */
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -33,6 +34,7 @@
 #include "alloc_shared.h"
 
 int m2inj_main(void);
+extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
 
 #define TITLE_ID "PPSA38500"
@@ -46,6 +48,11 @@ int m3b3c_main(void);
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
 #define LOG_PATH "/data/ps5-fg-loader.txt"
+/* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
+ * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
+ * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
+#define AUTOARM_FLAG "/data/ps5-fg-autoarm"
+#define ARMED_LOCK "/data/ps5-fg-armed.pid"
 #ifndef ONE_60
 #define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
 #endif
@@ -331,6 +338,37 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
     return world;
 }
 
+static pid_t armed_lock_pid(void) {
+    char b[16] = {0};
+    const int fd = open(ARMED_LOCK, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    (void)!read(fd, b, sizeof(b) - 1);
+    close(fd);
+    return (pid_t)atoi(b);
+}
+static void drop_armed_lock(void) {
+    if (armed_lock_pid() == getpid())
+        (void)unlink(ARMED_LOCK);
+}
+/* 1 = this payload is the armed one; 0 = another live payload already waits for the launch */
+static int take_armed_lock(pid_t *other) {
+    const pid_t p = armed_lock_pid();
+    if (p > 0 && p != getpid() && (kill(p, 0) == 0 || errno == EPERM)) {
+        *other = p;
+        return 0;
+    }
+    char b[16];
+    const int n = snprintf(b, sizeof(b), "%d\n", (int)getpid());
+    const int fd = open(ARMED_LOCK, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd >= 0) {
+        (void)!write(fd, b, (size_t)n);
+        close(fd);
+    }
+    atexit(drop_armed_lock);
+    return 1;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
@@ -346,6 +384,15 @@ int main(void) {
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
         return 1;
+    }
+    pid_t other = 0;
+    if (!take_armed_lock(&other)) {
+        out("another ps5-fg payload (pid %d) is already waiting for the launch: nothing done\nps5-fg: done\n", (int)other);
+        return 1;
+    }
+    if (unlink(AUTOARM_FLAG) == 0) {
+        m2inj_wait_launch_s = -1;
+        out("armed by the auto-launcher: launch the game whenever you like\n");
     }
     const int m2 = m2inj_main();
     if (m2 == 2) {

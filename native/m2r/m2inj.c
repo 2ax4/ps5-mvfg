@@ -51,6 +51,9 @@ static unsigned g_nbuf(void) {
 }
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 120
+/* how long main() watches for the launch: WAIT_LAUNCH_S, or < 0 = no limit (the one payload sets that when the
+ * auto-launcher armed it: it is sent before the game starts and waits for whenever the player launches it) */
+int m2inj_wait_launch_s = WAIT_LAUNCH_S;
 #define WAIT_REG_S 90
 
 typedef struct app_info {
@@ -300,7 +303,11 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 }
 
 int main(void) {
-    out("m2inj: launch-time injector. Close the game, then launch it now. Waiting up to %d s...\n", WAIT_LAUNCH_S);
+    if (m2inj_wait_launch_s < 0)
+        out("m2inj: launch-time injector, armed: waiting for the game launch (no time limit)...\n");
+    else
+        out("m2inj: launch-time injector. Close the game, then launch it now. Waiting up to %d s...\n",
+            m2inj_wait_launch_s);
     raise_rights();
     const uint32_t fw = kernel_get_fw_version();
     g_fw = fw_profile_for(fw);
@@ -311,8 +318,9 @@ int main(void) {
     out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
     pid_t hooked = 0;
     uintptr_t data = 0;
-    const int iters = WAIT_LAUNCH_S * 1000 / POLL_MS;
-    for (int i = 0; i < iters && !hooked; i++) {
+    const int forever = m2inj_wait_launch_s < 0;
+    const int iters = forever ? 0 : m2inj_wait_launch_s * 1000 / POLL_MS;
+    for (int i = 0; (forever || i < iters) && !hooked; i++) {
         pid_t pid = find_game();
         const int t = pid > 0 ? try_install(pid, &data) : 0;
         if (t < 0) {
@@ -323,11 +331,11 @@ int main(void) {
             hooked = pid;
         else
             sleep_ms(POLL_MS);
-        if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
-            out("...still watching for a fresh the game launch (%ds)\n", (i + 1) * POLL_MS / 1000);
+        if (!forever && i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
+            out("...still watching for a fresh game launch (%ds)\n", (i + 1) * POLL_MS / 1000);
     }
     if (!hooked) {
-        out("no the game process became hookable in time\nm2inj: done\n");
+        out("no game process became hookable in time\nm2inj: done\n");
         return 1;
     }
     out("waiting for the game's startup registration (up to %d s)...\n", WAIT_REG_S);
