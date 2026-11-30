@@ -242,7 +242,20 @@ static void measure_refresh(int32_t handle)
 static bool fg_wanted(void)
 {
     struct stat st;
+#if G6_MVFG
+    if (g_fg_fmt_block)
+        return false; /* mvfg.inc: the game's display format no longer matches our registered buffers */
+#endif
     return stat(FG_OFF_FLAG, &st) != 0;
+}
+/* why fg_wanted() said no, for the pause's counters line */
+static const char *fg_off_reason(void)
+{
+#if G6_MVFG
+    if (g_fg_fmt_block)
+        return "paused: display format changed (HDR switched in-game)";
+#endif
+    return "toggled off";
 }
 
 /* the live switches, read with the toggle (twice a second): how many generated frames per real one
@@ -556,14 +569,17 @@ static void inline_counters_append(void)
 #if G6_MVFG
     flog("/data/ps5-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
-         "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu\n",
+         "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu | "
+         "display %s, ours registered %s, format pauses %llu%s\n",
          g_fg_on ? "ON" : "off (LSFG)", (int)g_fg_ready, (unsigned long long)g_fg_switches,
          (unsigned long long)g_fg_blocks, (unsigned long long)g_fg_gen_blocks, g_fg_stale_on ? "on" : "OFF",
          (unsigned long long)g_fg_stale_blocks, (unsigned long long)g_mv_calls,
          (unsigned long long)g_fg_call_hist[0], (unsigned long long)g_fg_call_hist[1],
          (unsigned long long)g_fg_call_hist[2], (unsigned long long)g_fg_call_hist[3], g_fg_cut_on ? "on" : "OFF",
          (unsigned long long)g_mv_cuts, (unsigned long long)g_mv_cuts_flag, (unsigned long long)g_mv_cuts_fov,
-         (unsigned long long)g_fg_cut_blocks);
+         (unsigned long long)g_fg_cut_blocks, g_fg_hdr ? "10-bit" : "8-bit",
+         g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
+         g_fg_fmt_block ? " (PAUSED now)" : "");
 #endif
 }
 
@@ -1130,7 +1146,7 @@ static void *frame_worker(void *arg)
         if (!g_stopped)
         {
             if (!want)
-                fg_pause("toggled off");
+                fg_pause(fg_off_reason());
             usleep(250);
             continue;
         }
@@ -1147,7 +1163,7 @@ static void *frame_worker(void *arg)
                 g_arms++;
                 g_stopped = false;
                 idle_since = 0;
-                write_counters("armed (toggle on)");
+                write_counters("armed (toggle on, or the display format matches again)");
             }
             usleep(1000);
             continue;

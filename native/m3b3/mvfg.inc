@@ -82,6 +82,18 @@ static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
+/* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
+ * game's attribute of that call). The game can switch HDR in its own settings without registering again (owner,
+ * 2026-11-30: HDR -> SDR in-game, the detector voted 8-bit, our buffers still showed as 10-bit - a broken picture
+ * until a restart). So the format ours were registered with is learned from the settled detector after each combined
+ * registration, and while the game's buffers are in the other format ours are not presented: fg_wanted() is false,
+ * the loop pauses and the game's own flips reach the screen. Back to the registered format, or a new combined
+ * registration in the new one, and it re-arms. */
+static int g_fg_reg_fmt = -1;               /* our buffers as registered: 1 = 10-bit, 0 = 8-bit, -1 = not known yet */
+static uint64_t g_fg_reg_expands = ~0ull;   /* the reghook's expand_count g_fg_reg_fmt belongs to */
+static uint64_t g_fg_reg_change_tsc = 0;    /* when expand_count last changed after the load (0 = not since) */
+static volatile bool g_fg_fmt_block = false; /* the game's format differs from ours: do not present ours */
+static uint64_t g_fg_fmt_blocks = 0;        /* times it blocked */
 static uint64_t g_fg_last_seq = ~0ull; /* the last block that recorded a snapshot (seq) */
 static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
 static VkPipeline g_fg_pipe[FG_PASSES] = {};
@@ -372,6 +384,66 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
 }
 
 /* with the live switches (the worker thread) */
+/* the reghook's view of the registrations, for the worker log at every format event (what the game did, if anything) */
+static void mvfg_log_reg(const char *why)
+{
+    const volatile struct reg_shared *r = (const volatile struct reg_shared *)REG_STRUCT_ADDR;
+    if (r->magic != REG_MAGIC)
+    {
+        flog("/data/ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
+        return;
+    }
+    flog("/data/ps5-worker.txt",
+         "reg: %s | game calls %llu, combined %llu (last rc %lld), expanded %llu, total %llu | last handle %#llx set %llu "
+         "start %llu count %llu attr %#llx | game buffers %#llx %#llx (at load %#llx %#llx) | attr1 %016llx %016llx "
+         "%016llx %016llx %016llx %016llx %016llx %016llx\n",
+         why, (unsigned long long)r->seen_calls, (unsigned long long)r->expand_count, (long long)r->expand_rc,
+         (unsigned long long)r->expanded, (unsigned long long)r->final_count, (unsigned long long)r->last[0],
+         (unsigned long long)r->last[1], (unsigned long long)r->last[2], (unsigned long long)r->last[3],
+         (unsigned long long)r->last[4], (unsigned long long)r->game_bufs[0], (unsigned long long)r->game_bufs[1],
+         (unsigned long long)g_game_bufs[0], (unsigned long long)g_game_bufs[1], (unsigned long long)r->attr1[0],
+         (unsigned long long)r->attr1[1], (unsigned long long)r->attr1[2], (unsigned long long)r->attr1[3],
+         (unsigned long long)r->attr1[4], (unsigned long long)r->attr1[5], (unsigned long long)r->attr1[6],
+         (unsigned long long)r->attr1[7]);
+}
+
+/* after the detector, every poll: the format our buffers were registered with vs the game's now (g_fg_fmt_block) */
+static void mvfg_check_reg_format(void)
+{
+    const volatile struct reg_shared *r = (const volatile struct reg_shared *)REG_STRUCT_ADDR;
+    const uint64_t ex = r->magic == REG_MAGIC ? r->expand_count : 0;
+    const uint64_t now = tsc();
+    if (ex != g_fg_reg_expands)
+    {
+        if (g_fg_reg_expands != ~0ull)
+        {
+            g_fg_reg_change_tsc = now | 1u; /* never 0 */
+            mvfg_log_reg("our buffers were registered again");
+        }
+        g_fg_reg_expands = ex;
+        g_fg_reg_fmt = -1;
+    }
+    /* learned only from a settled answer: the detector has voted and has no change pending, and a new registration is
+     * at least 2 s old (the game may still present the old format right after it) */
+    if (g_fg_reg_fmt < 0 && g_fg_hdr_voted && g_fg_hdr_votes == 0 &&
+        (g_fg_reg_change_tsc == 0 || TSC_NS(g_fg_reg_change_tsc, now) > 2000000000ull))
+    {
+        g_fg_reg_fmt = g_fg_hdr ? 1 : 0;
+        flog("/data/ps5-worker.txt", "live: our display buffers are registered as %s\n",
+             g_fg_reg_fmt ? "10-bit (HDR)" : "8-bit (SDR)");
+    }
+    const bool block = g_fg_reg_fmt >= 0 && (g_fg_hdr ? 1 : 0) != g_fg_reg_fmt;
+    if (block == g_fg_fmt_block)
+        return;
+    g_fg_fmt_block = block;
+    g_fg_fmt_blocks += block ? 1u : 0u;
+    flog("/data/ps5-worker.txt", "live: %s\n",
+         block ? "the game's display buffers changed format (HDR switched in-game?) but ours are still registered "
+                 "with the old one: frame generation PAUSED, the game's own frames are shown"
+               : "the game's display buffers match ours again: frame generation can re-arm");
+    mvfg_log_reg(block ? "format changed" : "format matches");
+}
+
 static void mvfg_poll(void)
 {
     struct stat st;
@@ -410,6 +482,7 @@ static void mvfg_poll(void)
                  hdr ? "10-bit (HDR output): unpacked in the resolve pass" : "8-bit (SDR output)", how);
         }
     }
+    mvfg_check_reg_format();
     const bool stale_on = stat("/data/ps5-fg-nostale", &st) != 0;
     if (stale_on != g_fg_stale_on)
     {
