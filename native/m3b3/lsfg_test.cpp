@@ -1873,8 +1873,11 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #endif
     mark(7);
 
-    if (write_marker("LSFG backend initialized inside the game\n") != 0)
-        return 11;
+    /* The marker only tells the loader that start-up got this far. A console whose game can read /data but not
+     * write it (2026-11-30, a tester's base 13.60 with ShadowMount+: the image and Lossless.dll loaded, no
+     * ps5-worker.txt) used to stop here with 11 although everything frame generation needs was up. Carry on: the
+     * loader then sees no marker and reports that the game cannot write /data (its verdict 5). */
+    (void)write_marker("LSFG backend initialized inside the game\n");
 
 #if G6_BRINGUP_ONLY
     /* 13.00 foundation test: the in-process loader's file-load + the whole LSFG bring-up (Vulkan
