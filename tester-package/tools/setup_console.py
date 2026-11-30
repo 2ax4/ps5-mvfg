@@ -44,7 +44,7 @@ if args[1] == "--flags":
     f = connect()
     present = sorted(n for t, n in data_entries(f) if t == "d" and n.startswith("ps5-fg-"))
     if len(args) < 3 or args[2] == "list":
-        print("settings:", " ".join(p[8:] for p in present) or "(none)")
+        print("settings:", " ".join(p[len("ps5-fg-"):] for p in present) or "(none)")
     elif args[2] in ("set", "clear") and len(args) > 3:
         name = "ps5-fg-" + args[3]
         if args[2] == "set":

@@ -33,6 +33,19 @@ static uint64_t g_label_wait_ns = 0, g_label_timeouts = 0, g_real_flips = 0, g_r
 static uint64_t g_label_fallbacks = 0;
 static int32_t g_last_real_rc = 0;
 static uint64_t g_arms = 1, g_pauses = 0, g_real_fallback_flips = 0;
+/* diagnostic (final-1160 build 11): a trace of the pacing anomalies behind the dropped frames, with times, in
+ * /data/ps5-fg-events.txt (at most 4000 lines a session; nothing is written while all is well) */
+static uint64_t g_ev_n = 0, g_late_blocks = 0;
+static uint64_t ev_ms(void) { return g_loop_start_tsc ? TSC_NS(g_loop_start_tsc, tsc()) / 1000000ull : 0; }
+#define EV(...)                                                                                                        \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (g_ev_n < 4000)                                                                                             \
+        {                                                                                                              \
+            g_ev_n++;                                                                                                  \
+            flog("/data/ps5-fg-events.txt", __VA_ARGS__);                                                              \
+        }                                                                                                              \
+    } while (0)
 
 /* ---- display pacing (items 14-15) + the multi-generation settings ---- */
 extern "C" int32_t sceVideoOutGetFlipStatus(int32_t handle, uint64_t status[16]);
@@ -100,6 +113,7 @@ static uint64_t g_cmd_ring_switches = 0;
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/ps5-fg-lsfg picks LSFG */
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #endif
+#include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-fg-pad.txt) */
 
 static int64_t vo_pending(int32_t handle)
 {
@@ -152,12 +166,16 @@ static uint32_t take_buffer(int32_t handle)
 #include <immintrin.h>
 extern "C" void ps5vk_flush_cpu_cache_nofence(const void *address, size_t bytes); /* the driver's, no fence */
 static uint64_t g_flush_ns = 0, g_ntcopy_ns = 0, g_copies = 0;
-__attribute__((target("avx2"))) static void frame_copy(void *dst, const void *src, size_t bytes, bool gpu_src)
+__attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, const void *src, size_t bytes, bool gpu_src)
 {
     const uint64_t t0 = tsc();
     if (gpu_src)
     {
-        ps5vk_flush_cpu_cache_nofence(src, bytes);
+        /* Zen 2 non-serializing CLFLUSHOPT across the buffer, ordered once by MFENCE */
+        const char *p = (const char *)((uintptr_t)src & ~(uintptr_t)63);
+        const char *const end = (const char *)src + bytes;
+        for (; p < end; p += 64)
+            _mm_clflushopt(p);
         _mm_mfence();
     }
     const uint64_t t1 = tsc();
@@ -166,6 +184,8 @@ __attribute__((target("avx2"))) static void frame_copy(void *dst, const void *sr
     const size_t n = bytes / 128;
     for (size_t i = 0; i < n; i++, s += 128, d += 128)
     {
+        _mm_prefetch((const char *)(s + 512), _MM_HINT_NTA);
+        _mm_prefetch((const char *)(s + 576), _MM_HINT_NTA);
         const __m256i a = _mm256_load_si256((const __m256i *)(s));
         const __m256i b = _mm256_load_si256((const __m256i *)(s + 32));
         const __m256i c = _mm256_load_si256((const __m256i *)(s + 64));
@@ -202,19 +222,35 @@ static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int3
 }
 
 /* ---- before arming: how fast is the display? (the game's handle, from m2inj's struct) ---- */
-static void measure_refresh(int32_t handle)
+/* build 30: the vblank period by a least-squares line through n vblank times. Before: (t[9] - t[1]) / 8 - eight
+ * intervals, so one late wake-up of 0.5 ms moved the answer by 0.75 %: sessions on one console read 119.88, 120.06,
+ * 120.19, 120.86 and 121.15 Hz. The limiter then ran the game at up to 40.38 fps against a 40.0 fps display; the
+ * frames piled up and every few seconds three in a row lost their generated frames (the trace on 11.60: every
+ * 4.7 s at 121.15 Hz, every 6.3 s or a multiple at ~120.4). 0 when a wait fails. */
+static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
 {
-    uint64_t t[10] = {0};
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
     int32_t rc = 0;
-    for (int i = 0; i < 10; i++)
+    (void)sceVideoOutWaitVblank(handle); /* the first wait lands at a random point of a vblank */
+    const uint64_t t0 = tsc();
+    for (int i = 0; i < n; i++)
     {
         const int32_t r = sceVideoOutWaitVblank(handle);
         if (r != 0)
             rc = r;
-        t[i] = tsc();
+        const double x = (double)i, y = (double)(tsc() - t0);
+        sx += x, sy += y, sxx += x * x, sxy += x * y;
     }
+    if (rc_out)
+        *rc_out = rc;
+    const double den = (double)n * sxx - sx * sx;
+    return rc == 0 && den > 0 ? (uint64_t)(((double)n * sxy - sx * sy) / den + 0.5) : 0;
+}
+static void measure_refresh(int32_t handle)
+{
+    int32_t rc = 0;
+    const uint64_t vb = fit_vblank(handle, 240, &rc);
     g_refresh_rc = rc;
-    const uint64_t vb = (t[9] - t[1]) / 8; /* the first wait lands at a random point of a vblank */
     const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
     uint32_t gens = 1;
     if (rc == 0 && hz > 20.0 && hz < 300.0)
@@ -346,6 +382,7 @@ static void poll_live_switches(void)
 #if G6_MVFG
     mvfg_poll();
 #endif
+    padhook_poll();
 }
 
 /* a pause, not an error: the hook forwards the game's own flips again, the worker drains what was
@@ -356,6 +393,8 @@ static void fg_pause(const char *why)
         return;
     g_stopped = true;
     g_pauses++;
+    EV("%llu ms: PAUSE (%s) flip seq %llu worker done %llu\n", (unsigned long long)ev_ms(), why,
+       (unsigned long long)g_flip_seq, (unsigned long long)g_worker_done);
     g_loop_end_tsc = tsc();
     if (g_handle >= 0)
         g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, g_game_flip_rate);
@@ -525,6 +564,9 @@ static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
                                                       __ATOMIC_ACQUIRE))
     {
         g_inline_misses++;
+        EV("%llu ms: miss in the hook: block %llu not ready (slot seq %llu state %d, worker done %llu)\n",
+           (unsigned long long)ev_ms(), (unsigned long long)prev, (unsigned long long)s.seq, (int)s.state,
+           (unsigned long long)g_worker_done);
         return;
     }
     agc_cb_head *const c = (agc_cb_head *)cb;
@@ -721,12 +763,32 @@ static void present_frame_job(const frame_job &j)
             const int st = __atomic_load_n(&s.state, __ATOMIC_ACQUIRE);
             if (st != SLOT_READY || s.seq != j.seq)
                 break;
+            /* build 12: the hook of seq+1 has already run and did not take the block (it became ready too late):
+             * nobody will take it now, so it is missed at once. Waiting the 1.5 periods below for it made the present
+             * thread late, the worker waited for the present thread, the next block was late too - one late block
+             * turned into a second of dropped frames and a pause (the trace on 11.60). */
+            if ((int64_t)(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) - j.seq) > 0)
+            {
+                int ready = SLOT_READY;
+                if (__atomic_compare_exchange_n(&s.state, &ready, SLOT_MISSED, false, __ATOMIC_ACQ_REL,
+                                                __ATOMIC_ACQUIRE))
+                {
+                    g_late_blocks++;
+                    EV("%llu ms: block %llu was ready after the hook had passed: shown real-only, no wait\n",
+                       (unsigned long long)ev_ms(), (unsigned long long)j.seq);
+                }
+                break;
+            }
             if (TSC_NS(w0, tsc()) > TSC_NS(0, g_period_ticks + g_period_ticks / 2))
             {
                 int ready = SLOT_READY;
                 if (__atomic_compare_exchange_n(&s.state, &ready, SLOT_MISSED, false, __ATOMIC_ACQ_REL,
                                                 __ATOMIC_ACQUIRE))
+                {
                     g_inline_misses++;
+                    EV("%llu ms: miss in present: no next game frame for 1.5 periods after %llu\n",
+                       (unsigned long long)ev_ms(), (unsigned long long)j.seq);
+                }
                 break;
             }
             usleep(100);
@@ -743,6 +805,9 @@ static void present_frame_job(const frame_job &j)
                 usleep(100);
             }
             g_marker_wait_ns += TSC_NS(m0, tsc());
+            if (TSC_NS(m0, tsc()) > 30000000ull)
+                EV("%llu ms: chain %llu took %llu ms to reach its marker (reached %d)\n", (unsigned long long)ev_ms(),
+                   (unsigned long long)j.seq, (unsigned long long)(TSC_NS(m0, tsc()) / 1000000ull), (int)reached);
             chain_ran = reached;
             if (reached)
                 gens = g_hide_gens ? 0 : s.gens; /* the A/B: chains still run in the game's stream, real frames only */
@@ -947,6 +1012,10 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     {
         g_ring_waits++;
         g_ring_wait_ns += TSC_NS(w0, w1);
+        if (TSC_NS(w0, w1) > 5000000ull)
+            EV("%llu ms: worker frame %llu waited %llu ms for the present thread (started %llu done %llu)\n",
+               (unsigned long long)ev_ms(), (unsigned long long)seq, (unsigned long long)(TSC_NS(w0, w1) / 1000000ull),
+               (unsigned long long)g_present_started, (unsigned long long)g_present_done);
     }
     const uint64_t t0 = tsc();
     frame_copy(frame, src, (size_t)g_buf_bytes, true);
@@ -970,7 +1039,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     /* 4. to the present thread */
     queue_frame_job(frame_job{f, seq, target, frame, built});
 
-    if (g_flips <= 60 || (g_flips % 600) == 0)
+    if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
         flog("/data/ps5-timing.txt",
              "frame %llu gens %u built %d: ring-wait %llu us, copyin %llu us | inline calls %llu misses %llu bad %llu "
              "build fails %llu avg words %llu | marker wait %llu ms timeouts %llu | queue max %llu shown %llu real-only "
@@ -982,7 +1051,14 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
              (unsigned long long)(g_marker_wait_ns / 1000000ull), (unsigned long long)g_marker_timeouts,
              (unsigned long long)g_queue_max, (unsigned long long)g_present_done, (unsigned long long)g_real_only);
     if ((g_flips % 120) == 0)
-        write_counters("running");
+    {
+#if G6_MVVIEW
+        if (g_mv_writer_ok)
+            g_counters_req = true; /* build 12: written by the writer thread (file I/O off the frame worker) */
+        else
+#endif
+            write_counters("running");
+    }
     if (!g_stopped && g_burst_left > 0 && --g_burst_left == 0)
         stop_loop("burst complete");
 }
@@ -996,6 +1072,14 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         const uint64_t now = tsc();
         if (g_loop_start_tsc == 0)
             g_loop_start_tsc = now;
+        {
+            static uint64_t prev_entry = 0;
+            if (prev_entry != 0 && (now - prev_entry) > g_period_ticks + g_period_ticks * 2 / 5)
+                EV("%llu ms: game gap %llu ms before flip %llu (worker done %llu)\n", (unsigned long long)ev_ms(),
+                   (unsigned long long)(TSC_NS(prev_entry, now) / 1000000ull), (unsigned long long)(g_flip_seq + 1),
+                   (unsigned long long)g_worker_done);
+            prev_entry = now;
+        }
         if (g_last_flip_tsc != 0)
         {
             const uint64_t due = g_last_flip_tsc + g_period_ticks;
@@ -1017,7 +1101,10 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 g_last_flip_tsc = due;
             }
             else
-                g_last_flip_tsc = now;
+                /* build 13: a frame that is a little late keeps its place on the 40 fps grid, so the next one may come
+                 * sooner and the average stays 40 while the game has time to spare (before, every late frame moved the
+                 * grid: 39.2 fps with 5 ms to spare). More than half a period late: start a new grid. */
+                g_last_flip_tsc = (now - due) < g_period_ticks / 2 ? due : now;
         }
         else
             g_last_flip_tsc = now;
@@ -1122,6 +1209,33 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
 
 /* the frame worker: every published frame, in order (each one's flip is ours to do) - it records, builds and copies;
  * the hook puts the chains into the game's stream and the present thread shows the frames (the block above) */
+static uint64_t g_poll_ns = 0, g_polls = 0;
+/* build 30: and kept in step while it runs (the writer thread, every 20 s, 1 s of vblanks): the limiter's period
+ * follows the display's clock instead of one reading at the start. A reading more than 1 % off is not believed. */
+static void refresh_track(void)
+{
+    static uint64_t next = 0;
+    static int logged = 0;
+    const uint64_t now = tsc();
+    if (g_handle < 0 || g_stopped || !g_loop_ready || now < next)
+        return;
+    next = now + NS_TO_TSC(20000000000ull);
+    int32_t rc = 0;
+    const uint64_t vb = fit_vblank((int32_t)g_handle, 120, &rc);
+    const uint64_t cur = g_vblank_ticks;
+    if (!vb || !cur || vb > cur + cur / 100 || vb + cur / 100 < cur)
+        return;
+    const uint64_t nv = (cur * 3 + vb) / 4; /* a quarter of the way: steady against one noisy reading */
+    g_vblank_ticks = nv;
+    g_period_ticks = nv * ((uint64_t)g_gens + 1);
+    if (logged < 12)
+    {
+        logged++;
+        flog("/data/ps5-worker.txt", "refresh: tracked %.4f ms (%.3f Hz), limiter now %.4f fps\n",
+             (double)vb * 1000.0 / (double)g_tsc_hz, (double)g_tsc_hz / (double)vb,
+             (double)g_tsc_hz / (double)g_period_ticks);
+    }
+}
 static void *frame_worker(void *arg)
 {
     (void)arg;
@@ -1139,7 +1253,12 @@ static void *frame_worker(void *arg)
     for (;;)
     {
         const uint64_t now = tsc();
-        if (now >= next_poll)
+        /* build 29: the switches are polled right after a frame's work is done (below), when the worker has the most
+         * time before the next frame. Polled here, at any moment, the poll (some twenty stat() calls, ~2.5 ms) now and
+         * then landed just as a frame arrived and made its block late: three frames without their generated frames,
+         * every 6.3 s or a multiple (the poll's 502.6 ms against the 25 ms frame: the trace on 11.60, 126 times in 43
+         * minutes). Here only while no frames flow (paused, stopped, or nothing for a second). */
+        if (now >= next_poll && (g_stopped || now >= next_poll + NS_TO_TSC(1000000000ull)))
         {
             want = fg_wanted();
             poll_live_switches();
@@ -1157,6 +1276,17 @@ static void *frame_worker(void *arg)
             first = false;
             done = next;
             g_worker_done = done;
+            if (tsc() >= next_poll)
+            {
+                const uint64_t p0 = tsc();
+                want = fg_wanted();
+                poll_live_switches();
+                next_poll = p0 + NS_TO_TSC(500000000ull);
+                g_poll_ns += TSC_NS(p0, tsc());
+                if (++g_polls == 40)
+                    flog("/data/ps5-worker.txt", "worker: a switches poll takes %llu us on average (40 polls)\n",
+                         (unsigned long long)(g_poll_ns / 40ull / 1000ull));
+            }
             continue;
         }
         if (!g_stopped)

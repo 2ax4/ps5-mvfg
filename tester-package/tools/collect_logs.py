@@ -16,7 +16,7 @@ f.set_pasv(True)
 lines = []
 f.retrlines("LIST /data", lines.append)
 entries = [(l[0], l.split()[-1], l.split()) for l in lines if l.strip()]
-flags = sorted(n[8:] for t, n, _ in entries if t == "d" and n.startswith("ps5-fg-"))
+flags = sorted(n[len("ps5-fg-"):] for t, n, _ in entries if t == "d" and n.startswith("ps5-fg-"))
 logs = [n for t, n, _ in entries if t != "d" and n.startswith("ps5-") and n.endswith(".txt")]
 here = os.path.dirname(os.path.abspath(__file__))
 zpath = os.path.join(here, "ps5-fg-logs-%s.zip" % time.strftime("%Y%m%d-%H%M%S"))

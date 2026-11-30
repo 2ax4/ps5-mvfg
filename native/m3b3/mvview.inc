@@ -239,11 +239,21 @@ static void mv_save(uint64_t seq, uint64_t index)
 /* the writer: saves a capture the present thread handed over, so a 14.7 MB write never holds up presentation (item
  * 45: three ~100 ms saves on the present thread, during which the worker waited on the ring and blocks were missed) */
 alignas(0x4000) static uint8_t g_mv_writer_stack[128u * 1024u];
+/* final-1160 build 12: the periodic counters file is written here, not by the frame worker. On an 11.60 console the
+ * trace (/data/ps5-fg-events.txt) showed nearly every burst of dropped frames starting on the frame after that write
+ * (frame 120 k + 1): the file I/O held the worker past the next flip, its block was missed, and the misses cascaded. */
+static volatile bool g_counters_req = false;
+static void refresh_track(void); /* loop_label_inline.inc: keeps the limiter in step with the display */
 static void *mv_writer(void *arg)
 {
     (void)arg;
     for (;;)
     {
+        if (g_counters_req)
+        {
+            g_counters_req = false;
+            write_counters("running");
+        }
         if (__atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE) == CAL_SAVING)
         {
             cal_save();
@@ -251,6 +261,7 @@ static void *mv_writer(void *arg)
         }
         if (__atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) != MV_SAVING)
         {
+            refresh_track();
             usleep(5000);
             continue;
         }

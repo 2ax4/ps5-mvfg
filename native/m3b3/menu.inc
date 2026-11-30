@@ -314,6 +314,8 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     if (rc != 0 || !data)
         return rc;
     uint8_t *d = (uint8_t *)data;
+    if (g_pad_on)
+        pad_apply(d); /* padhook.inc: a test tool, off unless /data/ps5-fg-testpad */
     const uint32_t own = *(const uint32_t *)d;
     while (__atomic_exchange_n(&g_mpad_lock, 1, __ATOMIC_ACQUIRE)) /* in case the game reads from two threads */
         __asm__ volatile("pause");
