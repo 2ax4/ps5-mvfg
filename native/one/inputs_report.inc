@@ -32,20 +32,24 @@ static void log_desc(pid_t pid, const char *how, uint64_t desc) {
 }
 static void report_inputs(pid_t pid, uintptr_t base) {
     struct pub_view pv;
-    int ok = 0;
-    for (int i = 0; i < 40 && !ok; i++) { /* up to 20 s */
+    int ok = 0, waited = 0;
+    /* up to 60 s: on base consoles the module's bring-up has been seen to take longer than the 20 s this used to wait
+     * (frame generation started later on its own) */
+    for (int i = 0; i < 120 && !ok; i++) {
         sleep_ms(500);
+        waited = (i + 1) / 2;
         uint64_t s1 = 0;
         if (rd(pid, base + VA_PUB, &pv, sizeof(pv)) != 0 || rd(pid, base + VA_PUB + 8, &s1, 8) != 0)
             continue;
         ok = pv.magic == PUB_MAGIC && (pv.seq & 1u) == 0 && pv.seq == s1 && pv.calls >= 40;
     }
     if (!ok) {
-        out("upscaler inputs: not published (the module's apply hook did not run?)\n");
+        out("upscaler inputs: nothing published after %d s - frame generation has not started yet. It can still start "
+            "later; if it never does, please send /data/ps5-worker.txt\n", waited);
         return;
     }
-    out("upscaler inputs at call %lu (camera cuts so far %lu), upscaler %#lx:\n", (unsigned long)pv.calls,
-        (unsigned long)pv.cuts, (unsigned long)pv.upscaler);
+    out("upscaler inputs after %d s, at call %lu (camera cuts so far %lu), upscaler %#lx:\n", waited,
+        (unsigned long)pv.calls, (unsigned long)pv.cuts, (unsigned long)pv.upscaler);
     for (int i = 0; i < 22; i += 4) {
         char line[160];
         int n = snprintf(line, sizeof(line), "  in[+%#04x]", i * 8);
