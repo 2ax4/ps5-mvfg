@@ -68,7 +68,13 @@ static volatile int g_heap_lock = 0;
 static void heap_lock(void)
 {
     while (__atomic_exchange_n(&g_heap_lock, 1, __ATOMIC_ACQUIRE))
+#if defined(__x86_64__) || defined(__i386__)
         __asm__ volatile("pause");
+#elif defined(__aarch64__) || defined(__arm__)
+        __asm__ volatile("yield");
+#else
+        __atomic_signal_fence(__ATOMIC_ACQUIRE);
+#endif
 }
 static void heap_unlock(void)
 {
@@ -115,7 +121,12 @@ static void *direct_alloc_locked(size_t size, size_t align)
     if (g_nlarge >= LSFG_MAX_LARGE)
         return nullptr;
     for (int i = 0; i < g_nchunks; i++) {
-        size_t off = (g_chunks[i].used + align - 1) & ~(align - 1);
+        /* align the ADDRESS, not the offset: the mapped base is only 16 KiB-aligned, so a 2 MiB
+         * request needs base+off aligned (the old code aligned off alone and broke the contract) */
+        size_t off = g_chunks[i].used;
+        const size_t mis = ((uintptr_t)g_chunks[i].base + off) & (align - 1);
+        if (mis)
+            off += align - mis;
         if (off <= g_chunks[i].size && size <= g_chunks[i].size - off) {
             void *p = g_chunks[i].base + off;
             g_chunks[i].used = off + size;
@@ -140,7 +151,10 @@ static void *direct_alloc_locked(size_t size, size_t align)
     ch->base = (uint8_t *)addr;
     ch->size = need;
     ch->used = 0;
-    size_t off = (ch->used + align - 1) & ~(align - 1);
+    size_t off = 0;
+    const size_t mis = (uintptr_t)ch->base & (align - 1);
+    if (mis)
+        off = align - mis;
     void *p = ch->base + off;
     ch->used = off + size;
     return record_new(p, size);
