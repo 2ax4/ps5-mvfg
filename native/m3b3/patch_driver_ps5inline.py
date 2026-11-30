@@ -37,7 +37,7 @@ anchor = ("const uint32_t *\n"
           "ps5vk_debug_last_submission(VkDevice _device, uint32_t *dwords)\n")
 if text.count(anchor) != 1:
     sys.exit(f"FAIL {path}: anchor matched {text.count(anchor)}x")
-code = r'''/* GTA_TAG: frame n's chain is copied into the game's own DCB of frame n+1 by
+code = r'''/* PS5FG_TAG: frame n's chain is copied into the game's own DCB of frame n+1 by
  * the module's SetFlip hook (patch_driver_ps5inline.py): a wait for the module's copy of the game's frame, the
  * recorded words, and the queue's end packets with the caller's marker. 0 when the recording needs CPU work between
  * steps (copies, splits) or has colour targets, or does not fit. */
@@ -102,6 +102,6 @@ ps5vk_ps5_build_inline(VkCommandBuffer commandBuffer, uint32_t *dst, uint32_t ma
    return (uint32_t)(command.up - dst);
 }
 
-'''.replace("GTA_TAG", TAG)
+'''.replace("PS5FG_TAG", TAG)
 open(path, "w").write(text.replace(anchor, code + anchor))
 print(f"patched {path}: ps5vk_ps5_build_inline")
