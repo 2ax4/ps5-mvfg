@@ -34,9 +34,15 @@ static volatile bool g_fg_hud_mask = true;
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
  * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
- * layout: with HDR output only the motion-vector generator shows a correct picture. */
+ * layout - lsfg_hdr.inc reads and writes them as 2_10_10_10 for it (below; /data/ps5-fg-lsfg-hdr-off: not). */
 static volatile bool g_fg_hdr = false;
 static int g_fg_hdr_votes = 0;
+/* LSFG with 10-bit buffers (default; /data/ps5-fg-lsfg-hdr-off, live, turns it off): its frame and output views are
+ * read and written as 2_10_10_10 (lsfg_hdr.inc), so HDR no longer selects mvfg by itself - the mvfg flag decides, as
+ * in SDR. Off, or when that path cannot work here (lsfg_hdr_unavailable), HDR selects mvfg as before. Tested only on
+ * a base PS5 at 13.60 with the unmodified game. */
+static volatile bool g_fg_lsfg_hdr = true;
+static bool lsfg_hdr_unavailable(void); /* lsfg_hdr.inc: the 10-bit path cannot work here -> HDR selects mvfg */
 
 /* 1 = 10-bit, 0 = 8-bit, -1 = cannot tell. The top byte of a pixel: 8-bit buffers carry alpha there (0xff, or 0x00,
  * or anything if the game left a value in alpha); a 10-bit pixel has its 2-bit alpha in the top two bits (opaque:
@@ -426,10 +432,19 @@ static void mvfg_poll(void)
     }
     /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and the
      * output stays 8-bit (the driver converts on present - verified 2026-11-30). LSFG cannot be used there (it blends
-     * the packed words as four bytes), so HDR selects mvfg by itself. Until the detector has voted, our display
-     * buffers get the real frame copied through instead of a guess. */
+     * the packed words as four bytes), so HDR selects mvfg by itself - only with /data/ps5-fg-lsfg-hdr-off now, or
+     * when lsfg_hdr.inc's 10-bit path cannot work here.
+     * Until the detector has voted, our display buffers get the real frame copied through instead of a guess. */
     const bool mvfg_flag = stat("/data/ps5-fg-mvfg", &st) == 0;
-    const bool want = g_fg_ready && (mvfg_flag || g_fg_hdr);
+    const bool lsfg_hdr = stat("/data/ps5-fg-lsfg-hdr-off", &st) != 0;
+    if (lsfg_hdr != g_fg_lsfg_hdr)
+    {
+        g_fg_lsfg_hdr = lsfg_hdr;
+        flog("/data/ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
+             lsfg_hdr ? "on (its views read/written as 2_10_10_10, lsfg_hdr.inc)"
+                      : "off (/data/ps5-fg-lsfg-hdr-off: HDR selects mvfg by itself)");
+    }
+    const bool want = g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
     g_fg_copy = !g_fg_hdr_voted;
     if (want == g_fg_on)
         return;

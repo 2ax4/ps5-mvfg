@@ -51,8 +51,11 @@ remaining artifacts are in `docs/base-ps5-11.40/`.
 
 **HDR (2026-11-30).** 10-bit display buffers are detected from the game's own buffer: the resolve unpacks the packed
 `2:10:10:10` words and writes 8-bit, and the driver converts on present (packing them ourselves double-converts — that
-was the hue-scrambling bug). mvfg is selected automatically in HDR; the LSFG 30 → 60 path cannot be used there (it
-blends the packed words as four bytes).
+was the hue-scrambling bug). In the 120 build LSFG works in HDR too: its frame and output views are read and written
+as `2_10_10_10` (`native/m3b3/lsfg_hdr.inc`), so HDR no longer selects mvfg by itself - the `ps5-fg-mvfg` flag
+decides, as in SDR. `/data/ps5-fg-lsfg-hdr-off` (live) brings back the old behaviour (HDR selects mvfg), and so does
+a console where that path cannot work. Tested only on a base PS5 at 13.60 with the unmodified game, one generated
+frame per real one. The frozen `VARIANT=60` payload does not have it: its LSFG still flashes green in HDR.
 
 **11.60 backports that keep PSSR** (the game check fails and the game uses PSSR's upscaler instead of the fallback
 the frame generation reads): apply the **"PSSR off"** patch first. Either the PS Patch System entry in
