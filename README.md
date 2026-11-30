@@ -158,8 +158,7 @@ This project is built on its contributors' work. Thank you:
   FPS unlocker; no code included).
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
   patch.
-- **[@Eizovoid](https://github.com/Eizovoid)** ([patches](https://github.com/Eizovoid/gta-vi-ps5-patches)): the "Close
-  game fix" patch.
+- **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
 - **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
   overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
 - **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):
