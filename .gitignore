@@ -14,6 +14,7 @@ lossless.bin
 runs/
 *.raw
 *.png
+!/docs/social-preview.png
 # generated during the one-payload builds
 native/one/tester-obj-*/
 native/one/v60/
