@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define REG_MAGIC UINT64_C(0x6765526d36415447)       /* identifies our resident struct */
+#define REG_MAGIC UINT64_C(0x6765526d46355350)       /* identifies our resident struct ("PS5FmReg") */
 #define REG_PLACEHOLDER UINT64_C(0x5a5a4d52425a5a5a) /* movabs immediate in reghook.c, patched to the struct address */
 /* The reghook runs at the game's startup RegisterBuffers2, where large direct allocations succeed
  * (m2inj allocs 132 MB of buffers there). It ALSO pre-allocates the module's load region here, early,

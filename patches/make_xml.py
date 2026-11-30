@@ -36,18 +36,37 @@ fps_counter = [(0x01b51dec, "74", "eb"),
                (0x0564aa50, "0f85a2000000", "909090909090"),
                (0x09369480, "00" * 36, "56488d05c83c04028d710483fe05720383ee05488b0cc8482b0cf04889c8488b0cf25ec3"),
                (0x01b51e92, "488d05b7b28509c1e103488b0401488b0c11", "e8e975810790909090909090909090909090")]
+# motion blur off: both reads of the motion-blur setting (mov al,[rax+0x528]) become xor al,al. Blur smears exactly what
+# frame generation interpolates. Sites as documented by leomars32012-cyber's FPS unlocker, applied this way by
+# LPZ Framegen (Lilpez, GPL-3.0); no code from either project is included.
+motion_blur_off = [(0x04467792, "8a8028050000", "30c090909090"),
+                   (0x068bbf36, "8a8028050000", "30c090909090")]
+# skip the publisher's logo movie at startup: the jump into the movie path is redirected through a check written into
+# the int3 padding after it. ZiZc3's patch (VI-Patch / the PS Patch System XML), bytes as published.
+skip_intro = [(0x04877f43, "cccccccccccccccccc", "c7470801000000eb0f"),
+              (0x04877f50, "e94be8ffffcccccccccccccccccccccc", "817f04a45f0e057502ebe8e940e8ffff")]
+# the hang / CE-108255-1 when the game is closed from the PS menu after a save was loaded: one flag byte.
+# Eizovoid's patch (the PS Patch System XML), byte as published.
+close_fix = [(0x069743b2, "20", "01")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
   ("PSSR off (frame generation on backports that keep PSSR)", "Makes the game use its non-PSSR upscaler, as the 13.00 backport does: the frame generation reads its motion vectors there. Needed on 11.60 backports that leave the PSSR check alone. Can be combined with one FPS patch.", "ps5-mvfg", pssr_off),
   ("GPU memory -1 GiB (base PS5 frame generation)", "Base PS5: makes the game's single 6236 MiB GPU memory block 1 GiB smaller, so the frame generation's display buffers and memory fit (a base PS5 has ~76 MiB spare, and the game stops at startup without this). Tested on a base PS5, 11.40: plays normally, frame generation runs at stock resolution. Not needed on a PS5 Pro.", "ps5-mvfg", arena_minus_1g),
   ("Built-in FPS counter", "The game's own FPS / CPU / GPU counter at the bottom of the screen, with its FPS and CPU fields fixed. Uses 36 bytes at 0x09369480 in the code's free tail: check other patches you combine it with do not use that range.", "ps5-mvfg", fps_counter),
+  ("Motion blur off (cleaner generated frames)", "Turns the game's motion blur off at both places it is read: the blur smears what frame generation interpolates (fewer smeared edges around the player and cars). Sites from leomars32012-cyber's FPS unlocker, as used by LPZ Framegen (Lilpez). Can be combined with the other patches.", "leomars32012-cyber / LPZ Framegen", motion_blur_off),
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
+  ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
+  ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
 ]
 ok = True
 for name, note, author, lines in variants:
     for addr, o, n in lines:
         got = orig(addr, len(o) // 2).hex()
+        # a backport's eboot (the only plain ELF most people have) already carries the PSSR stub: for that one patch,
+        # the site holding the new bytes counts as a match
+        if lines is pssr_off and got == n:
+            print(f"note: {name} {addr:#x} already holds {n} (a backport eboot)"); continue
         if got != o or len(o) != len(n): ok = False; print(f"MISMATCH {name} {addr:#x}: eboot {got} expected {o} new {n}")
 print("all original bytes match this eboot" if ok else "NOT WRITING")
 if not ok: sys.exit(1)
@@ -60,3 +79,34 @@ for name, note, author, lines in variants:
 x.append('</Patch>')
 open(OUT, 'w', encoding='utf-8', newline='\n').write('\n'.join(x) + '\n')
 print("wrote", OUT)
+
+# optional 3rd argument: the same patches as a C table for the one payload, which applies the ones switched on
+# (/data/ps5-fg-patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
+if len(sys.argv) > 3:
+    ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off": "pssr-off", "GPU memory": "gpumem",
+           "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
+           "Skip intro": "skipintro", "Close game fix": "closefix"}
+    def pid_of(name):
+        return next(v for k, v in ids.items() if name.startswith(k))
+    def carr(h):
+        return ", ".join(f"0x{h[i:i + 2]}" for i in range(0, len(h), 2))
+    h = ["/* generated by patches/make_xml.py - do not edit. The game patches of patches/PPSA38500.xml (app 01.002.001),",
+         " * each site with the original bytes it must hold before it is written: the one payload applies the ones",
+         " * switched on (/data/ps5-fg-patch-<id>) at launch, with the game stopped (native/one/patches.inc). */",
+         "#pragma once", "#include <stdint.h>",
+         "struct gp_line { uint32_t addr; uint32_t len; const uint8_t *orig, *patch; }; /* addr: eboot base 0x400000 */",
+         "struct gp_patch { const char *id, *name; uint32_t nlines; const struct gp_line *lines; };"]
+    for pi, (name, note, author, lines) in enumerate(variants):
+        for li, (addr, o, n) in enumerate(lines):
+            h.append(f"static const uint8_t gp_o{pi}_{li}[] = {{{carr(o)}}};")
+            h.append(f"static const uint8_t gp_n{pi}_{li}[] = {{{carr(n)}}};")
+        h.append(f"static const struct gp_line gp_l{pi}[] = {{")
+        for li, (addr, o, n) in enumerate(lines):
+            h.append(f"    {{{addr:#010x}, {len(o) // 2}, gp_o{pi}_{li}, gp_n{pi}_{li}}},")
+        h.append("};")
+    h.append("static const struct gp_patch GP_PATCHES[] = {")
+    for pi, (name, note, author, lines) in enumerate(variants):
+        h.append(f'    {{"{pid_of(name)}", "{name}", {len(lines)}, gp_l{pi}}},')
+    h += ["};", f"#define GP_COUNT {len(variants)}"]
+    open(sys.argv[3], 'w', encoding='utf-8', newline='\n').write('\n'.join(h) + '\n')
+    print("wrote", sys.argv[3])

@@ -9,6 +9,9 @@ Scaling's frame generation. Research code.
 
 - `BUILD.md` - how to build it and the per-console knobs.
 - `native/one/` - the one-file payload (`build.sh`: `VARIANT=120|60`, `TESTER=1`).
+- `native/auto/` - the auto-launcher (`build.sh`, `PAYLOAD=<payload>`): send it once after jailbreaking; it stays
+  resident and arms frame generation for every game launch (a launch whose last session never ran properly is
+  skipped once, with a notification). It also reads the stats overlay's sensors. Log: `/data/ps5-fg-auto.txt`.
 - `native/m3b3/` - the in-game module (frame generation, `mvfg.comp`) and its loader `m3b3c.c`.
 - `native/m2r/` - the launch-time injector; `native/m3b2/` - the loader's shared structs and in-game blobs.
 - `native/tool/` - ps5-native-tool (the module link step); `native/tools/` - PC-side tools.
@@ -68,6 +71,32 @@ the frame generation reads): apply the **"PSSR off"** patch first. Either the PS
 starting the game. It stays running and patches every launch, like the VI-Patch payload. Both write `31 c0 c3` at
 `eboot+0x8f67550`, which is what the 13.00 backport writes.
 
+**Motion blur off** (optional, any console): the **"Motion blur off (cleaner generated frames)"** entry in
+`patches/PPSA38500.xml` turns the game's motion blur off at both places it is read. Blur smears exactly what frame
+generation interpolates, so edges around the player and cars come out cleaner. The sites are leomars32012-cyber's,
+as applied by LPZ Framegen.
+
+**In-game menu** (120 build): hold **L1 + R1 and click the touchpad**. Up / Down select, Left / Right / Cross change,
+Circle closes; the game gets no input while it is open. Every item is one of the `/data/ps5-fg-*` switches, written
+at once and kept for the next launch (the LSFG flow scale applies at the next launch). Text: DejaVu Sans
+(`third_party/dejavu-fonts/LICENSE`). To see it on a PC with the console's own drawing code:
+`python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
+
+**Stats overlay** (the menu's **Overlay & patches** page): small text in the top-left corner - real and total fps (our
+own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan
+duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
+game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
+
+**Game patches without the PS Patch System** (the menu's **Overlay & patches** page): frame rate (OFF / UNLOCKED /
+40 LOCK / FULL), 120 Hz output, motion blur, PSSR, the game's FPS counter, GPU memory -1 GiB, skip intro logos
+(ZiZc3's patch) and the close game fix (Eizovoid's patch: no hang / CE-108255-1 closing after a save). The payload applies
+the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
+as `patches/PPSA38500.xml` (`native/one/game_patches.h`, written by `patches/make_xml.py`) and only where the game still
+holds the original bytes; a patch the PS Patch System already applied is left alone. They apply at the next launch.
+**120 Hz output: FORCED** makes the call the PS Patch System's "120 Hz forced" makes (`sceVideoOutConfigureOutput`
+with request 15), from the module before it measures the refresh. Tested on a PS5 Pro, 13.00, without the PS Patch
+System loaded: frame-rate unlock + 120 Hz forced gave the full 40 -> 120 (2 generated frames per real one at 119.9 Hz).
+
 To add one:
 
 1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
@@ -122,3 +151,15 @@ This project is built on its contributors' work. Thank you:
 - **[@Dreh42](https://github.com/Dreh42)**: the base PS5 13.60 backport fingerprint and memory findings (#5).
 - **[@Aznracer](https://github.com/Aznracer)**: 13.60 Pro tuning of the motion-vector resolve, a live tuning tool, and
   confirming packed HDR output on 13.60 (#34, in review).
+- **[@Lilpez](https://github.com/Lilpez)** ([LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen), GPL-3.0): the
+  motion-blur-off patch as applied there, the launch-time GPU-memory cut approach and its base PS5 13.60 results, and
+  ideas this project is adopting (launcher, crash fallback, in-game menu, Guard).
+- **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (from their
+  FPS unlocker; no code included).
+- **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
+  patch.
+- **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
+- **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
+  overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
+- **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):
+  the 120 Hz output call that "120 Hz forced" makes, which the payload now makes itself.

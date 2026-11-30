@@ -1490,6 +1490,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* The threadblob calls the entry as `entry(s)` (one arg), so the shared struct
      * arrives in rdi = argc, not in rsi = argp. Read it from argc. */
     const struct alloc_shared *sh = (const struct alloc_shared *)(uintptr_t)argc;
+#ifdef G6_HAS_MENU
+    g_menu_ash = sh; /* the stats overlay's sensor functions (menu.inc) */
+#endif
     if (sh && sh->fn_malloc)
         lsfg_heap_init((void *(*)(size_t))sh->fn_malloc, (void (*)(void *))sh->fn_free,
                        (void *(*)(size_t, size_t))sh->fn_calloc, (void *(*)(void *, size_t))sh->fn_realloc,
@@ -2096,6 +2099,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
              (unsigned long long)g_tsc_hz, (unsigned long long)hz, (unsigned long long)g_period_ticks);
 #if G6_MULTIGEN
         /* 40->120: 120 Hz -> 2 generated per real at a 40 fps base, 60 Hz -> 1 at 30 (loop_label_multi.inc) */
+#ifdef G6_HAS_MENU
+        if (g_reg_handle >= 0)
+            menu_hz_bringup(g_reg_handle); /* 120 Hz output (menu.inc), before the refresh is measured */
+#endif
         if (g_reg_handle >= 0)
             measure_refresh(g_reg_handle);
         else
@@ -2143,6 +2150,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #endif
 #if G6_MVFG
         mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), off until /data/ps5-fg-mvfg */
+#endif
+#ifdef G6_HAS_MENU
+        menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
 #endif
     }
     /* (c) install the per-flip hook. The GOT currently holds the loader payload's one-shot

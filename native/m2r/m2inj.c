@@ -51,6 +51,9 @@ static unsigned g_nbuf(void) {
 }
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 120
+/* how long main() watches for the launch: WAIT_LAUNCH_S, or < 0 = no limit (the one payload sets that when the
+ * auto-launcher armed it: it is sent before the game starts and waits for whenever the player launches it) */
+int m2inj_wait_launch_s = WAIT_LAUNCH_S;
 #define WAIT_REG_S 90
 
 typedef struct app_info {
@@ -182,6 +185,11 @@ static uintptr_t lib_sym(pid_t pid, const char *const *libs, int nlibs, const ch
 /* the one payload (native/one) defines this: 1 = the game's code is the build these addresses are for */
 int M2INJ_VERIFY(int pid, uintptr_t base);
 #endif
+#ifdef M2INJ_PATCH
+/* the one payload (native/one/patches.inc) defines this: apply the game patches switched on, once per new game process
+ * and before anything else (the game check included); 0 = the game's code is not readable yet */
+int M2INJ_PATCH(int pid);
+#endif
 
 /* Try to install the hook on `pid`. Returns 1 if installed (or already ours), 0 if the process is not ready yet,
  * -1 (M2INJ_VERIFY builds only) if the game is not the build these addresses are for - nothing written. */
@@ -300,7 +308,11 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 }
 
 int main(void) {
-    out("m2inj: launch-time injector. Close the game, then launch it now. Waiting up to %d s...\n", WAIT_LAUNCH_S);
+    if (m2inj_wait_launch_s < 0)
+        out("m2inj: launch-time injector, armed: waiting for the game launch (no time limit)...\n");
+    else
+        out("m2inj: launch-time injector. Close the game, then launch it now. Waiting up to %d s...\n",
+            m2inj_wait_launch_s);
     raise_rights();
     const uint32_t fw = kernel_get_fw_version();
     g_fw = fw_profile_for(fw);
@@ -311,9 +323,22 @@ int main(void) {
     out("firmware %#x -> profile %s%s\n", fw, g_fw->name, g_fw->tested ? "" : " (UNTESTED on this firmware)");
     pid_t hooked = 0;
     uintptr_t data = 0;
-    const int iters = WAIT_LAUNCH_S * 1000 / POLL_MS;
-    for (int i = 0; i < iters && !hooked; i++) {
+    const int forever = m2inj_wait_launch_s < 0;
+    const int iters = forever ? 0 : m2inj_wait_launch_s * 1000 / POLL_MS;
+#ifdef M2INJ_PATCH
+    pid_t patched = 0;
+#endif
+    for (int i = 0; (forever || i < iters) && !hooked; i++) {
         pid_t pid = find_game();
+#ifdef M2INJ_PATCH
+        if (pid > 0 && pid != patched) {
+            if (!M2INJ_PATCH((int)pid)) {
+                sleep_ms(POLL_MS);
+                continue;
+            }
+            patched = pid;
+        }
+#endif
         const int t = pid > 0 ? try_install(pid, &data) : 0;
         if (t < 0) {
             out("this game is not the build these addresses were made for: nothing written\nm2inj: done\n");
@@ -323,11 +348,11 @@ int main(void) {
             hooked = pid;
         else
             sleep_ms(POLL_MS);
-        if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
-            out("...still watching for a fresh the game launch (%ds)\n", (i + 1) * POLL_MS / 1000);
+        if (!forever && i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
+            out("...still watching for a fresh game launch (%ds)\n", (i + 1) * POLL_MS / 1000);
     }
     if (!hooked) {
-        out("no the game process became hookable in time\nm2inj: done\n");
+        out("no game process became hookable in time\nm2inj: done\n");
         return 1;
     }
     out("waiting for the game's startup registration (up to %d s)...\n", WAIT_REG_S);

@@ -19,7 +19,7 @@
 #include <ps5/mdbg.h>
 
 #define TITLE_ID "PPSA38500"
-#define ALLOCMON_MAGIC UINT64_C(0x6e6f6d4136544147)
+#define ALLOCMON_MAGIC UINT64_C(0x6e6f6d4146355350) /* "PS5FAmon", as alloc_mon_shared.h */
 #define VA_DATA 0xe7c6000u
 #define MAXE 128
 
