@@ -37,10 +37,11 @@ struct fg_push
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
-/* The HUD boxes always on, with the minimap's full rectangle (the default; console test 2026-11-30, Pro 13.00 SDR:
- * #27's check missed the minimap in a moving scene, so it got warped - a doubled panel, a smeared map - and its
- * panel-shaped box cut the rim icons in half). /data/ps5-fg-huddetect (live) turns #27's check on instead. */
-static volatile bool g_fg_hud_always = true;
+/* The HUD boxes only while the minimap / compass is seen on screen (#27's check): the default again since the owner's
+ * test of main with #92 (2026-11-30, Pro 13.00 SDR: DETECT judged best). /data/ps5-fg-hudalways (live) keeps them always
+ * on with the minimap's full rectangle (the earlier default: one test saw #27's check miss the minimap in a moving
+ * scene). The old opt-in /data/ps5-fg-huddetect now means the default. */
+static volatile bool g_fg_hud_always = false;
 /* the extra HUD rectangles (mvfg.comp, hud_mask bit 2): status bars, money, vehicle-name popup. On unless
  * /data/ps5-fg-nohudextra exists (live, for A/B). */
 static volatile bool g_fg_hud_extra = true;
@@ -475,13 +476,15 @@ static void mvfg_poll(void)
         flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
-    const bool always = stat("/data/ps5-fg-huddetect", &st) != 0;
-    if (always != g_fg_hud_always)
+    const bool always = stat("/data/ps5-fg-hudalways", &st) == 0;
+    static bool hud_logged = false;
+    if (always != g_fg_hud_always || !hud_logged)
     {
         g_fg_hud_always = always;
+        hud_logged = true;
         flog("/data/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
-             always ? "always on, the minimap's full rectangle (the default)"
-                    : "only while the minimap / compass is seen on screen (/data/ps5-fg-huddetect)");
+             always ? "always on, the minimap's full rectangle (/data/ps5-fg-hudalways)"
+                    : "only while the minimap / compass is seen on screen (the default)");
     }
     {
         const bool extra = stat("/data/ps5-fg-nohudextra", &st) != 0;
@@ -630,7 +633,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.t1 = 2.0f / 3.0f;
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
-     * bit 4 = the minimap and compass boxes always on (default; off with /data/ps5-fg-huddetect): their check is skipped */
+     * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
