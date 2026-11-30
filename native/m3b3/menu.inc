@@ -12,8 +12,11 @@
  * Drawing: a low-priority thread renders the menu when something on it changes (md_render, ~20-40 ms) and converts it
  * into the display format (md_convert) in one of two buffers; the present thread blends the finished one into every
  * frame it shows, during the copy show() makes anyway (md_copy_frame: the region's 88 tiles blended, the rest copied).
- * Memory (~19 MiB, direct memory) is taken at the first opening and kept. */
+ * Memory: ~25 MiB of CPU-mapped memory from the driver's pool, taken at bring-up (menu_alloc_vma, lsfg_test.cpp) - the
+ * module's own direct-memory heap gets no chunks late in the game (2026-11-30: 79 tries, 0 chunks); direct memory at the
+ * first opening is only the fallback. */
 #include "menu_draw.h"
+#define G6_HAS_MENU 1 /* lsfg_test.cpp: give the menu its memory at bring-up */
 
 #define MENU_PAD_GOT (GAME_BASE + 0xa3ea780ull) /* scePadReadState */
 #define MB_OPTIONS 0x8u
@@ -43,8 +46,21 @@ static volatile uint64_t g_menu_last_show = 0; /* tsc of the last frame show() p
 static uint64_t g_menu_install_t = 0;
 static bool g_menu_pad_logged = false;
 
-/* input state (game thread) */
-static uint32_t g_mpad_prev = 0;
+/* input state (game thread). The game reads more than one pad handle a frame (2026-11-30: ~77 reads a second at
+ * 40 fps): presses taken read-to-read across handles fired on nearly every read (the selection raced, the shortcut
+ * toggled the menu on and off while held). So each handle keeps its last buttons and the menu works on all of them
+ * together (a handle not read for 0.1 s drops out). */
+#define MPAD_MAX 8
+struct mpad_slot
+{
+    int32_t handle;
+    uint32_t b;
+    uint64_t t, reads;
+};
+static mpad_slot g_mpads[MPAD_MAX];
+static int g_mnpads = 0;
+static volatile int g_mpad_lock = 0;
+static uint32_t g_mpad_prev = 0; /* the handles' buttons together, at the previous read */
 static uint64_t g_mpad_repeat_t = 0;
 static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
 
@@ -104,9 +120,26 @@ static bool menu_hdr_now(void)
 
 /* ---- the game's scePadReadState, through us ---- */
 typedef int32_t (*pad_read_fn)(int32_t, void *);
+static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
 static void menu_input(uint32_t b, uint64_t now)
 {
-    const uint32_t pressed = b & ~g_mpad_prev;
+    /* a press: down now and not down at any read in the last 50 ms (an empty read in between is not a release) */
+    uint32_t pressed = 0, recent = 0;
+    for (int i = 0; i < 31; i++)
+    {
+        const uint32_t bit = 1u << i;
+        const uint64_t seen = g_mbtn_seen[i];
+        const bool was = seen && seen <= now && TSC_NS(seen, now) < 50000000ull;
+        if (b & bit)
+        {
+            if (!was)
+                pressed |= bit;
+            g_mbtn_seen[i] = now;
+            recent |= bit;
+        }
+        else if (was)
+            recent |= bit;
+    }
     g_mpad_prev = b;
     const uint64_t last = g_menu_last_show;
     const bool live = last && (now < last || TSC_NS(last, now) < 300000000ull);
@@ -130,7 +163,7 @@ static void menu_input(uint32_t b, uint64_t now)
         g_mpad_hold = true;
         return;
     }
-    if (g_mpad_hold && !(b & MENU_COMBO))
+    if (g_mpad_hold && !(recent & MENU_COMBO))
         g_mpad_hold = false;
     if (!g_menu_open || g_mpad_hold)
         return;
@@ -163,6 +196,25 @@ static void menu_input(uint32_t b, uint64_t now)
     if (pressed & MB_CIRCLE)
         g_menu_open = false, g_menu_change++;
 }
+/* this handle's buttons in, all handles' buttons out (those read in the last 0.1 s) */
+static uint32_t menu_pad_merge(int32_t handle, uint32_t b, uint64_t now)
+{
+    mpad_slot *s = nullptr;
+    for (int i = 0; i < g_mnpads && !s; i++)
+        if (g_mpads[i].handle == handle)
+            s = &g_mpads[i];
+    if (!s)
+    {
+        s = &g_mpads[g_mnpads < MPAD_MAX ? g_mnpads++ : MPAD_MAX - 1];
+        s->handle = handle, s->reads = 0;
+    }
+    s->b = b, s->t = now, s->reads++;
+    uint32_t all = 0;
+    for (int i = 0; i < g_mnpads; i++)
+        if (g_mpads[i].t <= now && TSC_NS(g_mpads[i].t, now) < 100000000ull)
+            all |= g_mpads[i].b;
+    return all;
+}
 static int32_t menu_pad_hook(int32_t handle, void *data)
 {
     const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
@@ -170,11 +222,17 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     if (rc != 0 || !data)
         return rc;
     uint8_t *d = (uint8_t *)data;
-    const uint32_t b = *(const uint32_t *)d;
-    menu_input(b, tsc());
-    if (g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO)
+    const uint32_t own = *(const uint32_t *)d;
+    while (__atomic_exchange_n(&g_mpad_lock, 1, __ATOMIC_ACQUIRE)) /* in case the game reads from two threads */
+        __asm__ volatile("pause");
+    const uint64_t now = tsc();
+    const uint32_t b = menu_pad_merge(handle, own & 0x7fffffffu, now);
+    menu_input(b, now);
+    const bool mask = g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO;
+    __atomic_store_n(&g_mpad_lock, 0, __ATOMIC_RELEASE);
+    if (mask)
     {
-        *(uint32_t *)d = b & 0x80000000u; /* no buttons (the top bit is not a button) */
+        *(uint32_t *)d = own & 0x80000000u; /* no buttons (the top bit is not a button) */
         d[4] = d[5] = d[6] = d[7] = 0x80; /* sticks centred */
         d[8] = d[9] = 0;                  /* triggers released */
         d[52] = 0;                        /* ScePadData.touchData.touchNum: no touches */
@@ -197,23 +255,47 @@ static int g_mthread_rc = -99;
 static bool g_malloc_failed = false;
 static uint64_t g_mrenders = 0, g_mblends = 0;
 
+#define MENU_CV_BYTES ((size_t)MD_W * MD_H * 8u)
+#define MENU_COL_BYTES ((size_t)MD_TILES * MD_TILE_TEXELS * 4u)
+#define MENU_ALPHA_BYTES ((size_t)MD_TILES * MD_TILE_TEXELS)
+#define MENU_MEM_BYTES (MENU_CV_BYTES + 2u * MENU_COL_BYTES + 2u * MENU_ALPHA_BYTES + 64u)
+/* the canvas and both pictures out of one block (every part a multiple of 64 bytes) */
+static void menu_carve(void *mem)
+{
+    uint8_t *p = (uint8_t *)(((uintptr_t)mem + 63u) & ~(uintptr_t)63u);
+    g_mcol[0] = (uint32_t *)(p + MENU_CV_BYTES);
+    g_mcol[1] = (uint32_t *)(p + MENU_CV_BYTES + MENU_COL_BYTES);
+    g_malpha[0] = p + MENU_CV_BYTES + 2u * MENU_COL_BYTES;
+    g_malpha[1] = g_malpha[0] + MENU_ALPHA_BYTES;
+    __atomic_store_n(&g_mcv, (uint16_t *)p, __ATOMIC_RELEASE); /* last: the menu thread starts from it */
+}
+/* bring-up (lsfg_test.cpp, its own thread, right after mvfg_init - the allocator is externally synchronized): the
+ * memory from the driver's pool, CPU-mapped like LSFG's frame images (which show() reads at full speed) */
+static void menu_alloc_vma(VmaAllocator allocator)
+{
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = MENU_MEM_BYTES;
+    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    VmaAllocationCreateInfo aci = {};
+    aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+    aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation alloc = VK_NULL_HANDLE;
+    VmaAllocationInfo info = {};
+    const VkResult r = allocator ? vmaCreateBuffer(allocator, &bci, &aci, &buffer, &alloc, &info) : VK_ERROR_UNKNOWN;
+    if (r == VK_SUCCESS && info.pMappedData)
+        menu_carve(info.pMappedData);
+    flog("/data/ps5-worker.txt", "menu: %llu KiB from the driver's pool -> %d (mapped %p)\n",
+         (unsigned long long)(MENU_MEM_BYTES >> 10), (int)r, info.pMappedData);
+}
+/* the menu thread, at the first opening, only if bring-up had no memory for it: direct memory */
 static bool menu_alloc(void)
 {
-    g_mcv = (uint16_t *)aligned_alloc(64, (size_t)MD_W * MD_H * 8u);
-    for (int i = 0; i < 2; i++)
-    {
-        g_mcol[i] = (uint32_t *)aligned_alloc(64, (size_t)MD_TILES * MD_TILE_TEXELS * 4u);
-        g_malpha[i] = (uint8_t *)aligned_alloc(64, (size_t)MD_TILES * MD_TILE_TEXELS);
-    }
-    if (g_mcv && g_mcol[0] && g_mcol[1] && g_malpha[0] && g_malpha[1])
-        return true;
-    free(g_mcv), g_mcv = nullptr;
-    for (int i = 0; i < 2; i++)
-    {
-        free(g_mcol[i]), g_mcol[i] = nullptr;
-        free(g_malpha[i]), g_malpha[i] = nullptr;
-    }
-    return false;
+    void *mem = aligned_alloc(64, MENU_MEM_BYTES);
+    if (!mem)
+        return false;
+    menu_carve(mem);
+    return true;
 }
 
 static void *menu_thread(void *arg)
@@ -231,10 +313,13 @@ static void *menu_thread(void *arg)
             usleep(20000);
             continue;
         }
-        if (!g_mcv)
+        if (!__atomic_load_n(&g_mcv, __ATOMIC_ACQUIRE))
         {
-            const bool ok = !g_malloc_failed && menu_alloc();
-            flog("/data/ps5-worker.txt", "menu: picture buffers %s\n", ok ? "allocated (19 MiB)" : "NOT allocated: menu off");
+            const bool first = !g_malloc_failed;
+            const bool ok = first && menu_alloc();
+            if (first) /* one line, not one per opening */
+                flog("/data/ps5-worker.txt", "menu: picture buffers %s\n",
+                     ok ? "from direct memory" : "NOT allocated (no pool memory at bring-up, no direct memory): menu off");
             if (!ok)
             {
                 g_malloc_failed = true;
@@ -404,9 +489,14 @@ static void menu_poll(void)
     if (open != g_menu_was_open)
     {
         g_menu_was_open = open;
-        flog("/data/ps5-worker.txt", "menu: %s (opens %llu, pad reads %llu, masked %llu, pictures %llu, frames %llu)\n",
+        char pads[160] = "";
+        for (int i = 0, n = 0; i < g_mnpads && n < (int)sizeof(pads) - 40; i++)
+            n += snprintf(pads + n, sizeof(pads) - (size_t)n, " %#x:%llu", (unsigned)g_mpads[i].handle,
+                          (unsigned long long)g_mpads[i].reads);
+        flog("/data/ps5-worker.txt",
+             "menu: %s (opens %llu, pad reads %llu, masked %llu, pictures %llu, frames %llu; handle:reads%s)\n",
              open ? "opened" : "closed", (unsigned long long)g_menu_opens, (unsigned long long)g_menu_pad_calls,
-             (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends);
+             (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends, pads);
     }
     const uint32_t v = g_menu_values;
     if (v == g_menu_values_applied)

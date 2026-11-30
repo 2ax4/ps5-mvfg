@@ -336,12 +336,21 @@ static void md_render(uint16_t *cv, const md_view &v)
         const float py = (float)y + 0.5f;
         const md_rgb body = md_mix(BODY0, BODY1, py / MD_H);
         const float sheen = md_clip01(1.f - (py - MD_INSET) / 220.f) * 0.05f;
+        /* well inside the border (d < -3.5: no glow, no stroke) a row is one colour: worked out once */
+        uint16_t in[4] = {0, 0, 0, 0};
+        md_over(in, body, 0.88f);
+        md_over(in, MD_WHITE, sheen);
         uint16_t *c = md_px(cv, 0, y);
         for (int x = 0; x < MD_W; x++, c += 4)
         {
-            c[0] = c[1] = c[2] = c[3] = 0;
             const float px = (float)x + 0.5f;
             const float d = md_sd_rrect(px, py, cx, cy, hw, hh, MD_RAD);
+            if (d < -3.5f)
+            {
+                memcpy(c, in, 8);
+                continue;
+            }
+            c[0] = c[1] = c[2] = c[3] = 0;
             if (d > 100.f)
                 continue;
             const md_rgb gr = md_grad(px, py);
@@ -482,9 +491,24 @@ static void md_convert(const uint16_t *cv, uint32_t *col, uint8_t *alpha, bool h
     for (uint32_t y = 0; y < MD_H; y++)
     {
         const uint16_t *c = cv + (size_t)y * MD_W * 4u;
+        uint64_t last_key = ~0ull; /* the previous texel of the row: most of the panel repeats along a row */
+        uint32_t last_col = 0;
+        uint8_t last_a = 0;
         for (uint32_t x = 0; x < MD_W; x++, c += 4)
         {
             const uint32_t idx = md_tile_index(x, y);
+            if (hdr)
+            {
+                uint64_t key;
+                memcpy(&key, c, 8);
+                if (key == last_key)
+                {
+                    col[idx] = last_col;
+                    alpha[idx] = last_a;
+                    continue;
+                }
+                last_key = key;
+            }
             const uint32_t a8 = ((uint32_t)c[3] * 255u + 32767u) / 65535u;
             if (!hdr)
             {
@@ -495,8 +519,8 @@ static void md_convert(const uint16_t *cv, uint32_t *col, uint8_t *alpha, bool h
             }
             if (!a8)
             {
-                col[idx] = 0;
-                alpha[idx] = 0;
+                col[idx] = last_col = 0;
+                alpha[idx] = last_a = 0;
                 continue;
             }
             /* unpremultiply -> sRGB code -> linear -> BT.2020 -> PQ code, premultiplied again */
@@ -516,8 +540,8 @@ static void md_convert(const uint16_t *cv, uint32_t *col, uint8_t *alpha, bool h
                 const int i = (int)(md_sqrt(md_clip01(l2020[k])) * 4095.f + 0.5f);
                 pq[k] = (uint32_t)g_mf_pq[i > 4095 ? 4095 : i] * a8 / 255u;
             }
-            col[idx] = pq[0] | (pq[1] << 10) | (pq[2] << 20);
-            alpha[idx] = (uint8_t)a8;
+            col[idx] = last_col = pq[0] | (pq[1] << 10) | (pq[2] << 20);
+            alpha[idx] = last_a = (uint8_t)a8;
         }
     }
 }

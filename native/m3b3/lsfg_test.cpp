@@ -2144,6 +2144,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_MVFG
         mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), off until /data/ps5-fg-mvfg */
 #endif
+#ifdef G6_HAS_MENU
+        menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
+#endif
     }
     /* (c) install the per-flip hook. The GOT currently holds the loader payload's one-shot
      * blob hook (it restores only after this returns), so the TRUE original SetFlip comes
