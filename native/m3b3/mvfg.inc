@@ -2,8 +2,8 @@
  * HANDOFF item 51). Included by loop_label_inline.inc after mvview.inc (it uses mvview's upscaler hook, its
  * descriptor snapshot mv_snapshot and its two dummy views for the game's motion and depth).
  *
- * /data/ps5-fg-mvfg (live) switches the chain from LSFG to this generator; removing it switches back (LSFG's
- * history restarts). Everything else stays: the inline block, the frame ring, the output images the present thread
+ * This generator is the default (since v0.5); /data/ps5-fg-lsfg (live, or the menu's Generator row) switches the chain
+ * to LSFG, removing it switches back (LSFG's history restarts when it comes on). Everything else stays: the inline block, the frame ring, the output images the present thread
  * shows, the pacing. Per block j (recorded at frame j's publish, run at frame j+1's flip - item 50's command-buffer
  * ring keeps its tables and push constants alive until then):
  *   pass 0  snapshot the live motion + depth (frame j+1's, items 48/50) into ring slot (j+1) % 3, tagged j+1;
@@ -391,7 +391,8 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
                 sets = sets && g_fg_set_resolve[r][g][target];
             }
     g_fg_ready = sets;
-    flog(L, "mvfg: descriptor sets -> %s; %s (mkdir /data/ps5-fg-mvfg to switch from LSFG)\n", sets ? "ok" : "FAILED",
+    flog(L, "mvfg: descriptor sets -> %s; %s (the default generator; /data/ps5-fg-lsfg or the menu picks LSFG)\n",
+         sets ? "ok" : "FAILED",
          sets ? "READY" : "not available");
 }
 
@@ -522,7 +523,10 @@ static void mvfg_poll(void)
      * blends the packed words as four bytes, so HDR selects mvfg by itself - unless the opt-in /data/ps5-fg-lsfg-hdr
      * (lsfg_hdr.inc: LSFG's views read/written as 2_10_10_10) is set and that path works here.
      * Until the detector has voted, our display buffers get the real frame copied through instead of a guess. */
-    const bool mvfg_flag = stat("/data/ps5-fg-mvfg", &st) == 0;
+    /* the generator: MOTION by default (2026-11-30: testers without the old opt-in flag were all on LSFG in SDR);
+     * /data/ps5-fg-lsfg picks LSFG (the menu's Generator row writes it). The old /data/ps5-fg-mvfg flag only ever meant
+     * MOTION, which is now the default anyway. */
+    const bool mvfg_flag = stat("/data/ps5-fg-lsfg", &st) != 0;
     const bool lsfg_hdr = stat("/data/ps5-fg-lsfg-hdr", &st) == 0; /* opt-in */
     if (lsfg_hdr != g_fg_lsfg_hdr)
     {

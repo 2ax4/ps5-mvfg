@@ -97,7 +97,7 @@ static uint64_t g_cmd_ring_switches = 0;
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
 #if G6_MVFG
-#include "mvfg.inc" /* motion-vector frame generation (item 51), switched live by /data/ps5-fg-mvfg */
+#include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/ps5-fg-lsfg picks LSFG */
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #endif
 

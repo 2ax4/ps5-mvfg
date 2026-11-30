@@ -89,7 +89,7 @@ static void flag_set(const char *name, bool on)
 static void menu_read_switches(void)
 {
     g_mval[MI_GEN] = flag_on("gens0") ? 2 : flag_on("gens1") ? 1 : 0;
-    g_mval[MI_ENGINE] = flag_on("mvfg") ? 0 : 1;
+    g_mval[MI_ENGINE] = flag_on("lsfg") ? 1 : 0; /* MOTION unless /data/ps5-fg-lsfg (mvfg.inc) */
     g_mval[MI_HUDBOX] = flag_on("huddetect") ? 1 : 0;
     g_mval[MI_STALE] = flag_on("nostale") ? 1 : 0;
     g_mval[MI_CUT] = flag_on("nocut") ? 1 : 0;
@@ -111,7 +111,8 @@ static void menu_write_switches(void)
 {
     flag_set("gens0", g_mval[MI_GEN] == 2);
     flag_set("gens1", g_mval[MI_GEN] == 1);
-    flag_set("mvfg", g_mval[MI_ENGINE] == 0);
+    flag_set("lsfg", g_mval[MI_ENGINE] == 1);
+    flag_set("mvfg", g_mval[MI_ENGINE] == 0); /* the old opt-in flag, kept in step for older builds */
     flag_set("huddetect", g_mval[MI_HUDBOX] == 1);
     flag_set("nostale", g_mval[MI_STALE] == 1);
     flag_set("nocut", g_mval[MI_CUT] == 1);

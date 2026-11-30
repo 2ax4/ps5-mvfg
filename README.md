@@ -4,6 +4,10 @@ Frame generation injected into a PS5 game on a jailbroken PS5 Pro: 40 -> 120 fps
 generation (the game's motion vectors and depth, like FSR 3 / DLSS frame generation), and 30 -> 60 with Lossless
 Scaling's frame generation. Research code.
 
+The 120 builds use the motion-vector generator by default, in SDR and HDR (before v0.5 SDR started on Lossless
+Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generator** row, or the folder
+`/data/ps5-fg-lsfg`, switches to LSFG.
+
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
 
@@ -73,7 +77,7 @@ remaining artifacts are in `docs/base-ps5-11.40/`.
 included, and that is the path verified in HDR on a PS5 Pro (an 8-bit write instead gave an acid-washed picture on base
 PS5s). mvfg is selected automatically in HDR; LSFG's chain blends the packed words as four bytes. **Experimental,
 opt-in:** with `/data/ps5-fg-lsfg-hdr` (live) the 120 build's LSFG reads and writes its frame and output views as
-`2_10_10_10` (`native/m3b3/lsfg_hdr.inc`), and HDR then no longer selects mvfg by itself - the `ps5-fg-mvfg` flag
+`2_10_10_10` (`native/m3b3/lsfg_hdr.inc`), and HDR then no longer selects mvfg by itself - the generator choice
 decides, as in SDR (a console where that path cannot work falls back to mvfg). Tested only on a base PS5 at 13.60 with
 the unmodified game, one generated frame per real one. The frozen `VARIANT=60` payload does not have it: its LSFG
 still flashes green in HDR. Set HDR before launching the game: switching it in-game pauses frame generation (the

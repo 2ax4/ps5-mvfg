@@ -2149,7 +2149,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         mvview_init(device, allocator); /* the motion-vector view (mvview.inc, inline loop only) */
 #endif
 #if G6_MVFG
-        mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), off until /data/ps5-fg-mvfg */
+        mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg */
 #endif
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
