@@ -42,10 +42,13 @@ int m3b3c_main(void);
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
-#define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u) /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
+#define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG 0x62eae60u
-#define VA_STUB 0x8f6af80u                /* the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
-#define VA_STUB_END 0x8f6b000u            /* m3b3c's threadblob starts here */
+#define VA_APPLY_SLOT_PSSR (0xa34c440u + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (mvview.inc) */
+#define VA_APPLY_ORIG_PSSR 0x62e6c60u
+#define VA_STUB 0x8f6af80u                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
+#define VA_STUB_PSSR 0x8f6afa0u                    /* PSSR counting stub in the cave's gap */
+#define VA_STUB_END 0x8f6b000u                     /* m3b3c's threadblob starts here */
 #define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
@@ -92,7 +95,8 @@ int m3b3c_main(void);
 _Static_assert(VA_REG_DATA + sizeof(struct reg_shared) <= VA_COUNT, "reg_shared overlaps the stub counter");
 _Static_assert(VA_ALLOC_DATA + sizeof(struct alloc_shared) <= VA_COUNT, "alloc_shared overlaps the stub counter");
 #define STUB_LEN 21u /* lock inc [counter] (8) + movabs r11, orig (10) + jmp r11 (3) */
-_Static_assert(VA_STUB + STUB_LEN <= VA_STUB_END, "stub does not fit the cave gap");
+_Static_assert(VA_STUB + STUB_LEN <= VA_STUB_PSSR && VA_STUB_PSSR + STUB_LEN <= VA_STUB_END,
+               "stubs do not fit the cave gap");
 
 typedef struct app_info {
     uint32_t app_id;
@@ -215,13 +219,27 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
         return 0;
     return -1;
 }
-/* an 8-byte pointer the game reads (GOT / vtable slot): written with the game stopped, as m2inj's set_got */
-static int set_ptr(pid_t pid, uintptr_t at, uint64_t value) {
+/* 8-byte pointers the game reads (GOT / vtable slots): written with the game stopped, as m2inj's set_got.
+ * If rollback is non-NULL and a later write fails, any earlier writes are restored inside the same stop. */
+static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback) {
     const int stopped = (kill(pid, SIGSTOP) == 0);
     if (stopped)
         for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
             sleep_ms(2);
-    const int r = wr(pid, at, &value, 8);
+    int r = 0;
+    size_t done = 0;
+    for (size_t k = 0; k < n; k++) {
+        if (wr(pid, at[k], &value[k], 8) != 0) {
+            r = -1;
+            if (rollback) {
+                for (size_t j = 0; j < done; j++)
+                    (void)wr(pid, at[j], &rollback[j], 8);
+                break;
+            }
+        } else {
+            done++;
+        }
+    }
     if (stopped)
         for (int i = 0; i < 10; i++) {
             kill(pid, SIGCONT);
@@ -304,25 +322,16 @@ static void poll_alloc_log(pid_t pid, uintptr_t base) {
     }
 }
 
-/* 1 = the game is drawing its world; 0 = gave up (the game ended, timed out, or the stub could not go in) */
-static int wait_for_world(pid_t pid, uintptr_t base) {
-    const uintptr_t slot = base + VA_APPLY_SLOT, orig = base + VA_APPLY_ORIG;
-    const uintptr_t stub = base + VA_STUB, count = base + VA_COUNT;
-    uint64_t cur = 0;
-    if (rd(pid, slot, &cur, 8) != 0 || cur != orig) {
-        out("the upscaler's apply slot holds %#lx, not the original %#lx: not touching it, stopping\n",
-            (unsigned long)cur, (unsigned long)orig);
-        return 0;
-    }
+static int install_count_stub(pid_t pid, uintptr_t stub, uintptr_t count, uintptr_t orig) {
     uint8_t gap[STUB_LEN];
     if (rd(pid, stub, gap, sizeof(gap)) != 0) {
         out("could not read the cave gap at %#lx: stopping\n", (unsigned long)stub);
-        return 0;
+        return -1;
     }
     for (size_t i = 1; i < sizeof(gap); i++)
         if (gap[i] != gap[0]) {
             out("the cave gap at %#lx is not empty padding: stopping\n", (unsigned long)stub);
-            return 0;
+            return -1;
         }
     /* lock inc qword [rip + (count - (stub + 8))]; movabs r11, orig; jmp r11.
      * The game's code pages are execute-only (m0b/build.sh refuses rip-relative blob code for this reason), so
@@ -333,21 +342,57 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
     uint8_t code[STUB_LEN] = {0xf0, 0x48, 0xff, 0x05, 0, 0, 0, 0, 0x49, 0xbb, 0, 0, 0, 0, 0, 0, 0, 0, 0x41, 0xff, 0xe3};
     const int64_t rel = (int64_t)count - (int64_t)(stub + 8);
     if (rel > INT32_MAX || rel < INT32_MIN)
-        return 0;
+        return -1;
     const int32_t rel32 = (int32_t)rel;
     memcpy(code + 4, &rel32, 4);
     const uint64_t o64 = orig;
     memcpy(code + 10, &o64, 8);
+    return wr(pid, stub, code, sizeof(code));
+}
+
+/* 1 = the game is drawing its world; 0 = gave up (the game ended, timed out, or the stub could not go in) */
+static int wait_for_world(pid_t pid, uintptr_t base) {
+    const uintptr_t count = base + VA_COUNT;
+    const uintptr_t slots[2] = {base + VA_APPLY_SLOT, base + VA_APPLY_SLOT_PSSR};
+    const uintptr_t origs[2] = {base + VA_APPLY_ORIG, base + VA_APPLY_ORIG_PSSR};
+    const uintptr_t stubs[2] = {base + VA_STUB, base + VA_STUB_PSSR};
+    const char *names[2] = {"fallback", "PSSR"};
+    int hooked[2] = {0, 0};
     const uint64_t zero = 0;
-    if (wr(pid, count, &zero, 8) != 0 || wr(pid, stub, code, sizeof(code)) != 0) {
-        out("could not write the counting stub: stopping\n");
+    if (wr(pid, count, &zero, 8) != 0) {
+        out("could not zero the counting slot: stopping\n");
         return 0;
     }
-    if (set_ptr(pid, slot, stub) != 0) {
-        out("could not point the apply slot at the stub: stopping\n");
+    uintptr_t h_at[2];
+    uint64_t h_val[2], r_val[2];
+    size_t nh = 0;
+    for (int k = 0; k < 2; k++) {
+        uint64_t cur = 0;
+        if (rd(pid, slots[k], &cur, 8) != 0 || cur != origs[k]) {
+            out("  %s apply slot holds %#lx (expected %#lx): skipping\n", names[k], (unsigned long)cur,
+                (unsigned long)origs[k]);
+            continue;
+        }
+        if (install_count_stub(pid, stubs[k], count, origs[k]) != 0) {
+            out("could not write %s counting stub: stopping\n", names[k]);
+            return 0;
+        }
+        h_at[nh] = slots[k];
+        h_val[nh] = stubs[k];
+        r_val[nh] = origs[k];
+        nh++;
+        hooked[k] = 1;
+    }
+    if (nh == 0) {
+        out("neither fallback nor PSSR apply slot matched expected original: stopping\n");
         return 0;
     }
-    out("waiting for the game world (counting the upscaler's calls; menus and loading do not call it)...\n");
+    if (set_ptrs(pid, nh, h_at, h_val, r_val) != 0) {
+        out("could not point upscaler apply slot(s) at counting stub(s): stopping\n");
+        return 0;
+    }
+    out("waiting for the game world (counting upscaler calls: fallback=%d PSSR=%d; menus and loading do not call it)...\n",
+        hooked[0], hooked[1]);
     uint64_t last = 0, calls = 0;
     int run = 0, world = 0;
     const int samples = WORLD_MAX_S * 1000 / WORLD_SAMPLE_MS;
@@ -372,16 +417,15 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
             out("...still waiting for the world (%d s, upscaler calls so far %lu)\n", (i + 1) * WORLD_SAMPLE_MS / 1000,
                 (unsigned long)calls);
     }
-    if (set_ptr(pid, slot, orig) != 0) {
-        out("WARNING: could not put the apply slot back (%#lx): not loading (mvview would refuse it)\n",
-            (unsigned long)orig);
+    if (set_ptrs(pid, nh, h_at, r_val, NULL) != 0) {
+        out("WARNING: could not put upscaler apply slot(s) back: not loading (mvview would refuse it)\n");
         return 0;
     }
     sleep_ms(200);
     if (!world)
-        out("no world after %d min: stopping, nothing loaded (slot restored)\n", WORLD_MAX_S / 60);
+        out("no world after %d min: stopping, nothing loaded (slots restored)\n", WORLD_MAX_S / 60);
     else
-        out("in the world (upscaler calls %lu); slot restored -> loading frame generation\n", (unsigned long)calls);
+        out("in the world (upscaler calls %lu); slots restored -> loading frame generation\n", (unsigned long)calls);
     return world;
 }
 
