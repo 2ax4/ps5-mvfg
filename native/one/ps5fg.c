@@ -208,16 +208,27 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
         return 0;
     return -1;
 }
-/* 8-byte pointers the game reads (GOT / vtable slots): written with the game stopped, as m2inj's set_got */
-static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value) {
+/* 8-byte pointers the game reads (GOT / vtable slots): written with the game stopped, as m2inj's set_got.
+ * If rollback is non-NULL and a later write fails, any earlier writes are restored inside the same stop. */
+static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback) {
     const int stopped = (kill(pid, SIGSTOP) == 0);
     if (stopped)
         for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
             sleep_ms(2);
     int r = 0;
-    for (size_t k = 0; k < n; k++)
-        if (wr(pid, at[k], &value[k], 8) != 0)
+    size_t done = 0;
+    for (size_t k = 0; k < n; k++) {
+        if (wr(pid, at[k], &value[k], 8) != 0) {
             r = -1;
+            if (rollback) {
+                for (size_t j = 0; j < done; j++)
+                    (void)wr(pid, at[j], &rollback[j], 8);
+                break;
+            }
+        } else {
+            done++;
+        }
+    }
     if (stopped)
         for (int i = 0; i < 10; i++) {
             kill(pid, SIGCONT);
@@ -365,7 +376,7 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
         out("neither fallback nor PSSR apply slot matched expected original: stopping\n");
         return 0;
     }
-    if (set_ptrs(pid, nh, h_at, h_val) != 0) {
+    if (set_ptrs(pid, nh, h_at, h_val, r_val) != 0) {
         out("could not point upscaler apply slot(s) at counting stub(s): stopping\n");
         return 0;
     }
@@ -395,7 +406,7 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
             out("...still waiting for the world (%d s, upscaler calls so far %lu)\n", (i + 1) * WORLD_SAMPLE_MS / 1000,
                 (unsigned long)calls);
     }
-    if (set_ptrs(pid, nh, h_at, r_val) != 0) {
+    if (set_ptrs(pid, nh, h_at, r_val, NULL) != 0) {
         out("WARNING: could not put upscaler apply slot(s) back: not loading (mvview would refuse it)\n");
         return 0;
     }
