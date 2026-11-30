@@ -107,8 +107,8 @@ This project is built on its contributors' work. Thank you:
   firmware row, GPU memory -1 GiB patch and built-in FPS counter (ported from #15).
 - **[@thenayr](https://github.com/thenayr)**: following the game's display buffers across re-registrations (#25),
   HUD boxes only while the minimap / compass is on screen (#27), and 13.60 without the backport (#26, in review).
-- **[@idarius](https://github.com/idarius)**: the 13.60 firmware row for a PS5 Pro with the backport (#21) and its
-  13.60 test sessions.
+- **[@idarius](https://github.com/idarius)**: the 13.60 firmware row for a PS5 Pro with the backport (#21), its
+  13.60 test sessions, and frame generation with PSSR left on (#36, in review).
 - **[@ljk1291](https://github.com/ljk1291)**: LSFG with 10-bit (HDR) display buffers (#29, opt-in), and finding that
   `mvfg_spv.h` no longer matched `mvfg.comp` - the basis of the HDR packing fix.
 - **[@hadobedo](https://github.com/hadobedo)**: the Lossless.dll-free 40 -> 120 build, base PS5 on 4.51 / 6.02 / 8.00
@@ -120,3 +120,5 @@ This project is built on its contributors' work. Thank you:
 - **[@emrankha97](https://github.com/emrankha97)**: PS5 Pro 13.60 backport support and the PSSR mode (#33, in
   review).
 - **[@Dreh42](https://github.com/Dreh42)**: the base PS5 13.60 backport fingerprint and memory findings (#5).
+- **[@Aznracer](https://github.com/Aznracer)**: 13.60 Pro tuning of the motion-vector resolve, a live tuning tool, and
+  confirming packed HDR output on 13.60 (#34, in review).
