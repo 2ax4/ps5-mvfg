@@ -1,0 +1,33 @@
+lsfg: optical flow scale 0.75 (a /data/ps5-fg-flow* override)
+lsfg: LSFG 3.1 performance shader set
+output image: 33554432 bytes, alignment 2097152 -> tiled: copied out directly
+frame label: alloc 0x00000000 map 0x00000000 at 20dfec000
+tsc 1596291048 Hz (kernel 1596291048): limiter period 53209701 ticks
+refresh: handle 1309671936 wait rc 0x00000000 vblank 8.342 ms (119.88 Hz) -> 2 generated per real frame, base 39.96 fps, limiter 39946638 ticks, restore flip rate 2
+heap: kernel chunk tries 2, chunks held 2, last alloc rc 0x00000000 map rc 0x00000000, blocks 3
+worker: stack 2094dc000 setstack 0 create 0; compute barrier in effect: 1
+live: driver suspend points per step OFF, compute barrier on
+inline: command buffer ring of 8 -> 0 (each block keeps its own tables)
+inline: present thread setstack 0 create 0; copy flag 20dfec040, chain marker 20dfec080
+mvview: set layout + pipeline layout + pipeline -> 0
+mvview: dummy view format 83 -> 0
+mvview: dummy view format 100 -> 0
+mvview: dummy view format 97 -> 0
+mvview: buffer 14745600 bytes -> 0, mapped 400b0a0000
+mvview: buffer's CPU cache lines flushed once (360 us)
+mvview: descriptor set -> 0
+mvview: active upscaler 0xb7d2db0 (the fallback, vptr 0xa74c4e0), apply slot 0xa74c548 -> 0x66eae60 (expected 0x66eae60)
+mvview: apply hooked (slot now 0x2080ee4d0; RELRO back rc 0)
+mvcalib: pipeline + 5 sets -> 0 (mkdir /data/ps5-mv-calib for 5 consecutive frames)
+mvview: writer thread setstack 0 create 0
+mvview: ready (mkdir /data/ps5-mv-capture for 10 captures, 20 frames apart; writer thread on)
+mvfg: 7 pipelines -> ok (349 ms)
+mvfg: buffers + images (~225 MB) + sampler -> ok
+mvfg: descriptor sets -> ok; READY (mkdir /data/ps5-fg-mvfg to switch from LSFG)
+live: MOTION-VECTOR frame generation (mvfg)
+inline: frame 2 block 93 words (gens 0)
+inline: frame 3 block 2041 words (gens 2)
+inline: frame 4 block 2041 words (gens 2)
+inline: frame 5 block 2041 words (gens 2)
+inline: frame 6 block 2041 words (gens 2)
+inline: frame 7 block 2041 words (gens 2)
