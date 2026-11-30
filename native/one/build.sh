@@ -32,7 +32,7 @@ LLD_BIN=${LLD_BIN:-$(command -v ld.lld || echo "$LLVM_BIN/ld.lld")}
 export PATH=$LLVM_BIN:$PATH
 export LLVM_CONFIG=$LLVM_BIN/llvm-config
 [ -d "$HOME/rps5/shimlib" ] && export LD_LIBRARY_PATH=$HOME/rps5/shimlib:${LD_LIBRARY_PATH:-}
-file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
+file_size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 sha256_short() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -c1-8; }
 M3="$(cd "$HERE/../m3b3" && pwd)"
 M2="$(cd "$HERE/../m3b2" && pwd)"

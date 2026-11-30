@@ -15,7 +15,7 @@ if [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
   [ -d "$LLD_P/bin" ] && export PATH="$LLD_P/bin:$PATH"
 fi
 SDK=${PS5_PAYLOAD_SDK:-$HOME/rps5/toolchain/ps5-payload-sdk}
-file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
+file_size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 sha256_short() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -c1-8; }
 [ -x "$SDK/bin/prospero-clang" ] || { echo "no ps5-payload-sdk at $SDK (set PS5_PAYLOAD_SDK)"; exit 1; }
 rm -f "$HERE/fwprobe.elf"
