@@ -71,6 +71,9 @@ Rules:
 
 ## Reporting
 
+For image quality and FPS comparisons, use the [Frame generation test report](https://github.com/Swordpdf/ps5-mvfg/issues/new?template=frame-generation-report.yml).
+It records the display signal, the scene tested and the source of each FPS reading.
+
 After a session (good or bad):
 
 ```
