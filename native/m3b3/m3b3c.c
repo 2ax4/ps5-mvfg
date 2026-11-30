@@ -170,6 +170,10 @@ typedef struct app_info {
 } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
+#ifdef M3B3C_LOG
+/* the one payload (native/one) defines this: every line also goes to its loader log, which players can read */
+void M3B3C_LOG(const char *line);
+#endif
 static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void out(const char *fmt, ...) {
     char line[1024];
@@ -180,7 +184,14 @@ static void out(const char *fmt, ...) {
     fputs(line, stdout);
     fflush(stdout);
     klog_printf("m3b2c: %s", line);
+#ifdef M3B3C_LOG
+    M3B3C_LOG(line);
+#endif
 }
+/* the verdict main returns (the one payload reports it): 0 = module_start ran and wrote its marker; 4 = module_start
+ * returned an error; 5 = it returned 0 but its marker file in /data is missing (the game cannot write /data?);
+ * 6 = it never returned; 1 = stopped before the call (an ABORT, or the image could not be read by the game). */
+static int g_verdict = 1;
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
@@ -876,6 +887,7 @@ dyn_done:
         const uint64_t one = 1;
         wr(pid, data + __builtin_offsetof(struct alloc_shared, blob_ready), &one, 8, NULL);
     }
+    g_verdict = 6; /* the call is on its way: until the verdict below, "never returned" */
     waited = 0;
     /* the full LSFG bring-up compiles ~76 pipelines: ~11 s on 11.40, ~3 min on 13.00 under the backport
      * shim (run m3b3c-bringup-20261128-072016), then the frame loop's warm-up. Wait up to 6 min: giving up
@@ -928,13 +940,17 @@ dyn_done:
         int fd = open(MARKER_PATH, O_RDONLY);
         if (fd >= 0) {
             close(fd);
+            g_verdict = 0;
             out("SUCCESS: a real SCE module (with resolved imports) loaded and ran inside the game. M3b-2c done.\n");
         } else {
+            g_verdict = 5;
             out("module_start returned but the marker was not written (an import may have been mis-resolved).\n");
         }
     } else if (s.called) {
+        g_verdict = 4;
         out("module_start returned %ld (expected 0).\n", (long)s.call_result);
     } else {
+        g_verdict = 6;
         out("module_start never returned within 6 min (hung or crashed - check /data/ps5-lsfg-dbg.txt).\n");
     }
 #else
@@ -959,10 +975,10 @@ restore:
             /* M3d: the module's frame loop owns the SetFlip GOT from here (its hook restores
              * the original itself when its burst ends); restoring here would kill it. */
             out("GOT left to the module's frame loop (its hook restores it when done)\nm3b2c: done\n");
-            return 0;
+            return g_verdict; /* 0, or 5 when its marker file is missing */
         }
         set_got(pid, got, cur, "GOT -> original");
     }
     out("restored (thread asked to stop)\nm3b2c: done\n");
-    return 0;
+    return g_verdict;
 }

@@ -130,6 +130,16 @@ void one_log_line(const char *line) {
     (void)!write(fd, line, strlen(line));
     close(fd);
 }
+/* the module loader's (m3b3c) lines in the loader log too: its verdict used to reach the kernel log only */
+void one_log_module(const char *line);
+void one_log_module(const char *line) {
+    const int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd < 0)
+        return;
+    (void)!write(fd, "module: ", 8);
+    (void)!write(fd, line, strlen(line));
+    close(fd);
+}
 /* an on-screen notification (as the auto-launcher's) */
 typedef struct notify_request {
     char useless1[45];
@@ -529,12 +539,24 @@ int main(void) {
     watch_registrations(pid, base, "before the module load");
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
+    /* the loader's verdict, in words (its own lines above are marked "module:") */
+    if (r == 5)
+        out("The module started in the game, but its marker file in /data is missing: on this console the game seems unable "
+            "to WRITE /data. Frame generation may still run, but its log (ps5-worker.txt), the menu's settings and the "
+            "overlay need /data. Please report your jailbreak / HEN with this file.\n");
+    else if (r == 4)
+        out("The module started in the game but its start-up failed (see the module_start line above): frame generation "
+            "is not running.\n");
+    else if (r == 6)
+        out("The module did not finish starting within 6 minutes: frame generation is not running.\n");
+    else if (r != 0)
+        out("The module was not started (see the module: lines above): frame generation is not running.\n");
 #if !ONE_60 /* the 30->60 module has no overlay */
-    if (r == 0)
+    if (r == 0 || r == 5)
         sensors_start(pid);
 #endif
 #if !ONE_60 /* the 30->60 module has no apply hook to publish the inputs */
-    if (r == 0)
+    if (r == 0 || r == 5)
         report_inputs(pid, base);
 #endif
     /* item 62: keep watching while the frame loop starts flipping our buffers */
