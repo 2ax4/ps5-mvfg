@@ -527,7 +527,9 @@ dyn_done:
                     soname[k] = 0;
                     /* the module records ".prx"; kernel_dynlib_handle wants ".sprx" */
                     const size_t sl = strlen(soname);
-                    if (sl >= 4 && strcmp(soname + sl - 4, ".prx") == 0)
+                    /* ".sprx" is one byte longer than ".prx": only rename when it still fits
+                     * (sl == 63 would write the NUL one byte past soname[64]) */
+                    if (sl >= 4 && sl + 1 < sizeof(soname) && strcmp(soname + sl - 4, ".prx") == 0)
                         strcpy(soname + sl - 4, ".sprx");
                 }
                 char nid[32];
