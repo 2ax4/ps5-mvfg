@@ -10,7 +10,7 @@
  *  tester_dll_ok (ONE_TESTER builds, which carry no Lossless.dll): the player's own Lossless.dll must be in
  *    /data/ps5-lsfg and be the version this was built and tested with. */
 #include "fingerprint.h"
-#ifdef ONE_DIAG
+#if ONE_DIAG
 #include "fingerprint_bytes.h" /* raw game bytes, git-ignored (eboot_fingerprint.py); diagnostic build only */
 #endif
 
@@ -20,7 +20,7 @@ int one_verify_game(int pid, uintptr_t base) {
     const size_t NREG = sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]);
     uint64_t h = 0xcbf29ce484222325ull;
     int mismatch = 0;
-#ifdef ONE_DIAG
+#if ONE_DIAG
     uint32_t cum = 0; /* offset into FP_BYTES */
 #endif
     for (size_t r = 0; r < NREG; r++) {
@@ -37,7 +37,7 @@ int one_verify_game(int pid, uintptr_t base) {
         if (rh != FP_REGION_FNV[r]) {
             mismatch++;
             out("game check: region %u at %#x (+%#x) differs\n", (unsigned)r, FP_REGIONS[r].va, n);
-#ifdef ONE_DIAG
+#if ONE_DIAG
             uint32_t d = 0;
             while (d < n && buf[d] == FP_BYTES[cum + d])
                 d++;
@@ -49,7 +49,7 @@ int one_verify_game(int pid, uintptr_t base) {
             out("  first differs at +%#x: expected %s| got %s\n", d, exp, act);
 #endif
         }
-#ifdef ONE_DIAG
+#if ONE_DIAG
         cum += n;
 #endif
     }
@@ -67,7 +67,7 @@ int one_verify_game(int pid, uintptr_t base) {
     const int fp_ok = h == FP_HASH && mismatch == 0;
     out("game check: code fingerprint %016lx (expected %016lx), %d region(s) differ, code cave %s\n",
         (unsigned long)h, (unsigned long)FP_HASH, mismatch, cave_ok ? "empty" : "NOT EMPTY");
-#ifdef ONE_DIAG
+#if ONE_DIAG
     if (!cave_ok) {
         out("game check: a module is already resident (cave not empty) -> refusing even in diagnostic mode\n");
         return 0;
