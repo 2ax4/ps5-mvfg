@@ -21,7 +21,7 @@ static PFN_vkCreateDevice pfnCreateDevice;
 
 static int write_marker(const char *s)
 {
-    int fd = open("/data/ps5-vk-ok.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open("/data/ps5-framegen-logs/ps5-vk-ok.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd < 0)
         return -1;
     const char *p = s;

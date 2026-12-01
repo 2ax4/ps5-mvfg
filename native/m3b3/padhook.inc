@@ -5,7 +5,7 @@
  * menu_pad_hook) hands every controller state the game reads to pad_apply() below, which, only while a command is
  * active, overwrites the sticks or adds buttons in what the game is given. With no command it changes nothing.
  *
- * Commands: a text file /data/ps5-fg-pad.txt, read and deleted at the next poll (every 500 ms):
+ * Commands: a text file /data/ps5-framegen-logs/ps5-fg-pad.txt, read and deleted at the next poll (every 500 ms):
  *   set <rx> <ry> <ms>          hold the right stick at rx, ry (0..255, 128 = centre) for ms milliseconds
  *   sweep <amp> <half_ms> <ms>  rx = 128 + amp, then 128 - amp, switching every half_ms, for ms milliseconds
  *   press <hexmask> <ms>        hold buttons (ScePadData bits: d-pad down 0x40, cross 0x4000) for ms milliseconds
@@ -13,7 +13,7 @@
  *   trig <l2> <r2> <ms>         hold the triggers (0..255 each: brake / accelerate in a vehicle)
  *   stop                        end the active commands
  * Every command ends by itself (at most 60 s), so a lost connection never leaves the camera turning.
- * /data/ps5-worker.txt says what was found and each command taken. */
+ * /data/ps5-framegen-logs/ps5-worker.txt says what was found and each command taken. */
 static volatile bool g_pad_on = false; /* /data/ps5-fg-testpad existed when the module started */
 static bool g_pad_tried = false;
 static volatile uint64_t g_pad_until = 0, g_pad_start = 0, g_pad_half = 0; /* tsc */
@@ -64,17 +64,17 @@ static void padhook_poll(void)
         g_pad_tried = true;
         g_pad_on = stat("/data/ps5-fg-testpad", &st) == 0;
         if (g_pad_on)
-            flog("/data/ps5-worker.txt", "pad: test commands on (/data/ps5-fg-testpad); commands in /data/ps5-fg-pad.txt\n");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "pad: test commands on (/data/ps5-fg-testpad); commands in /data/ps5-framegen-logs/ps5-fg-pad.txt\n");
     }
     if (!g_pad_on)
         return;
-    const int fd = open("/data/ps5-fg-pad.txt", O_RDONLY);
+    const int fd = open("/data/ps5-framegen-logs/ps5-fg-pad.txt", O_RDONLY);
     if (fd < 0)
         return;
     char buf[96];
     const ssize_t n = read(fd, buf, sizeof(buf) - 1);
     close(fd);
-    (void)unlink("/data/ps5-fg-pad.txt");
+    (void)unlink("/data/ps5-framegen-logs/ps5-fg-pad.txt");
     if (n <= 0)
         return;
     buf[n] = 0;
@@ -113,6 +113,6 @@ static void padhook_poll(void)
     }
     else
         g_pad_until = 0, g_pad_btn_until = 0, g_pad_move_until = 0, g_pad_trig_until = 0; /* "stop", or anything not understood */
-    flog("/data/ps5-worker.txt", "pad: command \"%.40s\" -> %s (overridden %llu)\n", buf,
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "pad: command \"%.40s\" -> %s (overridden %llu)\n", buf,
          (g_pad_until || g_pad_btn_until || g_pad_move_until || g_pad_trig_until) ? "active" : "stopped", (unsigned long long)g_pad_applied);
 }

@@ -11,8 +11,9 @@
  *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
- * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
+ * Progress: stdout/klog ("ps5-fg:") and /data/ps5-framegen-logs/ps5-fg-loader.txt.
  */
+#include <sys/stat.h>
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -52,7 +53,7 @@ int m3b3c_main(void);
 #define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
-#define LOG_PATH "/data/ps5-fg-loader.txt"
+#define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-loader.txt"
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
  * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
@@ -540,6 +541,7 @@ static void report_switches(void) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");

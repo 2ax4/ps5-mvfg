@@ -46,7 +46,7 @@
 #endif
 #define LH_BUDGET (LH_RAW_SLOTS - LH_OTHER_SLOTS)
 #define LH_VIEWS 7 /* [0..2] the ring images, [3 + 2 * g + t] output g of set t */
-#define LH_LOG "/data/ps5-worker.txt"
+#define LH_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
 #define LH_RAWCHECK_FLAG "/data/ps5-fg-lsfg-rawcheck"
 
 extern "C" void ps5vk_flush_cpu_cache_nofence(const void *address, size_t bytes); /* the driver's, no fence */
@@ -294,7 +294,7 @@ static void lsfg_hdr_check(uint64_t flips, uint64_t seq, uint32_t target, const 
 /* the run log's line (write_counters -> inline_counters_append) */
 static void lsfg_hdr_counters_append(void)
 {
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "lsfg-hdr: %s | on blocks %llu self-test blocks %llu | now %s, display buffers %s | switches %llu refused %llu "
          "no-path %llu pending %llu | raw views %d/%u (%s)\n",
          g_fg_lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr)" : "off (the default)", (unsigned long long)g_lh_blocks,

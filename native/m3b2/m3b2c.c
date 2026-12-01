@@ -12,10 +12,11 @@
  *      "NID#LIBID#MODULEID", look up the module's soname (DT_NEEDED, ordered by module id), get its handle
  *      (kernel_dynlib_handle), resolve the NID (kernel_dynlib_resolve), and write the address into the GOT;
  *   6. mprotect each PT_LOAD segment per its flags (text RX, rodata R, data RW);
- *   7. call base + e_entry = module_start(s); it writes /data/ps5-mod-ran.txt through the resolved open/write/close.
+ *   7. call base + e_entry = module_start(s); it writes /data/ps5-framegen-logs/ps5-mod-ran.txt through the resolved open/write/close.
  *
  * Success = the marker file appears (module_start ran and its imports resolved) + the call returned.
  */
+#include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -47,7 +48,7 @@
 #define VA_DATA 0xe7c7000u
 #define VA_EBOOT_END 0xe7c8000u
 #define THREAD_ENTRY_OFF 0x200u
-#define MARKER_PATH "/data/ps5-mod-ran.txt"
+#define MARKER_PATH "/data/ps5-framegen-logs/ps5-mod-ran.txt"
 #define RUN_ENTRY 1 /* 0 = dry run: load + relocate + resolve imports, but do NOT call module_start */
 
 /* --- ELF64 (little-endian x86_64) --- */
@@ -269,6 +270,7 @@ static int decode_id(const char *s) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
     out("m3b2c: load a real SCE module (with imports) into the game and resolve its imports\n");
     raise_rights();
     const pid_t pid = find_game();

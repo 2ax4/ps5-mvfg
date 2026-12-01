@@ -15,7 +15,7 @@ Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generat
 - `native/one/` - the one-file payload (`build.sh`: `VARIANT=120|60`, `TESTER=1`).
 - `native/auto/` - the auto-launcher (`build.sh`, `PAYLOAD=<payload>`): send it once after jailbreaking; it stays
   resident and arms frame generation for every game launch (a launch whose last session never ran properly is
-  skipped once, with a notification). It also reads the stats overlay's sensors. Log: `/data/ps5-fg-auto.txt`.
+  skipped once, with a notification). It also reads the stats overlay's sensors. Log: `/data/ps5-framegen-logs/ps5-fg-auto.txt`.
 - `native/m3b3/` - the in-game module (frame generation, `mvfg.comp`) and its loader `m3b3c.c`.
 - `native/m2r/` - the launch-time injector; `native/m3b2/` - the loader's shared structs and in-game blobs.
 - `native/tool/` - ps5-native-tool (the module link step); `native/tools/` - PC-side tools.
@@ -98,7 +98,7 @@ answers "no PSSR"), and the payload says so and leaves PSSR off. A base PS5 has 
 
 **Your own XML patches** (the **Overlay & patches** page > **Your XML patches**): patches in the PS Patch System's XML
 format, from its own file `/data/user/patches/xml_prospero/PPSA38500.xml` and from every `*.xml` in
-`/data/ps5-fg-patches/`. At each launch the payload lists what it found in `/data/ps5-fg-xml-list.txt`; the page shows
+`/data/ps5-fg-patches/`. At each launch the payload lists what it found in `/data/ps5-framegen-logs/ps5-fg-xml-list.txt`; the page shows
 that list, and an entry switched on (`/data/ps5-fg-xml-<id>`; the id is a hash of its name and lines, so an edited
 entry starts off again) is applied at the next launch, in the same stop as the built-in patches. An XML line carries
 no original bytes, so the payload is strict about where it writes:
@@ -107,7 +107,7 @@ no original bytes, so the payload is strict about where it writes:
 - an entry is applied whole or not at all, and is skipped when a line would change one of frame generation's own sites
   (hooks, code cave, the upscaler the motion vectors come from, the PSSR check), a built-in patch switched on at that
   launch, or another of your entries - unless it writes the bytes already there;
-- every line is logged in `/data/ps5-fg-loader.txt` with the bytes it replaced; the page says why an entry was skipped.
+- every line is logged in `/data/ps5-framegen-logs/ps5-fg-loader.txt` with the bytes it replaced; the page says why an entry was skipped.
 Host test: `bash native/one/tests/run_user_patches_test.sh`.
 
 **Motion blur off** (optional, any console): the **"Motion blur off (cleaner generated frames)"** entry in
@@ -143,11 +143,11 @@ To add one:
    `python tester-package/tools/send_payload.py <ip> fwprobe.elf`), launch the game when the notification says so,
    and wait for the `fwprobe: done` notification (~2 min). It writes nothing into the game. It reports the firmware,
    the game check, the allocator slot at the hook's arm moment, and where the memory functions are, in
-   `/data/ps5-fwprobe-<date>-<time>.txt` (one per run; `/data/ps5-fwprobe.txt` = the latest).
+   `/data/ps5-framegen-logs/ps5-fwprobe-<date>-<time>.txt` (one per run; `/data/ps5-framegen-logs/ps5-fwprobe.txt` = the latest).
 3. Run it a second time: it ends with a row for `fw_profiles.h`, and sets the allocator fallback only if both runs
    saw the same address (otherwise `0`, always safe).
 4. If the game check fails (a different backport), the probe saves the checked bytes to
-   `/data/ps5-fwprobe-regions.txt`. `native/tools/fp_solve.c` finds the patch that makes them match `FP_HASH`, and a
+   `/data/ps5-framegen-logs/ps5-fwprobe-regions.txt`. `native/tools/fp_solve.c` finds the patch that makes them match `FP_HASH`, and a
    match proves everything else is identical (that is how "PSSR off" was found). Apply it, then probe again for
    PASS and the fallback upscaler.
 5. Paste the row (`tested = 0`), run a session, then set `tested = 1`.
