@@ -186,6 +186,60 @@ void main()
         return;
     if (imageLoad(fine, o).w > 0.5)
         return;
+    /* At full resolution, the surface that borders the hole (PR #123 by emoose, 2026-12-01; r15). A hole beside a moving character is
+     * background B cannot see, and its motion is that of the background right next to it. The farthest cell around
+     * (build 25, below) is often something much farther - the sky past the character's head, the far side of the
+     * street - which moves faster on screen in a turn: A was then sampled too far out, its depth no longer matched
+     * the hole's, and with B a hole too the two samples were blended, B's through the character: a see-through double
+     * of him beside himself on every turn (base PS5, 13.60, HDR, 60 Hz). Here: the first texel of this level in each of
+     * 8 directions, out to 64. Some clearly farther than the nearest of them: the hole is uncovered background - the
+     * nearest of those farther ones (the wall behind the character, not the sky). All about as far: a crack inside one
+     * surface - the closest of them. None within reach: the farthest cell around, as below. Only the scatter's own
+     * texels count (w 1.0): the holes this pass fills are written with w 0.75, so one filled at the same moment by
+     * another invocation never decides. */
+    if (sz.x == int(RW) && sz.y == int(RH))
+    {
+        const int OFFS[12] = int[12](1, 2, 3, 4, 6, 8, 11, 16, 22, 32, 45, 64);
+        vec4 hit[8];
+        float hm[8];
+        int hd[8];
+        float zmin = 1e30;
+        int n = 0;
+        for (int k = 0; k < 8; ++k)
+        {
+            const ivec2 dir = ivec2(k == 0 || k == 4 || k == 5 ? 1 : (k == 1 || k == 6 || k == 7 ? -1 : 0),
+                                    k == 2 || k == 4 || k == 6 ? 1 : (k == 3 || k == 5 || k == 7 ? -1 : 0));
+            for (int s = 0; s < 12; ++s)
+            {
+                const ivec2 q = o + dir * OFFS[s];
+                if (q.x < 0 || q.y < 0 || q.x >= sz.x || q.y >= sz.y)
+                    break;
+                const vec4 v = imageLoad(fine, q);
+                if (v.w > 0.9)
+                {
+                    hit[n] = v;
+                    hm[n] = v.z > 0.0 ? NEAR / v.z : 1e5; /* metres */
+                    hd[n] = OFFS[s];
+                    zmin = min(zmin, hm[n]);
+                    n++;
+                    break;
+                }
+            }
+        }
+        if (n > 0)
+        {
+            int pick = -1;
+            for (int i = 0; i < n; ++i) /* the nearest of the clearly farther ones */
+                if (hm[i] > zmin * 1.15 + 0.2 && (pick < 0 || hm[i] < hm[pick]))
+                    pick = i;
+            if (pick < 0)
+                for (int i = 0; i < n; ++i) /* one surface all round: the closest */
+                    if (pick < 0 || hd[i] < hd[pick])
+                        pick = i;
+            imageStore(fine, o, vec4(hit[pick].xyz, 0.75));
+            return;
+        }
+    }
     /* build 25: the farthest valid cell among the parent and its 8 neighbours, not the parent alone. A hole is
      * background that B hides; right beside a silhouette its parent cell holds only the occluder (the one valid
      * child), so the hole got the occluder's motion and the scene stuck to the character for a frame, in blocks
@@ -208,7 +262,7 @@ void main()
             }
         }
     if (best.w > 0.5)
-        imageStore(fine, o, vec4(best.xyz, 1.0));
+        imageStore(fine, o, vec4(best.xyz, 0.75)); /* filled, not one of the scatter's texels (the test above) */
 }
 #elif PASS == 8 // ---------------- hole motion check: a hole A does not show with its filled motion looks further ----------------
 /* After the pyramid fill, per generated frame. A hole is something B hides, so it must be visible in A - but beside
