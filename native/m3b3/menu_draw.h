@@ -36,12 +36,16 @@
 #ifndef MD_VERSION
 #define MD_VERSION "V0.6 TEST"
 #endif
+#ifndef G6_FSR3
+#define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
+#endif
 
 /* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc) ---- */
 enum
 {
     MI_GEN,
     MI_ENGINE,
+    MI_RCAS,
     MI_HUDBOX,
     MI_STALE,
     MI_CUT,
@@ -57,6 +61,7 @@ enum
 enum
 {
     PI_STATS,
+    PI_COLOR,
     PI_FPS,
     PI_120HZ,
     PI_BLUR,
@@ -80,6 +85,8 @@ struct md_item
 static const md_item MD_PITEMS[PI_COUNT] = {
     {"▣", "Stats overlay", 2, {"OFF", "ON"},
      "Top left: real and total fps, CPU and GPU temperature,\nCPU use, GPU clock, fan and power. Applies at once."},
+    {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
+     "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"◷", "Frame rate", 4, {"OFF", "UNLOCKED", "40 LOCK", "FULL"},
      "UNLOCKED lifts the 30 cap. 40 LOCK needs 120 Hz output\n(a 120 Hz screen). Applies at the next launch."},
     {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
@@ -99,8 +106,15 @@ static const md_item MD_PITEMS[PI_COUNT] = {
 static const md_item MD_ITEMS[MI_COUNT] = {
     {"⚡", "Frame generation", 3, {"AUTO", "1×", "OFF"},
      "AUTO matches the screen: 2 generated frames per real one\nat 120 Hz, 1 at 60 Hz. OFF shows real frames only."},
+#if G6_FSR3
+    {"✦", "Generator", 3, {"MOTION", "LSFG", "FSR3"},
+     "MOTION: game MVs. LSFG: Lossless Scaling.\nFSR3: AMD FidelityFX FSR 3.1 (HDR-native, fast)."},
+#else
     {"✦", "Generator", 2, {"MOTION", "LSFG"},
      "MOTION uses the game’s own motion vectors: sharper.\nLSFG: Lossless Scaling’s frame generation."},
+#endif
+    {"◈", "Sharpness (RCAS)", 4, {"OFF", "LOW", "MED", "HIGH"},
+     "FidelityFX RCAS sharpening on real & generated frames.\nSkips HUD elements. Applies at once (SDR + HDR)."},
     {"▣", "HUD boxes", 2, {"ALWAYS", "DETECT"},
      "ALWAYS keeps the minimap and HUD boxes from the real\nframe. DETECT does it only while they are seen."},
     {"☰", "Menus & pauses", 2, {"REAL", "BLEND"},

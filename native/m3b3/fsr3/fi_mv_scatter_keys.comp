@@ -1,0 +1,49 @@
+#version 450
+// Phase 2 Pass 12: Forward-project 1280x720 dilated Frame B motion vectors to time t0 (and t1 when gens == 2),
+// resolving occlusions via 32-bit atomicMax on monotonic nearness keys (4x fewer atomics than 1440p, fits in GL2).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const uint MW = 1280u, MH = 720u, MN = MW * MH;
+const float INV_S720 = 1.0 / 3.0; // mv4K -> 720p texels (3840 / 1280 = 3.0)
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;        // gens (1 or 2)
+    float t;         // t0 (0.5 or 1/3)
+    uint w;          // 1280
+    uint h;          // 720
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform texture2D dmCurr; // 1280x720 g_fsr3_dm[seq % 3]
+layout(std430, set = 0, binding = 1) buffer Keys { uint k[]; } keys;
+
+void splat_keys(uint which, vec2 pos, uint key)
+{
+    ivec2 f = ivec2(floor(pos));
+    for (int j = 0; j < 4; ++j)
+    {
+        ivec2 q = f + ivec2(j & 1, j >> 1);
+        if (q.x >= 0 && q.y >= 0 && q.x < int(MW) && q.y < int(MH))
+            atomicMax(keys.k[which * MN + uint(q.y) * MW + uint(q.x)], key);
+    }
+}
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(MW) || o.y >= int(MH))
+        return;
+
+    vec4 dm = texelFetch(dmCurr, o, 0);
+    vec2 mv720 = dm.xy * INV_S720;
+    uint key = floatBitsToUint(max(dm.z, 1e-4));
+
+    splat_keys(0u, vec2(o) + (1.0 - pc.t) * mv720, key);
+    if (pc.dir > 1u)
+        splat_keys(1u, vec2(o) + (1.0 - (2.0 / 3.0)) * mv720, key);
+}

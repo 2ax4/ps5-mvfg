@@ -1,0 +1,117 @@
+#version 450
+// Pass 2: Scene Change Detection (3x3 spatial luma histograms + symmetric KL divergence with exposure shift invariance).
+// Adapted from AMD FidelityFX SDK ffx_opticalflow_generate_scd_histogram.h & compute_scd_divergence.h (MIT).
+// Uses 64 threads/WG and pure LDS reductions (no subgroup ops). Dispatched with (3, 3, 1) workgroups on L2 luma (480x270).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;
+    uint w;
+    uint h;
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform utexture2D lumaL2;
+layout(std430, set = 0, binding = 1) buffer PrevHist { float h[9 * 64]; } prevHist;
+layout(std430, set = 0, binding = 2) buffer ScdState
+{
+    uint flags;     // bit 0 = sceneChanged
+    uint history;
+    float last_val;
+    uint pad;
+    float div[9];
+} scd;
+
+shared uint sHist[64];
+shared float sSrc[64];
+shared float sFilt[64];
+shared float sRed[64];
+
+float lds_sum(uint tid, float v)
+{
+    sRed[tid] = v;
+    barrier();
+    if (tid < 32u) sRed[tid] += sRed[tid + 32u];
+    barrier();
+    if (tid < 16u) sRed[tid] += sRed[tid + 16u];
+    barrier();
+    if (tid < 8u)  sRed[tid] += sRed[tid + 8u];
+    barrier();
+    if (tid < 4u)  sRed[tid] += sRed[tid + 4u];
+    barrier();
+    if (tid < 2u)  sRed[tid] += sRed[tid + 2u];
+    barrier();
+    if (tid < 1u)  sRed[tid] += sRed[tid + 1u];
+    barrier();
+    return sRed[0];
+}
+
+void main()
+{
+    uint tid = gl_LocalInvocationID.x;
+    uint rx = gl_WorkGroupID.x;
+    uint ry = gl_WorkGroupID.y;
+    uint region = ry * 3u + rx;
+
+    sHist[tid] = 0u;
+    barrier();
+
+    ivec2 sz = textureSize(lumaL2, 0);
+    int divX = sz.x / 3;
+    int divY = sz.y / 3;
+    int x0 = int(rx) * divX;
+    int y0 = int(ry) * divY;
+    int total = divX * divY;
+
+    for (int idx = int(tid); idx < total; idx += 64)
+    {
+        int lx = idx % divX;
+        int ly = idx / divX;
+        uint luma = texelFetch(lumaL2, ivec2(x0 + lx, y0 + ly), 0).x;
+        atomicAdd(sHist[luma >> 2u], 1u);
+    }
+    barrier();
+
+    sSrc[tid] = float(sHist[tid]);
+    barrier();
+
+    // 5-tap Gaussian filter + Laplace smoothing (+1.0)
+    int i = int(tid);
+    float val =
+        0.06136 * sSrc[clamp(i - 2, 0, 63)] +
+        0.24477 * sSrc[clamp(i - 1, 0, 63)] +
+        0.38774 * sSrc[i] +
+        0.24477 * sSrc[clamp(i + 1, 0, 63)] +
+        0.06136 * sSrc[clamp(i + 2, 0, 63)] + 1.0;
+
+    float totalW = lds_sum(tid, val);
+    float curNorm = val / max(totalW, 1.0);
+    sFilt[tid] = curNorm;
+    barrier();
+
+    float prevNorm = prevHist.h[region * 64u + tid];
+    bool first = (pc.flags & 16u) != 0u || prevNorm <= 0.0;
+    float pSafe = first ? curNorm : max(prevNorm, 1e-6);
+
+    // Symmetric KL divergence across {-1, 0, +1} bin shifts (exposure-change tolerance)
+    float minDiv = 1.0;
+    for (int shift = -1; shift <= 1; ++shift)
+    {
+        int si = clamp(i + shift, 0, 63);
+        float cSafe = max(sFilt[si], 1e-6);
+        float kl = cSafe * log(cSafe / pSafe) + pSafe * log(pSafe / cSafe);
+        float klSum = lds_sum(tid, abs(kl));
+        float d = 1.0 - exp(-klSum);
+        minDiv = min(minDiv, d);
+    }
+
+    prevHist.h[region * 64u + tid] = curNorm;
+    if (tid == 0u)
+        scd.div[region] = first ? 0.0 : minDiv;
+}

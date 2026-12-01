@@ -141,6 +141,34 @@ static bool lh_install(uint32_t want, uint32_t fmt)
 /* worker_frame, before it takes this frame's ring image and records the block (a history Reset is only safe there):
  * the views' descriptors for this block. False when its generated frames must not be shown (10-bit buffers and no
  * 10-bit path for them). */
+#if G6_FSR3
+/* Hardware 2_10_10_10_UNORM helper for FSR3: installs raw format-50 descriptors on the 3 ring images + this block's
+ * output images when display is 10-bit HDR (exact same proven path as LSFG 10-bit, budget <= 5 raw views).
+ * Returns true if hardware 2_10_10_10 decode/encode is active for this block (shaders use single-instruction
+ * hardware textureLod / imageStore instead of 4-tap software bit-unpack!). */
+static bool fsr3_hw_hdr_prepare(uint32_t gens, uint32_t target)
+{
+    const bool pending = !g_lh_forced && g_fg_hdr_votes > 0;
+    if (!g_fg_hdr || g_fg_copy || pending)
+    {
+        lh_install(0, 0);
+        return false;
+    }
+    if (g_lh_state == 0)
+        lh_init();
+    if (g_lh_state != 1)
+    {
+        lh_install(0, 0);
+        return false;
+    }
+    uint32_t want = 0x7u; /* 3 ring images */
+    const uint32_t n = gens < 1u ? 1u : gens > 2u ? 2u : gens;
+    for (uint32_t g = 0; g < n; g++)
+        want |= 1u << (3u + 2u * g + (target & 1u));
+    return lh_install(want, LH_FMT_2101010);
+}
+#endif
+
 static bool lsfg_hdr_prepare(uint32_t gens, uint32_t target)
 {
     const uint64_t now = tsc();
@@ -157,9 +185,21 @@ static bool lsfg_hdr_prepare(uint32_t gens, uint32_t target)
         g_lh_forced = stat("/data/ps5-fg-hdr", &st) == 0 || stat("/data/ps5-fg-sdr", &st) == 0;
         g_lh_next_poll = now + NS_TO_TSC(500000000ull);
     }
-    if (g_fg_on)
+#if G6_FSR3
+    if (g_fsr3_on)
     {
-        lh_install(0, 0); /* the motion-vector generator records: it reads the same views as bytes */
+        g_lh_fmt = 0;
+        g_fsr3_hw_hdr = fsr3_hw_hdr_prepare(gens, target);
+        return !(!g_lh_forced && g_fg_hdr_votes > 0);
+    }
+    g_fsr3_hw_hdr = false;
+    if (g_fg_on)
+#else
+    if (g_fg_on)
+#endif
+    {
+        g_lh_fmt = 0;
+        lh_install(0, 0); /* mvfg records: it reads the same views as bytes */
         return true;
     }
     const bool hdr = g_fg_hdr && g_fg_lsfg_hdr; /* 10-bit buffers and the path not turned off */
@@ -274,6 +314,10 @@ static void lh_compare(const void *out, const void *real, lh_stats *s)
  * with 10-bit buffers either way (an opaque alpha over six channel bits), so that share is only a sanity column. */
 static void lsfg_hdr_check(uint64_t flips, uint64_t seq, uint32_t target, const void *real)
 {
+#if G6_FSR3
+    if (g_fsr3_on)
+        return;
+#endif
     if ((flips % 600u) != 0 || g_fg_on || (!(g_fg_hdr && g_fg_lsfg_hdr) && g_lh_fmt == 0u) || !g_backend || !real)
         return;
     const void *out = g_backend->OutputMapped(0, target);
@@ -299,7 +343,12 @@ static void lsfg_hdr_counters_append(void)
          "no-path %llu pending %llu | raw views %d/%u (%s)\n",
          g_fg_lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr)" : "off (the default)", (unsigned long long)g_lh_blocks,
          (unsigned long long)g_lh_check_blocks,
+#if G6_FSR3
+         g_fsr3_on                      ? (g_fsr3_hw_hdr ? "fsr3 2_10_10_10" : "parked (fsr3)")
+         : g_fg_on                      ? "parked (mvfg)"
+#else
          g_fg_on                        ? "parked (mvfg)"
+#endif
          : g_lh_fmt == LH_FMT_2101010 ? "2_10_10_10"
          : g_lh_fmt == LH_FMT_8888    ? "self-test 8_8_8_8"
                                         : "off",

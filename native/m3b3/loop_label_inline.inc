@@ -112,7 +112,11 @@ static uint64_t g_cmd_ring_switches = 0;
 #endif
 #if G6_MVFG
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/ps5-fg-lsfg picks LSFG */
+#if G6_FSR3
+#include "fsr3.inc" /* AMD FidelityFX FSR 3.1 (OF + Frame Interpolation); /data/ps5-fg-fsr3 or menu Generator -> FSR3 */
+#endif
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
+#include "post_rcas.inc" /* FidelityFX RCAS sharpening + optional color/contrast polish (SDR + 10-bit HDR) */
 #endif
 #include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-fg-pad.txt) */
 
@@ -485,6 +489,10 @@ static void poll_live_switches(void)
 #endif
 #if G6_MVFG
     mvfg_poll();
+    post_rcas_poll();
+#endif
+#if G6_FSR3
+    fsr3_poll();
 #endif
     padhook_poll();
 }
@@ -731,6 +739,14 @@ static void inline_counters_append(void)
          g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
          g_fg_fmt_block ? " (PAUSED now)" : "");
     lsfg_hdr_counters_append();
+#if G6_FSR3
+    flog("/data/ps5-lsfg-run.txt",
+         "fsr3: %s (%s) ready %d fi_ready %d switches %llu blocks %llu generating %llu | luma %ux%u levels %d\n",
+         g_fsr3_on ? "ON" : "off", g_fsr3_fi_ready ? "FI+OF" : "OF-only",
+         (int)g_fsr3_ready, (int)g_fsr3_fi_ready, (unsigned long long)g_fsr3_switches,
+         (unsigned long long)g_fsr3_blocks, (unsigned long long)g_fsr3_gen_blocks, FSR3_LW, FSR3_LH, FSR3_LEVELS);
+#endif
+    post_rcas_counters_append();
 #endif
 }
 
@@ -842,6 +858,7 @@ struct frame_job
     uint32_t target;
     const void *frame;  /* LSFG's ring image with this frame (the real one) */
     bool chained;       /* a block was built for it (its slot holds the decision) */
+    bool post_real;     /* the block ran post_rcas into g_post_real[target] */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -925,7 +942,12 @@ static void present_frame_job(const frame_job &j)
     /* the calibration copies this frame's ring image BEFORE it is presented: once it is, the worker may refill it */
     cal_after_present(j.seq, chain_ran, j.frame);
 #endif
+#if G6_MVFG
+    const bool use_post = chain_ran && j.post_real && g_post_real_mapped[j.target & 1u] != nullptr;
+    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_real_mapped[j.target & 1u] : j.frame, use_post});
+#else
     present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false});
+#endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
     mvview_after_chain(j.seq, chain_ran, j.chained,
@@ -1055,8 +1077,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     const bool lh_ok = lsfg_hdr_prepare(gens, (uint32_t)(seq & 1));
 #endif
     void *frame = g_backend->FrameMapped(); /* this frame's ring image, before Record moves on */
+#if G6_MVFG
+    const int ring_idx = post_rcas_ring_slot(frame);
+#endif
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
+    bool post_real = false;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     /* item 50: this block's own command buffer, so its tables outlive the next recordings until it has run */
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[seq % CMD_RING] : g_cmd;
@@ -1067,10 +1093,20 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
          * buffers never hold an old generated frame (the game keeps presenting them).
          * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
+#if G6_FSR3
+        const bool has_gens = (g_fsr3_on && g_fsr3_ready)
+                                  ? (fsr3_record(cmd, seq, gens, target) && (g_fg_copy || lh_ok))
+                                  : (g_fg_ready && g_fg_copy
+                                         ? mvfg_record(cmd, seq, gens, target)
+                                         : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
+                                                    : (g_backend->Record(cmd, gens, target) && lh_ok)));
+#else
         const bool has_gens = g_fg_ready && g_fg_copy
                                   ? mvfg_record(cmd, seq, gens, target)
                                   : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
                                              : (g_backend->Record(cmd, gens, target) && lh_ok));
+#endif
+        post_real = post_rcas_record(cmd, seq, ring_idx, has_gens ? gens : 0u, target);
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
@@ -1103,11 +1139,15 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         (void)wait_label(f.label);
     const uint64_t w0 = tsc();
     bool waited = false;
+    /* 2026-12-01: while the frame capture writes (~300 ms an image on the present thread), the worker must not refill
+     * the ring image or let a chain overwrite the output image being saved: torn captures otherwise (a real frame
+     * from two frames, seen at 25478). The game stalls for the capture either way; wait for it (up to 4 s). */
+    const bool capturing = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
     while ((int64_t)(__atomic_load_n(&g_present_started, __ATOMIC_ACQUIRE) - (seq - 2)) < 0 ||
            (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - (seq - 3)) < 0)
     {
         waited = true;
-        if (TSC_NS(w0, tsc()) > 500000000ull)
+        if (TSC_NS(w0, tsc()) > (capturing ? 4000000000ull : 500000000ull))
             break; /* something is stuck: carry on (counted) */
         usleep(100);
     }
@@ -1132,7 +1172,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     {
         const uint64_t o0 = tsc();
         while ((int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - (seq - 2)) < 0 &&
-               TSC_NS(o0, tsc()) < 30000000ull)
+               TSC_NS(o0, tsc()) < (__atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0 ? 4000000000ull : 30000000ull))
             usleep(100);
     }
 #if G6_MVFG
@@ -1141,7 +1181,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
-    queue_frame_job(frame_job{f, seq, target, frame, built});
+    queue_frame_job(frame_job{f, seq, target, frame, built, post_real});
 
     if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
         flog("/data/ps5-timing.txt",
