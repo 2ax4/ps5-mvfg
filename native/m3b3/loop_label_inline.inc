@@ -599,8 +599,14 @@ static void poll_live_switches(void)
         }
     }
     {
+        /* (not before the calibration capture is set up - cal_init, from mvview_init: this poll first runs earlier in
+         * the bring-up, and a capture folder left on the console from the session before made cal_alloc run without
+         * an allocator: the game closed while the module started, twice, 11.60, 2026-12-01. A folder that is there at
+         * the start counts as seen: a capture starts when it APPEARS.) */
         const bool cap = sw_on("/data/ps5-fg-capture");
-        if (cap && !g_capture_flag_seen)
+        if (g_cal_allocator == VK_NULL_HANDLE)
+            g_capture_flag_seen = cap;
+        else if (cap && !g_capture_flag_seen)
         {
             g_capture_index = 0;
             int fd = open("/data/ps5-framegen-logs/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -612,8 +618,10 @@ static void poll_live_switches(void)
             __atomic_store_n(&g_capture_left, g_cal_alloc_ok ? CAPTURE_TRIES : 0, __ATOMIC_RELEASE);
             flog("/data/ps5-framegen-logs/ps5-worker.txt", g_cal_alloc_ok ? "live: capture armed (one set of 4 images, staged)\n"
                                                                   : "live: capture NOT armed (no staging buffers)\n");
+            g_capture_flag_seen = cap;
         }
-        g_capture_flag_seen = cap;
+        else
+            g_capture_flag_seen = cap;
     }
     {
         const bool ring = !sw_on("/data/ps5-fg-onecmd");

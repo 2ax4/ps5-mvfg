@@ -131,6 +131,8 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
 /* the buffers: CAL_N motion/depth slots (GPU-written) + CAL_N final-frame slots (CPU-written), from the pool */
 static bool cal_alloc(void)
 {
+    if (g_cal_allocator == VK_NULL_HANDLE || g_cal_device == VK_NULL_HANDLE) /* before cal_init: nothing to allocate with */
+        return false;
     const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     g_cal_alloc_tried = true;
     const uint64_t t0 = tsc();
