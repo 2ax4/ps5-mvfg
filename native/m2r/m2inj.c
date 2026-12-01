@@ -25,6 +25,7 @@
 #include "reghook_blob.h"
 #include "reg_shared.h"
 #include "fw_profiles.h"
+#include "proc_write.h"
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
@@ -209,20 +210,22 @@ static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
 static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     uint8_t tmp[16];
     if (n <= sizeof(tmp)) {
-        if (kernel_proc_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, tmp, n) == 0 &&
+        if (proc_copyin_paged(kernel_proc_copyin, pid, src, addr, n) == 0 && rd(pid, addr, tmp, n) == 0 &&
             memcmp(tmp, src, n) == 0)
             return 0;
-        if (mdbg_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, tmp, n) == 0 && memcmp(tmp, src, n) == 0)
+        if (proc_copyin_paged(mdbg_copyin, pid, src, addr, n) == 0 && rd(pid, addr, tmp, n) == 0 &&
+            memcmp(tmp, src, n) == 0)
             return 0;
         return -1;
     }
     uint8_t *back = malloc(n);
     if (!back)
         return -1;
-    int ok = (kernel_proc_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, back, n) == 0 &&
+    int ok = (proc_copyin_paged(kernel_proc_copyin, pid, src, addr, n) == 0 && rd(pid, addr, back, n) == 0 &&
               memcmp(back, src, n) == 0);
     if (!ok)
-        ok = (mdbg_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, back, n) == 0 && memcmp(back, src, n) == 0);
+        ok = (proc_copyin_paged(mdbg_copyin, pid, src, addr, n) == 0 && rd(pid, addr, back, n) == 0 &&
+              memcmp(back, src, n) == 0);
     free(back);
     return ok ? 0 : -1;
 }
