@@ -230,16 +230,33 @@ static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int3
  * 4.7 s at 121.15 Hz, every 6.3 s or a multiple at ~120.4). 0 when a wait fails. */
 static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
 {
+    static uint64_t t[241];
     double sx = 0, sy = 0, sxx = 0, sxy = 0;
     int32_t rc = 0;
+    uint64_t dmin = 0;
+    if (n > 240)
+        n = 240;
     (void)sceVideoOutWaitVblank(handle); /* the first wait lands at a random point of a vblank */
-    const uint64_t t0 = tsc();
-    for (int i = 0; i < n; i++)
+    t[0] = tsc();
+    for (int i = 1; i <= n; i++)
     {
         const int32_t r = sceVideoOutWaitVblank(handle);
         if (r != 0)
             rc = r;
-        const double x = (double)i, y = (double)(tsc() - t0);
+        t[i] = tsc();
+        if (!dmin || t[i] - t[i - 1] < dmin)
+            dmin = t[i] - t[i - 1];
+    }
+    /* x = the vblank's number, not the wait's: a wait that misses vblanks (the game busy at launch, the thread
+     * preempted) spans k periods and counts k. With x = the wait's number, 5.50 on a base PS5 read 52-95 Hz at 120 Hz
+     * and kept one generated frame. k = the interval in shortest intervals, rounded (a late wake-up shortens the next
+     * interval by well under half a period) */
+    double x = 0;
+    for (int i = 1; i <= n && dmin; i++)
+    {
+        const uint64_t k = (t[i] - t[i - 1] + dmin / 2) / dmin;
+        x += (double)(k ? k : 1);
+        const double y = (double)(t[i] - t[0]);
         sx += x, sy += y, sxx += x * x, sxy += x * y;
     }
     if (rc_out)
