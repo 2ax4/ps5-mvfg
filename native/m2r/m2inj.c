@@ -498,7 +498,9 @@ int main(void) {
      * so wait for the hook to finish before reading the result. */
     for (int i = 0; i < 15000 / POLL_MS; i++) {
         rd(hooked, data, &s, sizeof(s));
-        if (s.seen_calls > 0 && s.alloc_done && (s.expanded || s.expand_count > 0))
+        /* done: our buffers were registered, or the combined call ran and failed (expand_count), or the allocation
+         * failed and the hook appends none (it clears want_expand before alloc_done) - not a 15 s wait for those */
+        if (s.seen_calls > 0 && s.alloc_done && (s.expanded || s.expand_count > 0 || !s.want_expand))
             break;
         if (!proc_alive(hooked))
             break;

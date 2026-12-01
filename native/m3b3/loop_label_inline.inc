@@ -228,12 +228,25 @@ static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int3
  * 120.19, 120.86 and 121.15 Hz. The limiter then ran the game at up to 40.38 fps against a 40.0 fps display; the
  * frames piled up and every few seconds three in a row lost their generated frames (the trace on 11.60: every
  * 4.7 s at 121.15 Hz, every 6.3 s or a multiple at ~120.4). 0 when a wait fails. */
+/* the line's slope through the samples, each numbered by its vblank: the gap before it counted in units, rounded */
+static double fit_slope(const uint64_t *t, int n, double unit)
+{
+    double sx = 0, sy = 0, sxx = 0, sxy = 0, x = 0;
+    for (int i = 1; i <= n; i++)
+    {
+        x += (double)(uint64_t)((double)(t[i] - t[i - 1]) / unit + 0.5);
+        const double y = (double)(t[i] - t[0]);
+        sx += x, sy += y, sxx += x * x, sxy += x * y;
+    }
+    const double den = (double)n * sxx - sx * sx;
+    return den > 0 ? ((double)n * sxy - sx * sy) / den : 0.0;
+}
 static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
 {
-    static uint64_t t[241];
-    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    uint64_t t[241]; /* per call: the bring-up, the menu's 120 Hz and the writer thread's tracking can each measure */
     int32_t rc = 0;
     uint64_t dmin = 0;
+    const uint64_t floor_ticks = g_tsc_hz / 400; /* a gap under 2.5 ms is no refresh of a screen */
     if (n > 240)
         n = 240;
     (void)sceVideoOutWaitVblank(handle); /* the first wait lands at a random point of a vblank */
@@ -244,25 +257,21 @@ static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
         if (r != 0)
             rc = r;
         t[i] = tsc();
-        if (!dmin || t[i] - t[i - 1] < dmin)
-            dmin = t[i] - t[i - 1];
-    }
-    /* x = the vblank's number, not the wait's: a wait that misses vblanks (the game busy at launch, the thread
-     * preempted) spans k periods and counts k. With x = the wait's number, 5.50 on a base PS5 read 52-95 Hz at 120 Hz
-     * and kept one generated frame. k = the interval in shortest intervals, rounded (a late wake-up shortens the next
-     * interval by well under half a period) */
-    double x = 0;
-    for (int i = 1; i <= n && dmin; i++)
-    {
-        const uint64_t k = (t[i] - t[i - 1] + dmin / 2) / dmin;
-        x += (double)(k ? k : 1);
-        const double y = (double)(t[i] - t[0]);
-        sx += x, sy += y, sxx += x * x, sxy += x * y;
+        const uint64_t d = t[i] - t[i - 1];
+        if (d >= floor_ticks && (!dmin || d < dmin))
+            dmin = d;
     }
     if (rc_out)
         *rc_out = rc;
-    const double den = (double)n * sxx - sx * sx;
-    return rc == 0 && den > 0 ? (uint64_t)(((double)n * sxy - sx * sy) / den + 0.5) : 0;
+    /* #100 (unsuns06): x = the vblank's number, not the wait's. A wait that misses vblanks (the game busy at launch,
+     * the thread preempted) spans k periods and counts k; with x = the wait's number, 5.50 on a base PS5 read 52-95 Hz
+     * at 120 Hz and kept one generated frame. The first pass counts each gap in shortest gaps; a late wake-up makes
+     * the shortest gap short, so the second pass counts again in the first pass's period. */
+    if (rc != 0 || !dmin)
+        return 0;
+    const double p1 = fit_slope(t, n, (double)dmin);
+    const double p2 = p1 > (double)dmin * 0.5 ? fit_slope(t, n, p1) : 0.0;
+    return p2 > 0.0 ? (uint64_t)(p2 + 0.5) : 0;
 }
 /* ---- the frame rate the game is timed for (the game-speed fix, 2026-12-01) ----
  * As shipped, the game moves its world on by a fixed step per frame: it is timed for 30 fps (its own flip rate holds
