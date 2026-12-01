@@ -58,7 +58,8 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
 }
 
 #define UP_HOST_TEST 1
-static char g_dir[256], g_psp[300], g_ours[300], g_list[300], g_flag[300];
+static char g_dir[256], g_psp[300], g_ours[300], g_list[300], g_flag[300], g_allow[300];
+#define UP_ALLOW_WEATHER g_allow
 #define UP_PSP_XML g_psp
 #define UP_DIR g_ours
 #define UP_LIST g_list
@@ -259,6 +260,7 @@ static void test_apply(const char *repo_xml) {
     snprintf(g_ours, sizeof(g_ours), "%s/patches", g_dir);
     snprintf(g_list, sizeof(g_list), "%s/list.txt", g_dir);
     snprintf(g_flag, sizeof(g_flag), "%s/xml-", g_dir);
+    snprintf(g_allow, sizeof(g_allow), "%s/allow-weather-fix", g_dir);
     mkdir(g_ours, 0777);
     size_t len;
     char *x = slurp(repo_xml, &len);
@@ -308,6 +310,10 @@ static void test_apply(const char *repo_xml) {
              "<Metadata Name=\"Other elf\" AppVer=\"01.002.001\" AppElf=\"libfoo.prx\"><PatchList>"
              "<Line Type=\"bytes\" Address=\"0x00700000\" Value=\"55\"/></PatchList></Metadata>\n"
              "%s"
+             /* v0.6 TEST 3: a Weather fix (its code in the padding, its hook at 0x0191bf25) */
+             "<Metadata Name=\"Weather\" AppVer=\"01.002.001\"><PatchList>"
+             "<Line Type=\"bytes\" Address=\"0x0936a400\" Value=\"803d49c9820400\"/>"
+             "<Line Type=\"bytes\" Address=\"0x0191bf25\" Value=\"e9d6e4a407cccc\"/></PatchList></Metadata>\n"
              "</Patch>\n",
              cave, blur, longs);
     char p[400];
@@ -319,18 +325,30 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 9 + 11, "entries %d (9 + 12, the duplicate once)", up_n);
+    CHECK(up_n == 9 + 12, "entries %d (9 + 12: the duplicate once, Weather included)", up_n);
+    /* v0.6 TEST 3: the Weather fix (its hook at 0x0191bf25) is unavailable by default, with the reason */
+    CHECK(find("Weather") && find("Weather")->state == UP_NA && strcmp(find("Weather")->why, UP_CRASH_WHY) == 0,
+          "Weather: unavailable by default (%d \"%s\")", find("Weather") ? find("Weather")->state : -1,
+          find("Weather") ? find("Weather")->why : "");
     CHECK(find("Not ours") == NULL, "another game's entry listed");
     CHECK(find("Old version") && find("Old version")->state == UP_NA, "old version is unavailable");
     CHECK(find("Mask") && find("Mask")->state == UP_NA && strstr(find("Mask")->why, "not supported"), "mask");
     CHECK(find("Other elf") && find("Other elf")->state == UP_NA, "another elf is unavailable");
     CHECK(up_want == 0, "nothing switched on yet");
     const char *on[] = {"Good", "Cave", "Blur clash", "Overlap good", "Old version", "Mask", "Outside", "Noop", "60 FPS",
-                        "Long", "Fails"};
+                        "Long", "Fails", "Weather"};
     for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++)
         switch_on(on[i]);
     up_load();
     CHECK(up_want == 9, "switched on and usable: %d (9 expected)", up_want);
+    /* the allow switch makes the Weather fix usable again (it is switched on above), and gone again without it */
+    mkdir(g_allow, 0777);
+    up_load();
+    CHECK(find("Weather") && find("Weather")->state == UP_WANT && up_want == 10, "Weather: usable with the allow switch (%d, want %d)",
+          find("Weather") ? find("Weather")->state : -1, up_want);
+    rmdir(g_allow);
+    up_load();
+    CHECK(find("Weather") && find("Weather")->state == UP_NA && up_want == 9, "Weather: unavailable again (want %d)", up_want);
     /* 0.6: a switched-on frame-rate entry ("60 FPS" writes the game's frame step) keeps "40 LOCK" from going on by
      * itself with 120 Hz FORCED (patches.inc) */
     CHECK(up_wants_site(0x0afab4a0u, 4) == 1, "the frame step is written by a switched-on entry");

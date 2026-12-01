@@ -109,6 +109,29 @@ static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
 }
 #endif
 
+/* v0.6 TEST 3: entries known to crash the game with frame generation are unavailable by default. The Weather fix
+ * (every variant seen: the PS Patch System's 440-byte one and VI-Patch's 506-byte one at 0x0936a400, #131's moved
+ * copy) hooks the game at 0x0191bf25; once frame generation stopped refusing it (TEST 2's code area), the game crashed
+ * while loading on two consoles - the owner's Pro 13.00 and a base slim 13.60 - with the fault at the Weather fix's own
+ * first instruction (klog rip 0x936a400). /data/ps5-fg-allow-weather-fix lets it run anyway (for testing it). */
+#ifndef UP_ALLOW_WEATHER
+#define UP_ALLOW_WEATHER "/data/ps5-fg-allow-weather-fix"
+#endif
+#define UP_WEATHER_HOOK 0x0191bf25u /* XML address of its hook site (a 7-byte cmp turned into a jmp) */
+#define UP_CRASH_WHY "crashes the game with frame generation" /* the menu: "Cannot be used: ..." fits one line */
+static int up_known_crash(const char *b, const struct xp_entry *e) {
+    struct stat st;
+    if (stat(UP_ALLOW_WEATHER, &st) == 0)
+        return 0;
+    static struct xp_line l;
+    size_t pos = e->body;
+    char lwhy[XP_WHY_MAX];
+    while (xp_next_line(b, e->body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+        if (up_overlaps(l.addr, l.len, UP_WEATHER_HOOK, 7u))
+            return 1;
+    return 0;
+}
+
 static void up_load_file(const char *path, const char *shown) {
     if (up_nfiles >= UP_MAX_FILES) {
         out("your patches: more than %d files, %s not read\n", UP_MAX_FILES, shown);
@@ -170,6 +193,8 @@ static void up_load_file(const char *path, const char *shown) {
             snprintf(why, sizeof(why), "made for version %s (this is " UP_APPVER ")", e->appver);
         else if (e->appelf[0] && strcasecmp(e->appelf, "eboot.bin") != 0)
             snprintf(why, sizeof(why), "it patches %s, not eboot.bin", e->appelf);
+        else if (up_known_crash(b, e))
+            snprintf(why, sizeof(why), "%s", UP_CRASH_WHY);
         else {
             char flag[512];
             struct stat st;
