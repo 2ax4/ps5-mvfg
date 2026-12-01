@@ -153,8 +153,8 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   resolution below, at once; `PSSR` shown when kept on a Pro), Output (`1440P`, the default / `4K`, at once; greyed at
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
   4K, at once; greyed while the Upscaler is OFF).
-- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML
-  patches.
+- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Auto-launch
+  (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your XML patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
 Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Four are built in

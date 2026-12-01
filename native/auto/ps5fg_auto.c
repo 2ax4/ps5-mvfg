@@ -47,6 +47,7 @@
 #define GUARD "/data/ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
 #define AUTO_STOP "/data/ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
 #define ARMED_LOCK "/data/ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
+#define NOAUTO "/data/ps5-fg-noauto"         /* the menu's Auto-launch OFF: launches run without frame generation */
 #define HEALTHY_GEN 300                       /* generated frames that count as "running properly" (5-10 s) */
 
 /* the payload, embedded at build time (build.sh copies it to a path without spaces) */
@@ -307,6 +308,11 @@ int main(void) {
     raise_rights();
     (void)unlink(LOG_PATH);
     take_auto_lock();
+    /* Auto-launch OFF lasts until the launcher is started again (sent, or the console's autoload): with frame generation
+     * off the menu that switches it back is not reachable, so a new start is the way back */
+    const int was_off = rmdir(NOAUTO) == 0 || unlink(NOAUTO) == 0; /* the menu writes a folder; a file works too */
+    if (was_off)
+        logf_("Auto-launch was OFF (the menu): on again with this start\n");
     {
         pthread_t th;
         if (pthread_create(&th, NULL, sensors_thread, NULL) == 0) /* the stats overlay's readings */
@@ -316,7 +322,9 @@ int main(void) {
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);
     fflush(stdout);
-    notify("Frame generation: automatic mode on.\nLaunch the game whenever you like.");
+    notify(was_off ? "Frame generation: automatic mode on (Auto-launch was OFF - on again).\nLaunch the game whenever "
+                     "you like."
+                   : "Frame generation: automatic mode on.\nLaunch the game whenever you like.");
     for (unsigned cycle = 1;; cycle++) {
         if (find_game() > 0) {
             logf_("cycle %u: the game is running - waiting for it to close (frame generation arms with the game closed)\n",
@@ -324,6 +332,17 @@ int main(void) {
             while (find_game() > 0)
                 nap(2);
             nap(2);
+        }
+        if (exists(NOAUTO)) {
+            logf_("cycle %u: Auto-launch is OFF (the menu) - this launch runs without frame generation; start the "
+                  "launcher again to turn it back on\n", cycle);
+            pid_t pid = 0;
+            while ((pid = find_game()) <= 0)
+                nap(2);
+            notify("Frame generation: Auto-launch is OFF (menu).\nSend the auto-launcher again to turn it back on.");
+            while (find_game() == pid)
+                nap(2);
+            continue;
         }
         if (exists(GUARD)) {
             (void)unlink(GUARD);
