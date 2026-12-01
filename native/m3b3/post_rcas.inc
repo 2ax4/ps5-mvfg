@@ -356,13 +356,12 @@ static void post_rcas_defer(VkDevice device, VmaAllocator allocator)
 }
 static void post_rcas_poll(void)
 {
-    struct stat st;
-    const int rcas = stat("/data/ps5-fg-rcas-high", &st) == 0 ? 3
-                   : stat("/data/ps5-fg-rcas-med",  &st) == 0 ? 2
-                   : stat("/data/ps5-fg-rcas-low",  &st) == 0 ? 1 : 0;
-    const int color = stat("/data/ps5-fg-color-cinema", &st) == 0 ? 3
-                    : stat("/data/ps5-fg-color-vivid",  &st) == 0 ? 2
-                    : stat("/data/ps5-fg-color-subtle", &st) == 0 ? 1 : 0;
+    const int rcas = sw_on("/data/ps5-fg-rcas-high") ? 3
+                   : sw_on("/data/ps5-fg-rcas-med") ? 2
+                   : sw_on("/data/ps5-fg-rcas-low") ? 1 : 0;
+    const int color = sw_on("/data/ps5-fg-color-cinema") ? 3
+                    : sw_on("/data/ps5-fg-color-vivid") ? 2
+                    : sw_on("/data/ps5-fg-color-subtle") ? 1 : 0;
     if ((rcas || color) && !g_post_tried && g_post_dev != VK_NULL_HANDLE)
     {
         g_post_tried = true;

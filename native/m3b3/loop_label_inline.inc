@@ -107,6 +107,154 @@ static bool g_cmd_ring_ok = false;
 static volatile bool g_cmd_ring_on = true;
 static uint64_t g_cmd_ring_switches = 0;
 
+/* ---- the /data switches, cached (2026-11-30, base PS5 4.51: a stat on /data now and then takes 100-200 ms, and the
+ * worker did ~20 of them every 0.5 s plus the counters file every 120 frames - each stall held up every frame behind
+ * it: a hitch, or "worker too far behind" and a pause). The housekeeping thread stats every switch seen so far every
+ * 250 ms, writes the ones the menu set, and writes the counters file; the worker only reads the cache. A switch looked
+ * up for the first time is stat'ed once, right there. */
+#define SW_MAX 64
+struct sw_ent
+{
+    char path[64];
+    volatile int on;
+    volatile int want; /* -1: nothing to write; 0 / 1: the menu set it, the housekeeping thread writes it */
+};
+static sw_ent g_sw[SW_MAX];
+static volatile int g_sw_n = 0;
+static volatile int g_sw_lock = 0;
+/* the housekeeping thread could not be started: then the switches are read and written right where they are used,
+ * as before the cache (more file I/O on the worker, but a switch created over FTP still applies) */
+static volatile bool g_hk_failed = false;
+static int sw_find(const char *path)
+{
+    const int n = __atomic_load_n(&g_sw_n, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++)
+        if (strcmp(g_sw[i].path, path) == 0)
+            return i;
+    return -1;
+}
+static int sw_add(const char *path, int on)
+{
+    while (__atomic_exchange_n(&g_sw_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+    int i = sw_find(path);
+    if (i < 0 && g_sw_n < SW_MAX && strlen(path) < sizeof(g_sw[0].path))
+    {
+        i = g_sw_n;
+        strcpy(g_sw[i].path, path);
+        g_sw[i].on = on;
+        g_sw[i].want = -1;
+        __atomic_store_n(&g_sw_n, i + 1, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&g_sw_lock, 0, __ATOMIC_RELEASE);
+    return i;
+}
+/* is the switch (a file or folder) there? */
+static bool sw_on(const char *path)
+{
+    if (__atomic_load_n(&g_hk_failed, __ATOMIC_ACQUIRE))
+    {
+        struct stat st;
+        return stat(path, &st) == 0;
+    }
+    const int i = sw_find(path);
+    if (i >= 0)
+        return g_sw[i].on != 0;
+    struct stat st;
+    const bool on = stat(path, &st) == 0;
+    (void)sw_add(path, on ? 1 : 0);
+    return on;
+}
+/* set it (a folder) or clear it: at once in the cache, on /data by the housekeeping thread */
+static void sw_set(const char *path, bool on)
+{
+    int i = sw_find(path);
+    if (i < 0)
+        i = sw_add(path, on ? 1 : 0);
+    if (i < 0 || __atomic_load_n(&g_hk_failed, __ATOMIC_ACQUIRE))
+    {
+        if (i >= 0)
+            g_sw[i].on = on ? 1 : 0;
+        if (on)
+            (void)mkdir(path, 0777);
+        else if (rmdir(path) != 0)
+            (void)unlink(path);
+        return;
+    }
+    g_sw[i].on = on ? 1 : 0;
+    __atomic_store_n(&g_sw[i].want, on ? 1 : 0, __ATOMIC_RELEASE);
+}
+static volatile bool g_hk_counters = false; /* the worker asks for the counters file */
+static volatile uint64_t g_hk_rounds = 0, g_hk_max_ns = 0;
+static void write_counters(const char *why);
+static void *hk_thread(void *arg)
+{
+    (void)arg;
+    uint64_t next = 0;
+    for (;;)
+    {
+        const uint64_t now = tsc();
+        const int n = __atomic_load_n(&g_sw_n, __ATOMIC_ACQUIRE);
+        for (int i = 0; i < n; i++)
+        {
+            const int w = __atomic_exchange_n(&g_sw[i].want, -1, __ATOMIC_ACQ_REL);
+            if (w == 1)
+                (void)mkdir(g_sw[i].path, 0777);
+            else if (w == 0 && rmdir(g_sw[i].path) != 0)
+                (void)unlink(g_sw[i].path);
+        }
+        if (now >= next)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                struct stat st;
+                const int on = stat(g_sw[i].path, &st) == 0 ? 1 : 0;
+                if (__atomic_load_n(&g_sw[i].want, __ATOMIC_ACQUIRE) < 0) /* a write the menu asked for wins */
+                    g_sw[i].on = on;
+            }
+            next = now + NS_TO_TSC(250000000ull);
+        }
+        if (__atomic_exchange_n(&g_hk_counters, false, __ATOMIC_ACQ_REL))
+            write_counters("running");
+        const uint64_t d = TSC_NS(now, tsc());
+        if (d > g_hk_max_ns)
+            g_hk_max_ns = d;
+        g_hk_rounds++;
+        usleep(20000);
+    }
+    return nullptr;
+}
+alignas(0x4000) static uint8_t g_hk_stack[128u * 1024u];
+static bool g_hk_ok = false;
+static void start_hk_thread(void)
+{
+    pthread_attr_t attr;
+    pthread_t th = {};
+    if (pthread_attr_init(&attr) != 0)
+        return;
+    if (pthread_attr_setstack(&attr, g_hk_stack, sizeof(g_hk_stack)) == 0)
+        g_hk_ok = pthread_create(&th, &attr, hk_thread, nullptr) == 0;
+    pthread_attr_destroy(&attr);
+    if (!g_hk_ok)
+    {
+        /* no thread to keep the cache fresh or write the menu's switches: back to reading and writing them directly,
+         * starting with any write the menu asked for before this */
+        __atomic_store_n(&g_hk_failed, true, __ATOMIC_RELEASE);
+        const int n = __atomic_load_n(&g_sw_n, __ATOMIC_ACQUIRE);
+        for (int i = 0; i < n; i++)
+        {
+            const int w = __atomic_exchange_n(&g_sw[i].want, -1, __ATOMIC_ACQ_REL);
+            if (w == 1)
+                (void)mkdir(g_sw[i].path, 0777);
+            else if (w == 0 && rmdir(g_sw[i].path) != 0)
+                (void)unlink(g_sw[i].path);
+        }
+    }
+    flog("/data/ps5-worker.txt", "inline: housekeeping thread %s\n",
+         g_hk_ok ? "on (switches cached, the counters file written there)"
+                 : "FAILED - the worker reads and writes the switches and the counters file itself");
+}
+
 #if G6_MVVIEW
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
@@ -296,8 +444,7 @@ static const char *g_game_fps_why = "not read yet";
 static uint32_t g_game_step = 0;
 static bool data_flag(const char *path)
 {
-    struct stat st;
-    return stat(path, &st) == 0;
+    return sw_on(path); /* the switch cache: measure_refresh also runs on the worker (menu.inc, a re-measure) */
 }
 static void game_fps_read(void)
 {
@@ -354,7 +501,7 @@ static void measure_refresh(int32_t handle)
     /* the owner can force one generated frame at 120 Hz (e.g. 60 fps base): the file's existence */
     {
         struct stat st;
-        if (stat("/data/ps5-fg-x2", &st) == 0)
+        if (sw_on("/data/ps5-fg-x2"))
             gens = 1;
     }
     g_period_ticks = period_for(gens, g_vblank_ticks);
@@ -392,7 +539,7 @@ static bool fg_wanted(void)
     if (g_fg_fmt_block)
         return false; /* mvfg.inc: the game's display format no longer matches our registered buffers */
 #endif
-    return stat(FG_OFF_FLAG, &st) != 0;
+    return !sw_on(FG_OFF_FLAG);
 }
 /* why fg_wanted() said no, for the pause's counters line */
 static const char *fg_off_reason(void)
@@ -414,9 +561,9 @@ static void poll_live_switches(void)
     struct stat st;
     menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
     uint32_t want = g_gens_auto;
-    if (stat("/data/ps5-fg-gens0", &st) == 0)
+    if (sw_on("/data/ps5-fg-gens0"))
         want = 0;
-    else if (stat("/data/ps5-fg-gens1", &st) == 0)
+    else if (sw_on("/data/ps5-fg-gens1"))
         want = 1;
     if (want != g_gens)
     {
@@ -433,8 +580,8 @@ static void poll_live_switches(void)
     /* the driver's two live switches (patch_driver_ps5flags.py): no suspend point per submission step, no
      * in-stream barrier per compute dispatch - A/B levers for the ~10 ms the game loses per frame (item 39) */
     {
-        const uint32_t flags = (stat("/data/ps5-fg-nosuspend", &st) == 0 ? 1u : 0u) |
-                               (stat("/data/ps5-fg-nobarrier", &st) == 0 ? 2u : 0u);
+        const uint32_t flags = (sw_on("/data/ps5-fg-nosuspend") ? 1u : 0u) |
+                               (sw_on("/data/ps5-fg-nobarrier") ? 2u : 0u);
         if (flags != g_driver_flags && g_vkdevice)
         {
             ps5vk_ps5_set_flags(g_vkdevice, flags);
@@ -444,7 +591,7 @@ static void poll_live_switches(void)
         }
     }
     {
-        const bool cap = stat("/data/ps5-fg-capture", &st) == 0;
+        const bool cap = sw_on("/data/ps5-fg-capture");
         if (cap && !g_capture_flag_seen)
         {
             g_capture_index = 0;
@@ -457,7 +604,7 @@ static void poll_live_switches(void)
         g_capture_flag_seen = cap;
     }
     {
-        const bool ring = stat("/data/ps5-fg-onecmd", &st) != 0;
+        const bool ring = !sw_on("/data/ps5-fg-onecmd");
         if (ring != g_cmd_ring_on)
         {
             g_cmd_ring_on = ring;
@@ -468,14 +615,14 @@ static void poll_live_switches(void)
         }
     }
     {
-        const bool hide = stat("/data/ps5-fg-hidegens", &st) == 0;
+        const bool hide = sw_on("/data/ps5-fg-hidegens");
         if (hide != g_hide_gens)
         {
             g_hide_gens = hide;
             flog("/data/ps5-worker.txt", "live: generated frames %s\n", hide ? "HIDDEN (chains still inline)" : "shown");
         }
     }
-    const bool gate = stat("/data/ps5-fg-gate", &st) == 0;
+    const bool gate = sw_on("/data/ps5-fg-gate");
     if (gate != g_gate_wanted)
     {
         g_gate_wanted = gate;
@@ -983,6 +1130,7 @@ static void drain_presents(void)
 alignas(0x4000) static uint8_t g_present_stack[512u * 1024u];
 static void start_present_thread(void)
 {
+    start_hk_thread();
     pthread_attr_t attr;
     pthread_t th = {};
     int rc_set = -99, rc_create = -99;
@@ -1196,6 +1344,9 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
              (unsigned long long)g_queue_max, (unsigned long long)g_present_done, (unsigned long long)g_real_only);
     if ((g_flips % 120) == 0)
     {
+        if (g_hk_ok)
+            g_hk_counters = true; /* written by the housekeeping thread: file I/O off the frame path */
+        else
 #if G6_MVVIEW
         if (g_mv_writer_ok)
             g_counters_req = true; /* build 12: written by the writer thread (file I/O off the frame worker) */
