@@ -65,6 +65,7 @@ static volatile bool g_fsr3_noof = false;        /* live diagnostic /data/ps5-fg
 static volatile bool g_fsr3_allbarriers = false; /* live diagnostic /data/ps5-fg-fsr3-allbarriers: barrier every dispatch */
 static volatile bool g_fsr3_dbg = false;         /* live diagnostic /data/ps5-fg-fsr3-dbg: fi_resolve tints each pixel by branch */
 static uint64_t g_fsr3_last_seq = ~0ull;
+static uint32_t g_fsr3_primed = 0; /* Phase 2 blocks since its history restarted (fsr3_record) */
 static uint64_t g_fsr3_blocks = 0, g_fsr3_gen_blocks = 0, g_fsr3_switches = 0;
 
 static VkPipeline g_fsr3_pipe[FSR3_PASSES] = {};
@@ -715,6 +716,7 @@ static void fsr3_poll(void)
         if (noof != g_fsr3_noof)
         {
             g_fsr3_noof = noof;
+            g_fsr3_last_seq = ~0ull; /* the OF pyramid was not kept up while it was off: restart the history */
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
                  noof ? "OFF (FI resolve only)" : "ON");
         }
@@ -783,6 +785,13 @@ static void fsr3_fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set,
 
 static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
+    /* an HDR switch changes how every frame is encoded: the history's frames are the other encoding */
+    static bool s_hdr = false;
+    if (g_fg_hdr != s_hdr)
+    {
+        s_hdr = g_fg_hdr;
+        g_fsr3_last_seq = ~0ull;
+    }
     /* the hybrid (mvfg.inc): LSFG's Record already moved the count on for this frame - use the one it used */
     const uint64_t count = g_hybrid_noadv ? g_backend->Count() - 1u : g_backend->Advance();
     const uint32_t r = (uint32_t)(count % 3ull);
@@ -832,7 +841,12 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         }
         fg_bad_count(1, "fsr3");
 
-        const bool first = (g_fsr3_last_seq != seq - 1ull) || (count < 1ull);
+        /* a restarted history primes two blocks: the resolve reads the dual-depth motion of this frame AND of the last
+         * one (dmPrev), and the first primed block only writes the next frame's - the block after it read a dm slot
+         * that was never written */
+        const bool gap = (g_fsr3_last_seq != seq - 1ull) || (count < 1ull);
+        g_fsr3_primed = gap ? 1u : (g_fsr3_primed < 3u ? g_fsr3_primed + 1u : 3u);
+        const bool first = g_fsr3_primed < 3u;
         g_fsr3_last_seq = seq;
         g_fsr3_blocks++;
 
