@@ -787,7 +787,7 @@ void main()
     bool hudBoth = false;
     /* the compass strip, with 8-bit buffers and the HUD rules on */
     const bool marks = !hdr() && (pc.hud_mask & 1u) != 0u;
-    const bool strip = marks && p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
+    const bool strip = marks && all(bvec4(p.x >= 1320, p.x < 2520, p.y >= 30, p.y < 170));
     /* r11: the minimap the same way as the compass strip. The icons on its rim slide along it as the map turns - over
      * 100 px per game frame in a fast pan - so they are marked but not still, and they came out in pieces at both
      * of their places (automatic pan test and the owner's driving recordings, r9/r10: 519-1839 wrong still pixels
@@ -896,7 +896,17 @@ void main()
         o = nr; /* both samples were HUD: the world here is unknown, show the nearer real frame */
     const vec3 dd = ad3(a0, b0);
     const float du = mx3(dd);
-    if (du < 3.0 && length(m) > 2.0)
+    /* r16 (PR #107 by emoose): a thin object crossing a flat background - a telephone pole against a blue sky - passes
+     * the same test: A and B both show the background at this place, the object being elsewhere at both times, so the
+     * rule painted the background over it and the object only moved in the real frames. What arrives here at time t
+     * is then much nearer than what A and B show here; for a HUD it is about as far. No still-pixel rule where the
+     * point arriving at time t is under 0.8x the distance of both. */
+    /* (in the depth buffer's own units, reversed: nearer = larger, 1.25x = 0.8x the distance; a sky's 0 passes) */
+    /* all(bvec) and not a chain of &&: each && costs the pass about twenty words in branches, and it is at the size
+     * the console's shader compiler takes. (A's depth is read without asking whether its snapshot is this block's:
+     * after a camera cut that is one frame of the old rule.) */
+    const bool passing = all(bvec3(!hole, v.z > 1.25 * depth_at(pc.seq, r), v.z > 1.25 * depth_at(prev, r)));
+    if (du < 3.0 && length(m) > 2.0 && !passing)
         o = (a0 + b0) * 0.5;
     /* overlays the game's vectors do not describe (the minimap's moving map, owner 2026-11-28; HUD markers): where
      * both warped samples are valid but clearly disagree while the same place barely changed, the same place wins.
@@ -989,8 +999,7 @@ void main()
      * marker - and a bright sky behind them, which looks the same held) */
     if ((strip || mapHold) && nr.a >= UI_A)
         o = nr;
-    else if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= UI_A && b0.a >= UI_A && du < 64.0 &&
-        !(map_up && on_minimap(c, 34.0)))
+    else if (marks && all(bvec4(length(m) > 2.0, a0.a >= UI_A, b0.a >= UI_A, du < 64.0)) && !(map_up && on_minimap(c, 34.0)))
     {
         /* Not where the mark is only an overexposed sky or wall and something crosses it between the two frames: both
          * warped samples then show that thing, agree, and neither is UI - the world's answer stands. Held, the pixel
@@ -1000,7 +1009,7 @@ void main()
         /* r3: "agree" was too strict (a trunk's bark differs between its two samples by more than 12: the trunk still
          * came out in dashes, real frames at 136 px/frame). What tells the crossing thing from UI is that neither
          * sample carries the mark: both are world. Under a letterbox bar or beside a panel one of the two is marked. */
-        const bool world_crosses = inA && inB && !rejA && !rejB && cA.a < 200.0 && cB.a < 200.0;
+        const bool world_crosses = all(bvec4(inA, inB, !rejA, !rejB)) && max(cA.a, cB.a) < 200.0;
         if (!world_crosses || ui_edge_px(p, osz))
             o = nr;
     }
