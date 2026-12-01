@@ -655,6 +655,17 @@ void main()
             }
             visA = metres(dn) > zP * 0.90 - 0.05;
         }
+        /* r5: and by motion. A tyre on the road, or a bumper just above it, is as far away as the road beside it, so
+         * depth cannot tell them apart: the road took the vehicle's pixels along - a second rear wheel smeared behind
+         * the bike, bits of the bumper on the road under the car (owner's videos, 11.60). What A shows at the sample
+         * (frame j-1's own motion there) must move like the point: otherwise it is another object and the point is
+         * hidden. Offline on two driving sets: error around the car 6.87 -> 5.62 and 9.39 -> 9.09. */
+        if (visA)
+        {
+            const ivec2 rc = clamp(ra, ivec2(0), ivec2(RW - 1u, RH - 1u));
+            const vec2 mA = unpackHalf2x16(snap.px[slot_of(prev) * RN + uint(rc.y) * RW + uint(rc.x)].x);
+            visA = distance(mA, v.xy) <= max(4.0, 0.45 * length(v.xy));
+        }
     }
     bool visB = !hole && inB;
     /* the world next to the minimap (owner 2026-11-29 videos: white speckles, then a second panel offset down-left,
@@ -739,6 +750,13 @@ void main()
      * A (r2: where A shows the character there, a solid second copy of him stood beside himself, real frames at a
      * glass door) - the sample that is farther in its own frame: the occluder is the nearer one by definition.
      * Offline on five sets: error 21.4 against 23.0 (A), 27.9 (B), 22.5 (blend). */
+    /* r6: visible in neither and one of the samples is off the screen - the road under a car's rear bumper near the
+     * bottom of the screen: its B sample is below the screen (the edge texel, stretched: stripes) and its A sample
+     * is the bumper - the blend drew bumpers and plates in rows under the car (owner's video, 11.60, r5). Nothing
+     * to warp from: the nearer real frame, which shows road there. Offline on two driving sets the error on those
+     * pixels falls 18.1 -> 10.0 and 7.2 -> 6.3. */
+    if (!visA && !visB && !(inA && inB))
+        hudBoth = true;
     if (!visA && !visB && inA && inB && tags.tag[slot_of(prev)] == prev)
     {
         wA = depth_at(prev, ivec2(qA / S)) <= depth_at(pc.seq, ivec2(qB / S)) ? 1.0 : 0.0; /* reversed-Z: smaller = farther */
@@ -776,7 +794,10 @@ void main()
     {
         const vec3 dwv = abs(cA.rgb - cB.rgb);
         const float dw = max(dwv.r, max(dwv.g, dwv.b));
-        if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
+        /* r5: 0.5 / 24 (was 0.25 / 48): a vehicle's shadow stays put on the screen while the road runs under it, and
+         * its edge is only 25-40 units darker - it was warped with the road and came out ragged. Offline on two
+         * driving sets and one on foot the frame's error falls (5.3-6.3 % of the pixels take this rule). */
+        if (du < 0.5 * dw && du < 24.0 && dw > 24.0)
             o = a0 * (1.0 - pc.t) + b0 * pc.t;
         /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,
          * a light, a reflection - things the motion vectors do not describe): blending them is the double image
