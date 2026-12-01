@@ -282,8 +282,10 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 }
 
 #include "locks.inc" /* the lock files, with the owner's start time (shared with the auto-launcher) */
+static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our code goes (checks.inc asks it) */
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
+#include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
 #include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or once) */
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
@@ -357,7 +359,12 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
     const uintptr_t count = base + VA_COUNT;
     const uintptr_t slots[2] = {base + VA_APPLY_SLOT, base + VA_APPLY_SLOT_PSSR};
     const uintptr_t origs[2] = {base + VA_APPLY_ORIG, base + VA_APPLY_ORIG_PSSR};
-    const uintptr_t stubs[2] = {base + VA_STUB, base + VA_STUB_PSSR};
+    const uintptr_t stub0 = one_cave_stubs(pid, base); /* cave.inc: usually base + VA_STUB */
+    if (!stub0) {
+        out("no place for the world-wait counters in the game's code area: stopping\n");
+        return 0;
+    }
+    const uintptr_t stubs[2] = {stub0, stub0 + (VA_STUB_PSSR - VA_STUB)};
     const char *names[2] = {"fallback", "PSSR"};
     int hooked[2] = {0, 0};
     const uint64_t zero = 0;
@@ -543,6 +550,7 @@ static void report_switches(void) {
 
 int main(void) {
     (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
@@ -562,6 +570,12 @@ int main(void) {
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
         return 1;
+    }
+    /* a payload from an earlier send still waiting for the launch: this newer one replaces it (the game is closed,
+     * checked above, so it has written nothing into the game yet) */
+    if (kill_named(ONE_PROC_NAME) > 0) {
+        usleep(300000);
+        out("replaced an earlier payload that was waiting for the launch\n");
     }
     pid_t other = 0;
     if (!take_armed_lock(&other)) {
@@ -591,8 +605,8 @@ int main(void) {
         return 1;
     }
     if (m2 == 2) {
-        out("The game's code cave is not empty (a module is already resident): nothing was written. Close the game and\n"
-            "send this again after a fresh launch.\nps5-fg: done\n");
+        out("The game check refused it (the \"game check\" and \"code area\" lines above say why): nothing was written.\n"
+            "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
         return 1;
     }
     if (m2 != 0) {
@@ -603,6 +617,12 @@ int main(void) {
     const pid_t pid = find_game();
     const uintptr_t base = pid > 0 ? (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0) : 0;
     struct reg_shared rs;
+    /* the hook finishes the combined registration on the game's thread; give it a moment instead of a single read */
+    for (int i = 0; base && i < 400; i++) {
+        if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) == 0 && rs.magic == REG_MAGIC && rs.expanded)
+            break;
+        sleep_ms(25);
+    }
     if (!base || rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || !rs.expanded) {
         out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "
             "frames. Close the game and send this again.\nps5-fg: done\n",

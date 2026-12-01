@@ -1,0 +1,119 @@
+#version 450
+// Pass 5: AMD FidelityFX Optical Flow v5 Upscale (ScaleOpticalFlowAdvanced).
+// Evaluates 4 nearest coarse vectors against the coarse 4x4 luma patch and scales the best by 2x for the finer level.
+// Ported from AMD FidelityFX SDK ffx_opticalflow_scale_optical_flow_advanced_v5.h (MIT).
+// Workgroup: 4x4x4 = 64 threads (<= 128), 1,024 B LDS, 1 storage image.
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;
+    uint w;          // destination (finer level) OF grid width
+    uint h;          // destination (finer level) OF grid height
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform utexture2D coarseLumaFirst;
+layout(set = 0, binding = 1) uniform utexture2D coarseLumaSecond;
+layout(set = 0, binding = 2) uniform texture2D coarseFlow;
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D finePredFlow;
+layout(std430, set = 0, binding = 4) readonly buffer ScdState
+{
+    uint flags;
+    uint history;
+    float last_val;
+    uint pad;
+    float div[9];
+} scd;
+
+shared ivec2 nearestVectors[4][4][4];
+shared uint localRegion[4][4][4];
+shared uint sads[4][4][4];
+
+uint load_packed_first(ivec2 pos, ivec2 hi)
+{
+    int y = clamp(pos.y, 0, hi.y);
+    uint l0 = texelFetch(coarseLumaFirst, ivec2(clamp(pos.x + 0, 0, hi.x), y), 0).x;
+    uint l1 = texelFetch(coarseLumaFirst, ivec2(clamp(pos.x + 1, 0, hi.x), y), 0).x;
+    uint l2 = texelFetch(coarseLumaFirst, ivec2(clamp(pos.x + 2, 0, hi.x), y), 0).x;
+    uint l3 = texelFetch(coarseLumaFirst, ivec2(clamp(pos.x + 3, 0, hi.x), y), 0).x;
+    return l0 | (l1 << 8u) | (l2 << 16u) | (l3 << 24u);
+}
+
+uint load_packed_second(ivec2 pos, ivec2 hi)
+{
+    int y = clamp(pos.y, 0, hi.y);
+    uint l0 = texelFetch(coarseLumaSecond, ivec2(clamp(pos.x + 0, 0, hi.x), y), 0).x;
+    uint l1 = texelFetch(coarseLumaSecond, ivec2(clamp(pos.x + 1, 0, hi.x), y), 0).x;
+    uint l2 = texelFetch(coarseLumaSecond, ivec2(clamp(pos.x + 2, 0, hi.x), y), 0).x;
+    uint l3 = texelFetch(coarseLumaSecond, ivec2(clamp(pos.x + 3, 0, hi.x), y), 0).x;
+    return l0 | (l1 << 8u) | (l2 << 16u) | (l3 << 24u);
+}
+
+uint sad4(uint a, uint b)
+{
+    return uint(abs(int((a >>  0u) & 0xffu) - int((b >>  0u) & 0xffu)) +
+                abs(int((a >>  8u) & 0xffu) - int((b >>  8u) & 0xffu)) +
+                abs(int((a >> 16u) & 0xffu) - int((b >> 16u) & 0xffu)) +
+                abs(int((a >> 24u) & 0xffu) - int((b >> 24u) & 0xffu)));
+}
+
+void main()
+{
+    ivec3 gid = ivec3(gl_GlobalInvocationID);
+    ivec3 lid = ivec3(gl_LocalInvocationID);
+
+    // Uniform early-out on scene change
+    if ((scd.flags & 1u) != 0u)
+    {
+        if (lid.z == 0 && gid.x < int(pc.w) && gid.y < int(pc.h))
+            imageStore(finePredFlow, gid.xy, vec4(0.0));
+        return;
+    }
+
+    ivec2 lumaHi = textureSize(coarseLumaFirst, 0) - 1;
+    ivec2 flowHi = textureSize(coarseFlow, 0) - 1;
+
+    int xOffset = (lid.z & 1) - 1 + (gid.x & 1);
+    int yOffset = (lid.z >> 1) - 1 + (gid.y & 1);
+    ivec2 srcOFPos = clamp(ivec2((gid.x >> 1) + xOffset, (gid.y >> 1) + yOffset), ivec2(0), flowHi);
+
+    ivec2 nearestVector = ivec2(round(texelFetch(coarseFlow, srcOFPos, 0).xy));
+    nearestVectors[lid.z][lid.y][lid.x] = nearestVector * 2;
+
+    // Each z-slice loads one row of the 4x4 coarse luma patch
+    ivec2 lumaPosFirst = ivec2(gid.x * 4, gid.y * 4 + lid.z);
+    localRegion[lid.z][lid.y][lid.x] = load_packed_first(lumaPosFirst, lumaHi);
+    barrier();
+
+    uint sad = 0u;
+    for (int n = 0; n < 4; ++n)
+    {
+        ivec2 lumaPosSecond = ivec2(gid.x * 4, gid.y * 4 + n) + nearestVector;
+        uint secondPixel = load_packed_second(lumaPosSecond, lumaHi);
+        sad += sad4(localRegion[n][lid.y][lid.x], secondPixel);
+    }
+    sads[lid.z][lid.y][lid.x] = sad;
+    barrier();
+
+    if (lid.z == 0 && gid.x < int(pc.w) && gid.y < int(pc.h))
+    {
+        uint bestSad = 0xffffffffu;
+        int bestId = 0;
+        for (int n = 0; n < 4; ++n)
+        {
+            if (sads[n][lid.y][lid.x] < bestSad)
+            {
+                bestSad = sads[n][lid.y][lid.x];
+                bestId = n;
+            }
+        }
+        vec2 outputVector = vec2(nearestVectors[bestId][lid.y][lid.x]);
+        imageStore(finePredFlow, gid.xy, vec4(outputVector, 0.0, 0.0));
+    }
+}

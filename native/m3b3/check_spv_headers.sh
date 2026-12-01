@@ -23,4 +23,11 @@ check() { # <LABEL> <header> <generator> <source>...
 
 check MVFG mvfg_spv.h gen_mvfg_spv_h.sh mvfg.comp
 check MVVIEW mvview_spv.h gen_mvview_spv_h.sh mvview.comp mvcalib.comp
+check FSR3 fsr3_spv.h fsr3/gen_fsr3_spv_h.sh \
+    fsr3/of_luma.comp fsr3/of_downsample.comp fsr3/of_scd.comp fsr3/of_scd_finalize.comp \
+    fsr3/of_search.comp fsr3/of_filter.comp fsr3/of_scale.comp fsr3/of_warp.comp \
+    fsr3/fi_of_clear.comp fsr3/fi_of_scatter.comp fsr3/fi_of_resolve.comp \
+    fsr3/fi_mv_prep.comp fsr3/fi_mv_scatter_keys.comp fsr3/fi_mv_scatter_write.comp \
+    fsr3/fi_mv_down4.comp fsr3/fi_resolve.comp
+check POST post_spv.h gen_post_spv_h.sh post_rcas.comp
 exit $fail

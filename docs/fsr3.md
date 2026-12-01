@@ -1,0 +1,147 @@
+# Porting AMD FidelityFX FSR 3.1 (Optical Flow + Frame Interpolation) to PS5 (`ps5-mvfg`)
+
+**Target hardware:** Base PS5 (AMD RDNA 2 / GFX10.3, 36 CU, 12,438 MiB direct memory), firmware `13.42` (`0x13420000`), `ps5-mvfg` v0.5+ (`SF_POOL_BYTES=0`).  
+**Primary target title:** `PPSA38500` (`01.002.001`, 2560×1440 internal render, 3840×2160 10-bit HDR / 8-bit SDR display buffers).  
+**Status:** Phase 0, Phase 1, and Phase 2 implemented, built, and verified live on Base PS5 `13.42` (`auto-baseps5-fsr3.elf`, live-switchable `MOTION / LSFG / FSR3` in the in-game menu via `L1 + R1 + click touchpad`).
+
+---
+
+## 1. Why FSR 3.1 Instead of LSFG, MAKO FG, or Pure MVFG?
+
+| Approach | Inputs | License / Source | Base PS5 10-bit HDR Cost | Observed Pros / Cons on Base PS5 `13.42` |
+|---|---|---|---|---|
+| **LSFG 3.1 (`lsfg-vk`)** | Color only | Proprietary `Lossless.dll` + GPL shim | Heavy (`29.4 fps` real, `marker_wait 21.2 ms`, `avg_words 6719`, 76-pipeline CNN) | No MV hook needed; heavier GPU load, lower visual quality, ghosts static HUDs. |
+| **MAKO FG V1.30** | Color only | CC BY-NC weights, **closed Linux `.a`** | N/A | **Blocked on PS5:** closed Linux x86_64 glibc 2.35 binary requiring `VK_KHR_timeline_semaphore` + `VK_KHR_external_memory_fd` (not in `ps5vk`). |
+| **`ps5-mvfg` (`MOTION`)** | Game MVs + Depth + Color | GPL-3.0 (in-repo) | Very light (`29.99 fps` locked on foot, `marker_wait 0.35 ms`, `avg_words 1806`) | Lowest overhead, HDR-native, HUD detection; pure MV warping shows more ghosting than FSR3 on disocclusions and non-MV effects. |
+| **AMD FidelityFX FSR 3.1 (`FSR3`)** | Game MVs + Depth + Color + Optical Flow | **MIT** (GPUOpen `FidelityFX-SDK`) | Light (`limited 87.4%` / `10.0 ms` idle headroom on foot; `27.5–27.9 fps` heavy city driving; entire OF pipeline costs **~0.4–0.5 ms**) | Best overall visual quality vs LSFG and less ghosting than `MOTION`; no `Lossless.dll`; native HW `2_10_10_10_UNORM` HDR; low input lag; only **~2 MiB** extra VRAM. |
+
+**Key architecture decision:** Instead of porting AMD's large C++ `ffx_vk` host SDK, AMD's MIT-licensed **Optical Flow + Frame Interpolation** compute algorithms (upstream `GPUOpen-LibrariesAndSDKs/FidelityFX-SDK`, commit `7539ae8b6568ad29ed78a753404351daf3b5cca7`, under `Kits/FidelityFX/framegeneration/fsr3/include/gpu/{opticalflow,frameinterpolation}`) are compiled into SPIR-V C headers (`native/m3b3/fsr3_spv.h`) and driven by `native/m3b3/fsr3.inc` inline inside the game's own DCB, reusing `mvfg`'s calibrated `2560×1440` MV/depth ring and 9-level hole-filled pyramid.
+
+---
+
+## 2. What `ps5-mvfg` v0.5 Provides
+
+Verified on Base PS5 `13.42`:
+- **Launch injection & base PS5 memory management:**
+  - `native/m2r/m2inj.c` + `FW_GENERIC` runs on `13.42` (`0x13420000`), appends 4 extra display buffers (6 total), and resolves `fn_alloc2` (`0x800299610`) directly at arm.
+  - `native/one/patches.inc` auto-detects base PS5 (`12,438 MiB` < `12.75 GiB`), applies **PSSR off** and **GPU memory −1 GiB** (5,212 MiB game GPU block → **~914 MiB free**).
+- **Upscaler input hook (`native/m3b3/mvview.inc`):**
+  - Hooks the upscaler's `apply` vtable slot and snapshots raw 32-byte AGC texture descriptors for color (`+0x00`), reversed-Z depth (`+0x08`, `near = 0.05`, `far = 10000.0`), and motion vectors (`+0x28`, `2560×1440`, `R16G16_SFLOAT` / format 29), plus camera-cut detection (`g_mv_cuts`) and raw AGC view overrides (`ps5vk_ps5_set_raw_view()`).
+- **Inline GPU execution & pacing (`native/m3b3/loop_label_inline.inc`):**
+  - 8-slot inline command-buffer ring inside the game's DCB, 3-frame input ring, present thread, 10-bit HDR auto-detection (`mvfg_detect_hdr()`), and live in-game menu (`L1 + R1 + click touchpad`).
+
+---
+
+## 3. Audited `ps5vk` Constraints & Verified `libpsbc` Behavior
+
+Audited from `driver/ps5vk_*.c` and verified on hardware via `/data/ps5-isa-all.txt`:
+- **Limits:** `maxComputeWorkGroupInvocations = 128`, `maxComputeSharedMemorySize = 16384` bytes, `maxPerStageDescriptorStorageImages = 4`, `maxPushConstantsSize = 128` bytes.
+- **No FP16 / No subgroup arithmetic:** All shaders compile in FP32 (`FFX_HALF = 0`) with deterministic 64-thread LDS (`shared`) tree reductions (`barrier()`).
+- **Storage formats:** `R8_UINT` (luma pyramid), `R16G16_SFLOAT` (flow vectors), `R32_UINT` (storage buffer atomics for forward-projected OF vector field) all work natively. `R16G16_SINT` / `R16G16_SNORM` are not storage-capable and are replaced by `R16G16_SFLOAT`.
+- **Per-dispatch barrier cost:** `ps5vk` automatically emits `CS_PARTIAL_FLUSH` + L1 cache invalidation (`compute_barrier 1`) after every `vkCmdDispatch`. Minimizing dispatch count (e.g., 3-level 1-dir OF, folding disocclusion inline into `fi_resolve.comp`) is critical on RDNA 2.
+- **Hardware `2_10_10_10_UNORM` HDR (format word `50`):**
+  - `fsr3_hw_hdr_prepare()` in `native/m3b3/lsfg_hdr.inc` installs hardware format word `50` (`ps5vk_ps5_set_raw_view`) on the 3 input ring views and the `gens` output view (`raw views 4/5 (ready)`, `now fsr3 2_10_10_10`).
+  - Eliminates software 4-tap manual `2:10:10:10` bit unpack/pack in `of_luma.comp`, `fi_resolve.comp`, and `mvfg` Pass 7 (`fpc.hud_mask &= ~2u`), unlocking single-instruction hardware bilinear `textureLod` and `imageStore`.
+- **RDNA 2 ISA audit (`/data/ps5-isa-all.txt`):**
+  - All `fsr3` passes compile on `libpsbc` as `wave32` with **zero VGPR spills** (`rsrc2` bit 0 = 0, `rsrc1` ≤ 64 VGPRs).
+  - Compiling `fi_resolve.comp` twice (`-DHW_HDR=1` vs `-DHW_HDR=0`) strips all software HDR dead code from the hot 4K pass: `fi_resolve.comp` ISA is **8,892 bytes** vs `mvfg.comp`'s **25,056 bytes**.
+
+---
+
+## 4. Implemented Module Layout & Memory Footprint
+
+### New files (`native/m3b3/fsr3/`)
+| File | Pass(es) | Purpose |
+|---|---|---|
+| `README.md` | — | Upstream `FidelityFX-SDK` commit & MIT attribution |
+| `of_luma.comp` | 0 | 480×270 `R8_UINT` perceptual luma (2 HW bilinear `textureLod` taps on SDR / HW `2_10_10_10_UNORM`; SW HDR fallback) |
+| `of_downsample.comp` | 1 | 2×2 box downsample `R8_UINT → R8_UINT` (`240×135`, `120×68`) |
+| `of_scd.comp` / `of_scd_finalize.comp` | 2, 3 | 3×3 64-bin histogram + symmetric KL divergence SCD (LDS reductions; Phase 1 fallback) |
+| `of_search.comp` | 4 | 1 OF block per 64-thread WG evaluating 64 `±4` candidates directly from LDS (`1,792 B` LDS, no `qsad4` emulation), zero-motion preference + L0 parabolic subpixel refinement into `R16G16_SFLOAT` |
+| `of_filter.comp` | 5 | 3×3 L2 geometric vector median filter |
+| `of_scale.comp` | 6 | `ScaleOpticalFlowAdvanced` (`4×4×4` = 64-thread WG, `1,024 B` LDS) |
+| `of_warp.comp` | 7 | Phase 1 standalone RGB-only bidirectional warp fallback (`* 8.0` for 480×270) |
+| `fi_of_clear.comp` / `fi_of_scatter.comp` / `fi_of_resolve.comp` | 8, 9, 10 | Phase 2 dual-frame forward-projected `OpticalFlowVectorField` (`60×34` × 2 gens, 3×3 directional coherence + priority `atomicMax`) |
+| `fi_mv_prep.comp` / `fi_mv_scatter_keys.comp` / `fi_mv_scatter_write.comp` | 11, 12, 13 | Phase 2 `1280×720` hardware-tiled `RGBA16F` dual-depth (`z_near`, `z_far` in `log2` nearness) + exact nearest-occluder MV snapshot & scatter |
+| `fi_mv_down4.comp` | 14 | 4-level LDS Single-Pass Pyramid Downsampler (`8×8` WG, `1,344 B` LDS; collapses 16 pyramid-down dispatches into 4) |
+| `fi_resolve.comp` | 15 (`HW_HDR=1`), 16 (`HW_HDR=0`) | Phase 2 single-pass 4K resolve: 100% hardware-tiled 2D reads (zero linear SSBO gathers), Frame A & Frame B dual-depth visibility, pole/branch preservation over uniform sky, foliage sky-gap de-dilation, 2D X+Y HUD/horizon separation, silhouette-safe OF fusion, and continuous-surface shadow anti-flicker |
+| `gen_fsr3_spv_h.sh` | — | Compiles all 17 passes with `glslangValidator -V --target-env vulkan1.1` + `spirv-val --target-env vulkan1.1` → `native/m3b3/fsr3_spv.h` + `FSR3_SRC_HASH` |
+
+*(Note: `fi_disocclusion.comp` was initially prototyped as a separate 1440p pass and later folded inline into `fi_resolve.comp` to remove a dispatch barrier and eliminate bilinear border bleed.)*
+
+### Modified files in `ps5-mvfg`
+- `native/m3b3/fsr3.inc` — Vulkan pipelines, descriptors, 3-level 1-dir OF (`480×270 → 120×68`), live `/data/ps5-fg-fsr3` and `/data/ps5-fg-fsr3-noof` toggles, and `fsr3_record()`.
+- `native/m3b3/setup.sh` — `G6_FSR3` build flag (enabled by default when `G6_MVFG=1`; `G6_FSR3=0` omits it), `FSR3_SRC_HASH` staleness check, stages `fsr3.inc` and `fsr3_spv.h`.
+- `native/m3b3/check_spv_headers.sh` — verifies `fsr3_spv.h` matches `native/m3b3/fsr3/*.comp` in CI.
+- `native/m3b3/lsfg_test.cpp` — initializes `fsr3_init(device, allocator)` after `mvfg_init`.
+- `native/m3b3/loop_label_inline.inc` — includes `fsr3.inc` before `lsfg_hdr.inc`, calls `fsr3_poll()`, logs `fsr3:` counters, dispatches `fsr3_record()` when active.
+- `native/m3b3/lsfg_hdr.inc` — adds `fsr3_hw_hdr_prepare()` installing hardware `2_10_10_10_UNORM` (format word 50) when `g_fsr3_on` is active.
+- `native/m3b3/mvfg.inc` — keeps `g_fg_on = false` when `/data/ps5-fg-fsr3` is present while preserving HDR detection.
+- `native/m3b3/menu_draw.h` & `native/m3b3/menu.inc` — extends the **Generator** menu row to 3 live modes under `G6_FSR3`: `MOTION` (`0`), `LSFG` (`1`), `FSR3` (`2`).
+
+### Actual Base PS5 Memory Footprint
+By sharing `mvfg`'s `g_fg_lvl[h][1..9]`, `g_fg_keys`, and `g_fg_tags` while adding a 3-slot `1280×720` hardware-tiled `RGBA16F` dual-depth ring (`~22 MiB`) and running 3-level 1-dir Optical Flow at `480×270 → 120×68` (`~2 MiB`), `fsr3` adds only **~24 MiB total extra VRAM** (vs the 140–180 MiB original estimate), leaving >500 MiB headroom inside Base PS5's ~914 MiB budget (`SF_POOL_BYTES=0`).
+
+---
+
+## 5. Build Environment & Toolchain Findings (Phase 0)
+
+1. **Docker container (`ps5-mvfg-build:ubuntu24`):** Ubuntu 24.04 with `clang-18`, `lld-18`, `llvm-18`, `glslang-tools` (15.1.0), `spirv-tools`, `zlib1g-dev`, `python3`, `curl`, `unzip`, `git`.
+2. **`Swordpdf/PS5SX2` line endings:** Cloned into `toolchain/PS5SX2` (gitignored, auto-detected by `toolchain/env.sh`). On Windows with `core.autocrlf=true`, `toolchain/PS5SX2/ps5/proto/native/tooling/*` and `ehframe.ld` must be normalized to LF.
+3. **Clang 18 visibility note on AGC stubs (Ubuntu 24.04):** When building with stock `clang-18`, `--target=x86_64-sie-ps5` emits `__attribute__((visibility("default")))` as `GLOBAL HIDDEN`, producing empty `.dynsym` in `libSceAgc.so` and `libSceAgcDriver.so` (`ld.lld: error: undefined symbol: sceAgcInit`). Compiling those two link-only stub `.so` files with `--target=x86_64-unknown-freebsd -fPIC -fvisibility=default` restores all `GLOBAL DEFAULT` dynsyms.
+4. **FidelityFX-SDK v2.x layout:** Upstream shaders moved from `sdk/include/FidelityFX/gpu/...` to `Kits/FidelityFX/framegeneration/fsr3/include/gpu/{opticalflow,frameinterpolation}`.
+5. **Phase 0 verification:** Unmodified baseline `auto-baseps5-custom.elf` matched official `v0.5` on Base PS5 `13.42` (`module loader returned 0`, `flips=3721`, `gen=3699`, `build_fails 0`, `marker_timeouts 0`).
+
+---
+
+## 6. Live Base PS5 `13.42` Benchmarks (`PPSA38500`, 10-bit HDR, 60 Hz 2×)
+
+Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
+
+| Generator / Configuration | Scene | Real FPS | Frame Limiter / Headroom | `marker_wait` | `avg_words` | Build / Timeout Errors |
+|---|---|---|---|---|---|---|
+| **LSFG 3.1 (`lsfg-hdr`)** | Gameplay | `29.4 fps` | — | `21.2 ms` | `6719` | `0 / 0` |
+| **`MOTION` (`mvfg`)** | On foot | `29.99 fps` (locked) | `limited 100%`, `17.15 ms` idle | `0.35 ms` | `1806` | `0 / 0` |
+| **FSR3 Phase 1 (1080p 2-dir `qsad4` + `still_edge`)** | Gameplay | `27.5 fps` | GPU-bound (~26 ms) | — | — | `0 / 0` |
+| **FSR3 Phase 2 (`ef043f42`, HW `2_10_10_10`, OF ON)** | On foot / light (1,440 frames) | ~`30 fps` | **`limited 87.4%`**, `10.0 ms` idle | `14.1 ms` | — | `0 / 0` |
+| **FSR3 Phase 2 (`ef043f42`, HW `2_10_10_10`, OF ON)** | Heavy city driving (1,441 frames) | `27.5 fps` | Game GPU-heavy | `24.5 ms` | — | `0 / 0` |
+| **FSR3 Phase 2 (`ef043f42`, HW `2_10_10_10`, OF OFF via `/data/ps5-fg-fsr3-noof`)** | Heavy city driving (840 frames) | `27.9 fps` | Game GPU-heavy | `25.7 ms` | — | `0 / 0` |
+| **FSR3 Phase 2 (`c4d836d2`, HW `2_10_10_10`, OF ON + shadow fix)** | Mixed driving & running (4,650 frames / ~2.8 min) | `27.6 fps` (`9329` vo_flips) | `limited 26.4%` (`15.8 ms` idle when limited) | `22.2 ms` | `2453` | `0 / 0` |
+
+**2026-12-01 generator A/B, Phase 2 v4, city driving, 13.42 HDR 30 → 60** (one-second samples of `/data/ps5-lsfg-run.txt` and PS5Upload's displayed-fps counter; ~90 s each on different roads, so differences of about 1 fps are within the noise):
+
+| Generator | Real fps | Shown fps (lowest 1-s sample) | GPU wait per real frame | At the 30 fps cap |
+|---|---|---|---|---|
+| FSR3, OF on | `27.3` | `54.6` (`50.7`) | `27.1 ms` | `3%` |
+| FSR3, OF off (`/data/ps5-fg-fsr3-noof`) | `27.8` | `55.5` (`50.4`) | `25.2 ms` | `8%` |
+| MOTION (`mvfg`) | `27.0` | `54.1` (`49.9`) | `26.7 ms` | `10%` |
+| LSFG (`lsfg-hdr`) | `28.5` | `57.0` (`52.6`) | `24.1 ms` | `20%` |
+
+### Performance Takeaways
+- **Optical Flow cost is negligible (~0.4–0.5 ms):** Live A/B toggling `/data/ps5-fg-fsr3-noof` during heavy city driving showed only a `0.4 fps` difference (`27.5` vs `27.9 fps`), confirming the 3-level 1-dir `480×270` LDS-parallel Optical Flow pipeline is essentially free on RDNA 2.
+- **Driving is game-bound on base PS5:** all three generators land within ~1.5 real fps of each other while driving; the game itself renders ~27 fps in the city, so shown fps sits in the low-to-mid 50s whichever generator runs. Shader work in FSR3 cannot reach a locked 60 there.
+- **Zero stability regressions:** Every FSR3 build ran with `build_fails 0`, `marker_timeouts 0`, `guard_timeouts 0`, and `raw views 4/5 (ready)` (`now fsr3 2_10_10_10`).
+
+---
+
+## 7. Visual Quality Findings & Iterative Fixes
+
+| Iteration | Issue Observed on PS5 | Root Cause | Fix Applied |
+|---|---|---|---|
+| **Phase 1 (RGB-only OF)** | Heavy ghosting (worse than LSFG) + `27.5 fps` GPU bottleneck | Emulating `msad4`/`qsad4` in scalar GLSL at 1080p×2 dirs overloaded ALU; coarse `120×68` block-SAD flow without game MVs/depth smears foreground+background edges. | Dropped `qsad4` for 1-block/WG `±4` parallel LDS search at `480×270` (1-dir); moved to **Phase 2** fusing `mvview`'s `2560×1440` game MVs + reversed-Z depth with forward-projected OF. |
+| **Phase 2 v1** | Ghosting improved, still noticeable on silhouettes and HUD | Separate `fi_disocclusion` pass read with bilinear `> 0.5` bled disocclusion borders; approximate HUD box coordinates didn't match `PPSA38500`. | Folded disocclusion inline into `fi_resolve.comp` with exact Frame A depth + 4-neighbor halo rejection; matched exact `mvfg.comp` Pass 7 HUD box coordinates (`BOX_MONEY`, `BOX_BARS`, `BOX_POPUP`, `on_minimap`, `on_compass`). |
+| **Phase 2 v2** | Much less ghosting overall (better quality than LSFG), but car body ghosted while driving fast + lower FPS & input lag | `dilCurr` depth check (`zB <= zP * 0.95`) falsely rejected slanted car hoods/bumpers (`3–6 m`); coarse `64×64` road OF bled onto glossy car paint reflections; SW `2:10:10:10` unpack cost extra GPU time. | Switched Frame B visibility to exact `!hole && inB`; **depth-gated Optical Flow** (`zP > 10 m` + matching depth at both OF endpoints + strict `ofDiff < 14 && ofDiff < dw * 0.35`); enabled PS5 **hardware `2_10_10_10_UNORM` (format 50)** + dual-compiled `HW_HDR=1` resolve shader. |
+| **Phase 2 v3 (`ef043f42`)** | Car body ghosting fixed, fast-turn ghosting small/manageable, low input lag — **but shadows under/behind the car flickered heavily at 30 Hz when driving** | On the road under/behind the car (`zP ≈ 3–10 m`), the car's dark shadow stays stationary on screen (`du` small) while road `mGame` is huge (`80–200 px/frame`). `qA` hit the car (`visA = false`) and `qB` landed on **bright sunlit road**, so `!visA && visB` and `!visA && !visB` output bright `cB` inside the black shadow; on the shadow edge (`visA && visB`), HDR PQ shadow contrast (`dw ≈ 20–44`) fell below the old `dw > 44` check. | **`c4d836d2` (`fi_resolve.comp`):** Added continuous-surface shadow check (`same_surface_at_o`: `zA0 ≈ zP ≈ zB0`) on single-frame/disoccluded branches to hold `mix(pxA0, pxB0, t)` instead of flashing sunlit road (genuine camera-pan disocclusions have `zA0 ≠ zP` and stay untouched); lowered `visA && visB` stationary-shadow check to `dw > 18` with `du < 0.40 * dw`, preferring the warped sample matching `u0`; tightened anti-double-image threshold from `36` to `32`. |
+| **Phase 2 v4 (120 Hz Pacing & Tree/Pole/Horizon Fix)** | Worse 40→120 Hz pacing/perf vs LSFG + ghosting/strobing on trees, poles, and horizon | 58 serialized dispatches (`CS_PARTIAL_FLUSH` + `GLV_INV\|GL1_INV` after each), 29.5M 1440p atomics, 9–13 uncoalesced linear SSBO gathers/px in 4K resolve, and `fsr3_record` returning `true` (flashing stale `frameA`) on `first` frames; `du < 3 && m2 > 4` + ungated `du < 0.40*dw` erased moving poles/branches over sky; 1D `still_edge` fired on horizons; `visB` lacked depth verification on foliage cutouts. | Moved to `1280×720` hardware-tiled dual-depth (`z_near, z_far`) + 4-level LDS SPD + selective barrier batching (58 → 14 GPU barriers, 4× fewer atomics, 0 linear SSBO gathers, back-to-back cache-hot 4K resolves; `/data/ps5-fg-fsr3-allbarriers` A/B); returned `false` cleanly on `first`/`!mv_snapshot`; removed moving-pole erasure, added `sameSurfO` gating, dual-depth `visA`/`visB` + foliage splat de-dilation, 2D X+Y `still_edge_2d`, sky-cliff (`>150 m`) compatibility, smooth `[20..44]` blend ramp, and silhouette-safe OF gating. |
+| **Phase 2 v5 (`v0.5-fsr3-fix2`, HUD + car-rear, 2026-12-01)** | Ghosting on the phone notification (bottom right), the mid-right notifications ("Engine damaged"), the health bar, the money / wanted stars / weapon HUD, and a copy of the player car's plate and bumper on the road while driving | No box for the phone and mid-right notifications; the thin health bar never reached pass 7's 6 / 3 votes (4..11 / 1..2), and a damage flash removed every still edge; the money box predates the wanted stars and the `$0` line; any sample landing anywhere in a box was rejected, freezing scenery behind the HUD; at the bottom rows (screen-exit holes) `qA` lands on the screen-stationary bumper and the last-resort branch re-accepted it (the velocity check only ran when the depth test had already passed). | New `BOX_PHONE` and `BOX_NOTIF` with offline-checked votes; per-element thresholds (bars 4 / 1) and a tint-tolerant vote; a 60-block hold so an element stays up through a flash; votes packed one slot per element (`tags.tag[4 + e]`, hold counters in `tags.tag[15]`); `BOX_MONEY` widened to `3330..3840 x 40..345`; samples rejected only on still HUD pixels (whole box for the frosted phone panel) and in-box pixels held only when still *and* unexplained by the world's motion; velocity check run independently of the depth test and never overridden; `/data/ps5-fg-fsr3-dbg` branch tint; the frame capture no longer tears. |
+
+---
+
+## 8. Runtime Controls, Hot-Swap & Logs
+
+- **Hot-swap without rebooting PS5:** Close `PPSA38500`, send the updated `auto-*.elf` payload to `<console-ip>:9021` (automatically stops the previous auto-launcher via `/data/ps5-fg-auto-stop`), then relaunch `PPSA38500`.
+- **Live runtime controls:**
+  - In-game menu (**`L1 + R1 + click touchpad`**): switch **Generator** live between `MOTION`, `LSFG`, and `FSR3` (`/data/ps5-fg-fsr3`).
+  - Live Optical Flow A/B toggle: creating `/data/ps5-fg-fsr3-noof` disables OF fusion on the fly without restarting the game.
+  - Live debug view: creating `/data/ps5-fg-fsr3-dbg` tints every generated pixel by the `fi_resolve.comp` branch that produced it (green blend, cyan shadow hold, blue OF, yellow ramp / snap, orange / purple one frame, red / dark red neither, magenta / pink / violet held, sky blue HUD; holes striped darker). Combine with `/data/ps5-fg-capture` (3 frames, generated + real) to see which branch made an artifact.
+- **Key logs:** `/data/ps5-fg-loader.txt`, `/data/ps5-worker.txt`, `/data/ps5-lsfg-run.txt`, `/data/ps5-lsfg-dbg.txt`, `/data/ps5-isa-all.txt`.

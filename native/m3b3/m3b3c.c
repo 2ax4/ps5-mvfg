@@ -448,7 +448,17 @@ dyn_done:
         out("ABORT: SetFlip GOT mismatch\nm3b2c: done\n");
         return 1;
     }
+#ifdef M3B3C_CAVE
+    /* the one payload (v0.6, cave.inc): the threadblob's place in the text padding, chosen at the launch hook around
+     * other mods already there (its usual 0x8f6b000 when free) and checked again here: still all zero */
+    const uintptr_t cave = M3B3C_CAVE((int)pid, base), data = base + VA_DATA;
+    if (!cave) {
+        out("ABORT: no free place for the module loader in the game's code area (see the code area lines)\nm3b2c: done\n");
+        return 1;
+    }
+#else
     const uintptr_t cave = base + VA_CAVE, data = base + VA_DATA;
+#endif
     uint64_t cur = 0;
     rd(pid, got, &cur, 8);
     if (cur == cave || !cur || (cur >= base && cur < base + VA_EBOOT_END)) {

@@ -1,0 +1,44 @@
+#version 450
+// Phase 2 Pass 10: Resolve forward-projected Optical Flow Vector Field winners from ofKeys -> ofField0 / ofField1 (60x34).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;        // gens (1 or 2)
+    float t;
+    uint w;          // 60
+    uint h;          // 34
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform texture2D filtFlow;
+layout(std430, set = 0, binding = 1) readonly buffer OfKeys { uint k[]; } ofKeys;
+layout(set = 0, binding = 2, rg16f) uniform writeonly image2D ofField0;
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D ofField1;
+
+vec2 resolve_key(uint key, ivec2 hi)
+{
+    if (key == 0u)
+        return vec2(0.0);
+    ivec2 src = ivec2(int(key & 0xffu), int((key >> 8u) & 0xffu));
+    return texelFetch(filtFlow, clamp(src, ivec2(0), hi), 0).xy;
+}
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    ivec2 hi = ivec2(int(pc.w) - 1, int(pc.h) - 1);
+    uint n = pc.w * pc.h;
+    uint idx = uint(o.y) * pc.w + uint(o.x);
+
+    imageStore(ofField0, o, vec4(resolve_key(ofKeys.k[idx], hi), 0.0, 0.0));
+    if (pc.dir > 1u)
+        imageStore(ofField1, o, vec4(resolve_key(ofKeys.k[n + idx], hi), 0.0, 0.0));
+}

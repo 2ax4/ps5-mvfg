@@ -242,7 +242,8 @@ static int game_check(pid_t pid, uintptr_t base) {
                     who ? who : " (unknown)");
                 i = j;
             }
-            out("    another mod uses the code area frame generation needs: turn that patch off to use frame generation\n");
+            out("    another mod uses part of the code area: frame generation v0.6 and later puts its code around it (older\n"
+                "    versions refuse); only with no room left does that patch need to go off\n");
         }
     }
     if (h != FP_HASH) {

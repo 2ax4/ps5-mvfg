@@ -184,8 +184,25 @@ static int patch_once(pid_t pid, uintptr_t base) {
     uint8_t cur[16];
     if (rd(pid, base + VA_PSSR_STUB, cur, 16) != 0)
         return 0;
-    if (!memcmp(cur, PATCH, 3) && !memcmp(cur + 3, ORIG + 3, 13))
+    if (!memcmp(cur, PATCH, 3) && !memcmp(cur + 3, ORIG + 3, 13)) {
+        /* already patched (a backport or the XML did it): a base-PS5 build still needs the GPU-memory
+         * patch, which the original early return skipped. Same stop/patch/resume window as below. */
+        if (want_gpumem()) {
+            const int stopped = kill(pid, SIGSTOP) == 0;
+            if (stopped)
+                for (int i = 0; i < 50 && proc_state(pid) != 1; i++)
+                    sleep_ms(2);
+            patch_gpumem(pid, base);
+            if (stopped)
+                for (int i = 0; i < 10; i++) {
+                    kill(pid, SIGCONT);
+                    sleep_ms(3);
+                    if (proc_state(pid) == 0)
+                        break;
+                }
+        }
         return 2;
+    }
     if (memcmp(cur, ORIG, 16) != 0) {
         out("stub at %#lx is not 01.002.001's original:", (unsigned long)(base + VA_PSSR_STUB));
         for (int i = 0; i < 16; i++)

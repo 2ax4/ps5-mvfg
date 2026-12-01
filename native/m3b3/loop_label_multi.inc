@@ -180,7 +180,13 @@ static void measure_refresh(int32_t handle)
         t[i] = tsc();
     }
     g_refresh_rc = rc;
-    const uint64_t vb = (t[9] - t[1]) / 8; /* the first wait lands at a random point of a vblank */
+    /* the shortest of the 8 whole intervals (the first wait lands at a random point of a vblank): a wait that misses a
+     * vblank (the game busy, the thread preempted) only makes an interval longer, so the mean read 67-95 Hz at 120 Hz
+     * (5.50, base PS5) and kept one generated frame; the shortest is the refresh. */
+    uint64_t vb = 0;
+    for (int i = 2; i < 10; i++)
+        if (!vb || t[i] - t[i - 1] < vb)
+            vb = t[i] - t[i - 1];
     const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
     uint32_t gens = 1;
     if (rc == 0 && hz > 20.0 && hz < 300.0)

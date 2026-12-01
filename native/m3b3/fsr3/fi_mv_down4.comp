@@ -1,0 +1,98 @@
+#version 450
+// Phase 2 Pass 14: 4-Level LDS Single-Pass Pyramid Downsampler (collapses 16 pyramid-down dispatches into 4!).
+// Picks farthest valid child (smallest nearness v.z with v.w > 0.5), matching mvfg.comp Pass 4/5 convention.
+// Workgroup: 8x8 = 64 threads (<= 128), 1,344 B LDS (<= 16,384 B), 1 SI + 4 ST (<= 4 ST).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform texture2D src;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst1;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dst2;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst3;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D dst4;
+
+shared vec4 s1[8][8];
+shared vec4 s2[4][4];
+shared vec4 s3[2][2];
+
+vec4 pick_far4(vec4 a, vec4 b, vec4 c, vec4 d)
+{
+    vec4 best = vec4(0.0);
+    float bz = 1e30;
+    if (a.w > 0.5 && a.z < bz) { bz = a.z; best = vec4(a.xyz, 1.0); }
+    if (b.w > 0.5 && b.z < bz) { bz = b.z; best = vec4(b.xyz, 1.0); }
+    if (c.w > 0.5 && c.z < bz) { bz = c.z; best = vec4(c.xyz, 1.0); }
+    if (d.w > 0.5 && d.z < bz) { bz = d.z; best = vec4(d.xyz, 1.0); }
+    return best;
+}
+
+vec4 fetch_src(ivec2 q, ivec2 ssz)
+{
+    if (q.x >= ssz.x || q.y >= ssz.y)
+        return vec4(0.0);
+    return texelFetch(src, q, 0);
+}
+
+void main()
+{
+    ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+    ivec2 wg  = ivec2(gl_WorkGroupID.xy);
+    ivec2 ssz = textureSize(src, 0);
+
+    // Level +1 (dst1: 8x8 per WG)
+    ivec2 o1 = wg * 8 + lid;
+    ivec2 sz1 = imageSize(dst1);
+    vec4 v1 = vec4(0.0);
+    if (o1.x < sz1.x && o1.y < sz1.y)
+    {
+        ivec2 b = o1 * 2;
+        v1 = pick_far4(fetch_src(b, ssz), fetch_src(b + ivec2(1, 0), ssz),
+                       fetch_src(b + ivec2(0, 1), ssz), fetch_src(b + ivec2(1, 1), ssz));
+        imageStore(dst1, o1, v1);
+    }
+    s1[lid.y][lid.x] = v1;
+    barrier();
+
+    // Level +2 (dst2: 4x4 per WG)
+    if (lid.x < 4 && lid.y < 4)
+    {
+        ivec2 o2 = wg * 4 + lid;
+        ivec2 sz2 = imageSize(dst2);
+        vec4 v2 = vec4(0.0);
+        if (o2.x < sz2.x && o2.y < sz2.y)
+        {
+            ivec2 b = lid * 2;
+            v2 = pick_far4(s1[b.y][b.x], s1[b.y][b.x + 1], s1[b.y + 1][b.x], s1[b.y + 1][b.x + 1]);
+            imageStore(dst2, o2, v2);
+        }
+        s2[lid.y][lid.x] = v2;
+    }
+    barrier();
+
+    // Level +3 (dst3: 2x2 per WG)
+    if (lid.x < 2 && lid.y < 2)
+    {
+        ivec2 o3 = wg * 2 + lid;
+        ivec2 sz3 = imageSize(dst3);
+        vec4 v3 = vec4(0.0);
+        if (o3.x < sz3.x && o3.y < sz3.y)
+        {
+            ivec2 b = lid * 2;
+            v3 = pick_far4(s2[b.y][b.x], s2[b.y][b.x + 1], s2[b.y + 1][b.x], s2[b.y + 1][b.x + 1]);
+            imageStore(dst3, o3, v3);
+        }
+        s3[lid.y][lid.x] = v3;
+    }
+    barrier();
+
+    // Level +4 (dst4: 1x1 per WG)
+    if (lid.x == 0 && lid.y == 0)
+    {
+        ivec2 sz4 = imageSize(dst4);
+        if (wg.x < sz4.x && wg.y < sz4.y)
+        {
+            vec4 v4 = pick_far4(s3[0][0], s3[0][1], s3[1][0], s3[1][1]);
+            imageStore(dst4, wg, v4);
+        }
+    }
+}

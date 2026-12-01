@@ -1,0 +1,196 @@
+#version 450
+// Pass 6: Fast 4K Bidirectional Optical Flow Warp + Forward-Backward Consistency Disocclusion + Static HUD Mask.
+// Optimized for base PS5 RDNA 2 bandwidth: static-pixel early exit, 4-tap HUD edge guard, 4-fetch flow consistency,
+// and bit-exact 10-bit HDR (2:10:10:10) / 8-bit SDR packing.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;      // bit 0 = HDR (2:10:10:10), bit 1 = copy, bit 2 = hud_mask, bit 3 = cut/stale, bit 4 = first_frame
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;         // interpolation time in (0, 1): 0.5 for 2x, 1/3 or 2/3 for 3x
+    uint w;          // 3840
+    uint h;          // 2160
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler2D frameA; // previous real 4K frame (t = 0)
+layout(set = 0, binding = 1) uniform sampler2D frameB; // current real 4K frame  (t = 1)
+layout(set = 0, binding = 2) uniform sampler2D flowBA; // forward flow B->A in 540p px (B(p) ~ A(p + flowBA*4))
+layout(set = 0, binding = 3) uniform sampler2D flowAB; // backward flow A->B in 540p px (A(p) ~ B(p + flowAB*4))
+layout(std430, set = 0, binding = 4) readonly buffer ScdState
+{
+    uint flags;
+    uint history;
+    float last_val;
+    uint pad;
+    float div[9];
+} scd;
+layout(set = 0, binding = 5, rgba8) uniform writeonly image2D outImg;
+
+bool is_hdr() { return (pc.flags & 1u) != 0u; }
+
+vec4 px(vec4 b)
+{
+    if (!is_hdr())
+        return b * 255.0;
+    uvec4 u = uvec4(b * 255.0 + 0.5);
+    uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
+    return vec4(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u), float(w >> 30u) * 4.0) * 0.25;
+}
+
+vec4 fetch_px(sampler2D s, ivec2 q) { return px(texelFetch(s, q, 0)); }
+
+vec4 sample_bilinear(sampler2D s, vec2 q, vec2 fsz)
+{
+    vec2 qc = clamp(q, vec2(0.5), fsz - vec2(0.5));
+    if (!is_hdr())
+        return textureLod(s, qc / fsz, 0.0) * 255.0;
+    vec2 g = qc - 0.5;
+    ivec2 i = ivec2(floor(g));
+    vec2 f = g - vec2(i);
+    ivec2 hi = ivec2(fsz) - 1;
+    vec4 c00 = fetch_px(s, clamp(i, ivec2(0), hi));
+    vec4 c10 = fetch_px(s, clamp(i + ivec2(1, 0), ivec2(0), hi));
+    vec4 c01 = fetch_px(s, clamp(i + ivec2(0, 1), ivec2(0), hi));
+    vec4 c11 = fetch_px(s, clamp(i + ivec2(1, 1), ivec2(0), hi));
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+vec4 pack_bytes(vec3 c, float a)
+{
+    if (!is_hdr())
+        return vec4(clamp(c, vec3(0.0), vec3(255.0)), clamp(a, 0.0, 255.0)) / 255.0;
+    uvec3 v = uvec3(clamp(c * 4.0 + 0.5, vec3(0.0), vec3(1023.0)));
+    uint w = v.r | (v.g << 10u) | (v.b << 20u) | (uint(clamp(a + 0.5, 0.0, 3.0)) << 30u);
+    return vec4(float(w & 255u), float((w >> 8u) & 255u), float((w >> 16u) & 255u), float(w >> 24u)) / 255.0;
+}
+
+// Fast 4-tap static HUD edge detector (only runs when pixel is unchanged AND flow is non-zero)
+bool still_edge_fast(ivec2 q, ivec2 osz, vec3 b0)
+{
+    vec3 lo = b0, hi = b0;
+    ivec2 offs[4] = ivec2[4](ivec2(6, 0), ivec2(-6, 0), ivec2(0, 6), ivec2(0, -6));
+    for (int k = 0; k < 4; ++k)
+    {
+        ivec2 t = clamp(q + offs[k], ivec2(0), osz - 1);
+        vec3 b = fetch_px(frameB, t).rgb;
+        vec3 d = abs(fetch_px(frameA, t).rgb - b);
+        if (max(d.r, max(d.g, d.b)) < 4.0)
+        {
+            lo = min(lo, b);
+            hi = max(hi, b);
+        }
+    }
+    vec3 span = hi - lo;
+    return max(span.r, max(span.g, span.b)) > 32.0;
+}
+
+// Sample flow in 4K pixels (flow images are in 480x270 pixels -> * 8.0)
+vec2 sample_flow(sampler2D ftex, vec2 uv)
+{
+    return textureLod(ftex, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).xy * 8.0;
+}
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    bool copyMode = (pc.flags & 2u) != 0u;
+    bool extCut   = (pc.flags & 8u) != 0u;
+    bool first    = (pc.flags & 16u) != 0u;
+    bool sc       = (scd.flags & 1u) != 0u;
+
+    if (copyMode || extCut || first || sc)
+    {
+        vec4 raw = (copyMode || first || pc.t >= 0.5) ? texelFetch(frameB, o, 0) : texelFetch(frameA, o, 0);
+        imageStore(outImg, o, raw);
+        return;
+    }
+
+    ivec2 osz = ivec2(int(pc.w), int(pc.h));
+    vec2 fsz = vec2(osz);
+    vec2 p = vec2(o) + 0.5;
+    vec2 uv = p / fsz;
+    float t = pc.t;
+
+    // Sample midpoint flow first (tiny 120x68 L1-cached textures)
+    vec2 vBA0 = sample_flow(flowBA, uv);
+    vec2 vAB0 = sample_flow(flowAB, uv);
+
+    // Fast path: static region (zero flow) -> direct passthrough with zero bilinear overhead
+    if (dot(vBA0, vBA0) < 0.09 && dot(vAB0, vAB0) < 0.09)
+    {
+        vec4 raw = t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0);
+        imageStore(outImg, o, raw);
+        return;
+    }
+
+    vec4 rawA = texelFetch(frameA, o, 0);
+    vec4 rawB = texelFetch(frameB, o, 0);
+    vec4 pxA0 = px(rawA);
+    vec4 pxB0 = px(rawB);
+
+    // Static HUD preservation: only test 4 neighbors when pixel itself is static between A and B
+    if ((pc.flags & 4u) != 0u)
+    {
+        vec3 d0 = abs(pxA0.rgb - pxB0.rgb);
+        if (max(d0.r, max(d0.g, d0.b)) < 4.0 && still_edge_fast(o, osz, pxB0.rgb))
+        {
+            imageStore(outImg, o, t < 0.5 ? rawA : rawB);
+            return;
+        }
+    }
+
+    // Refine trajectories & check forward-backward consistency (2 more tiny L1-cached fetches)
+    vec2 vMid = 0.5 * (vBA0 - vAB0);
+    vec2 pB = p - (1.0 - t) * vMid;
+    vec2 pA = p + t * vMid;
+
+    vec2 vBA = sample_flow(flowBA, pB / fsz);
+    vec2 vAB = sample_flow(flowAB, pA / fsz);
+    float errB = length(vBA + vAB0);
+    float errA = length(vAB + vBA0);
+
+    bool outB = (pB.x < 0.0 || pB.y < 0.0 || pB.x >= fsz.x || pB.y >= fsz.y);
+    bool outA = (pA.x < 0.0 || pA.y < 0.0 || pA.x >= fsz.x || pA.y >= fsz.y);
+
+    // If refined vectors agree better than initial midpoint, use refined per-frame endpoints
+    if (length(vBA + vAB) < 8.0 && !outA && !outB)
+    {
+        vec2 vRef = 0.5 * (vBA - vAB);
+        pB = p - (1.0 - t) * vRef;
+        pA = p + t * vRef;
+    }
+
+    vec4 colA = sample_bilinear(frameA, pA, fsz);
+    vec4 colB = sample_bilinear(frameB, pB, fsz);
+
+    float confA = outA ? 0.01 : exp(-errA * 0.16);
+    float confB = outB ? 0.01 : exp(-errB * 0.16);
+    float wA = (1.0 - t) * confA;
+    float wB = t * confB;
+    float wSum = wA + wB;
+
+    vec3 outRgb;
+    if (wSum > 1e-4)
+    {
+        float alphaB = wB / wSum;
+        vec3 diff = abs(colA.rgb - colB.rgb);
+        float maxDiff = max(diff.r, max(diff.g, diff.b));
+        if (maxDiff > 26.0 && abs(errA - errB) > 4.0)
+            alphaB = (errB < errA) ? 0.92 : 0.08;
+        outRgb = mix(colA.rgb, colB.rgb, alphaB);
+    }
+    else
+    {
+        outRgb = mix(pxA0.rgb, pxB0.rgb, t);
+    }
+
+    float outA_ch = (t < 0.5) ? pxA0.a : pxB0.a;
+    imageStore(outImg, o, pack_bytes(outRgb, outA_ch));
+}

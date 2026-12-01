@@ -18,6 +18,7 @@ per-file `Copyright` / `SPDX-License-Identifier` headers intact in anything you 
 | PS5 Vulkan driver — source | `driver/*.c`, `driver/*.h`, `driver/Makefile` | 27 files, GPL-3.0 (Mihawk-99). A Mesa-derived Vulkan driver |
 | PS5 Vulkan driver — prebuilt archives | `driver/prebuilt/lib/*.a`, `.../mesa-util/*.o` | ~46 MB; what the module links. Build from `driver/` on firmware 13.00 |
 | LSFG frame-gen backend | `third_party/lsfg-vk/` | GPL-3.0, **third-party** (lsfg-vk + Eden Emulator Project), not this project's code |
+| FSR 3.1 shaders | `native/m3b3/fsr3/` | MIT, adapted from AMD `FidelityFX-SDK` (`native/m3b3/fsr3/README.md`) |
 | VKLoader + VMA | `native/m3b3/vkloader/` | the Vulkan loader shim and AMD VMA (MIT) |
 | ps5-native-tool source | `native/tool/` | the module's SCE link step |
 
@@ -47,7 +48,8 @@ them automatically unless you override `LSFG_REF`.
 # 0. the SCE link tool (needs clang++ with C++20)
 clang++ -O2 -std=c++20 native/tool/*.cpp -lz -o /tmp/g6mod/ps5-native-tool
 
-# 1. the in-game module (links driver/prebuilt by default; set VK to use your own driver build)
+# 1. the in-game module (links driver/prebuilt by default; set VK to use your own driver build;
+#    G6_FSR3=1 is on by default with G6_MVFG=1 — pass G6_FSR3=0 to omit FSR3)
 G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1 bash native/m3b3/build-m3b3c.sh
 
 # 2. the one-file payload (VARIANT=120 or 60; add TESTER=1 and/or DIAG=1 as needed)

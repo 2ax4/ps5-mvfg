@@ -1,0 +1,107 @@
+#version 450
+// Phase 2 Pass 9: AMD FSR 3.1 Optical Flow Vector Field — 3x3 directional coherence filter + priority atomicMax scatter.
+// Ported from AMD FidelityFX SDK ffx_frameinterpolation_optical_flow_vector_field.h (MIT).
+// Scatters both t0 (gen 0) and t1 (gen 1 when gens == 2) in one 60x34 dispatch so both 4K resolves share L1/L2 cache!
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;        // gens (1 or 2)
+    float t;         // t0 (0.5 or 1/3)
+    uint w;          // 60
+    uint h;          // 34
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform texture2D rawFlowBA;  // 60x34 raw B->A flow in 270p px
+layout(set = 0, binding = 1) uniform utexture2D lumaCurr;  // 480x270 Frame B luma
+layout(set = 0, binding = 2) uniform utexture2D lumaPrev;  // 480x270 Frame A luma
+layout(std430, set = 0, binding = 3) buffer OfKeys { uint k[]; } ofKeys;
+layout(set = 0, binding = 4, rg16f) uniform writeonly image2D filtFlow;
+
+vec2 compute_coherent_of(ivec2 o, ivec2 hi)
+{
+    vec2 avg = vec2(0.0);
+    float sw = 0.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            vec2 vs = texelFetch(rawFlowBA, clamp(o + ivec2(x, y), ivec2(0), hi), 0).xy;
+            float len = length(vs) * 8.0; // in 4K px
+            float w = max(0.0, 512.0 - len) * float(len > 1.0);
+            avg += vs * w;
+            sw += w;
+        }
+    }
+    if (sw <= 1e-3)
+        return vec2(0.0);
+    avg /= sw;
+    float avgLen = length(avg);
+    if (avgLen <= 1e-4)
+        return vec2(0.0);
+    vec2 avgDir = avg / avgLen;
+
+    vec2 outV = vec2(0.0);
+    sw = 0.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            vec2 vs = texelFetch(rawFlowBA, clamp(o + ivec2(x, y), ivec2(0), hi), 0).xy;
+            float len = length(vs) * 8.0;
+            float lenFactor = max(0.0, 512.0 - len) * float(len > 1.0);
+            float d = max(0.0, dot(avgDir, vs));
+            float w = pow(d, 1.25) * lenFactor;
+            outV += vs * w;
+            sw += w;
+        }
+    }
+    return sw > 1e-3 ? (outV / sw) : vec2(0.0);
+}
+
+void splat_of(uint baseOff, ivec2 o, vec2 mv, float timeT, uint key)
+{
+    vec2 dstPos = (vec2(o) + 0.5) + (1.0 - timeT) * (mv / 8.0) - 0.5;
+    ivec2 base = ivec2(floor(dstPos));
+    for (int j = 0; j < 4; ++j)
+    {
+        ivec2 q = base + ivec2(j & 1, j >> 1);
+        if (q.x >= 0 && q.y >= 0 && q.x < int(pc.w) && q.y < int(pc.h))
+            atomicMax(ofKeys.k[baseOff + uint(q.y) * pc.w + uint(q.x)], key);
+    }
+}
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    ivec2 hi = ivec2(int(pc.w) - 1, int(pc.h) - 1);
+    vec2 mv = compute_coherent_of(o, hi); // in 270p pixels, pointing B -> A
+    imageStore(filtFlow, o, vec4(mv, 0.0, 0.0));
+
+    float vel4K = length(mv) * 8.0;
+    uint hiPrio = uint(vel4K > 2.0) * uint(clamp(vel4K / 220.0, 0.0, 1.0) * 1023.0);
+    if (hiPrio == 0u)
+        return;
+
+    ivec2 lumaHi = textureSize(lumaCurr, 0) - 1;
+    ivec2 pCurr = clamp(o * 8 + ivec2(4, 4), ivec2(0), lumaHi);
+    ivec2 pPrev = pCurr + ivec2(round(mv));
+    bool inside = (pPrev.x >= 0 && pPrev.y >= 0 && pPrev.x <= lumaHi.x && pPrev.y <= lumaHi.y);
+    float cLuma = float(texelFetch(lumaCurr, pCurr, 0).x) + 1.0;
+    float pLuma = float(texelFetch(lumaPrev, clamp(pPrev, ivec2(0), lumaHi), 0).x) + 1.0;
+    float sim = min(cLuma, pLuma) / max(cLuma, pLuma);
+    uint loPrio = inside ? uint(round(sim * 31.0)) : 0u;
+    uint key = (hiPrio << 21u) | (loPrio << 16u) | (uint(o.y) << 8u) | uint(o.x);
+
+    splat_of(0u, o, mv, pc.t, key);
+    if (pc.dir > 1u)
+        splat_of(pc.w * pc.h, o, mv, 2.0 / 3.0, key);
+}

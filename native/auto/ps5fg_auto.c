@@ -162,6 +162,13 @@ static int file_has(const char *path, const char *needle) {
     static char buf[65536];
     return read_text(path, buf, sizeof(buf)) && strstr(buf, needle) != NULL;
 }
+/* real frames the module handled so far ("flips=N" starts the run log's first line); -1 = not there yet */
+static long run_flips(void) {
+    char buf[1024];
+    if (!read_text(RUN_LOG, buf, sizeof(buf)) || strncmp(buf, "flips=", 6) != 0)
+        return -1;
+    return strtol(buf + 6, NULL, 10);
+}
 /* generated frames so far, from the module's run log ("... gen=N ..." on its first line); -1 = not there yet */
 static long run_generated(void) {
     char buf[1024];
@@ -230,8 +237,16 @@ static void take_auto_lock(void) {
                 logf_("the old launcher (pid %d, an older build's lock) did not exit; not forced\n", (int)p);
         }
         logf_("replaced the running launcher (pid %d)\n", (int)p);
-        /* a payload the old launcher armed carries the old build: with the game closed it is only waiting - end it, so
-         * this launcher arms its own (with the game running it may be loading: leave it). Only a verified lock. */
+    }
+    /* any other launcher by name: one whose lock was overwritten or could not be verified */
+    if (kill_named(AUTO_PROC_NAME) > 0) {
+        usleep(300000);
+        logf_("ended an older launcher found by name\n");
+    }
+    {
+        /* a payload an older launcher armed carries the old build: with the game closed it is only waiting - end it,
+         * so this launcher arms its own (with the game running it may be loading: leave it). By a verified lock, or
+         * by name. */
         int armed_verified = 0;
         const pid_t armed = lock_owner(ARMED_LOCK, &armed_verified);
         if (armed > 0 && armed_verified && find_game() <= 0) {
@@ -240,6 +255,13 @@ static void take_auto_lock(void) {
             (void)unlink(ARMED_LOCK);
             (void)unlink(AUTOARM_FLAG);
             logf_("stopped the payload the old launcher had armed (pid %d)\n", (int)armed);
+        }
+        /* an armed payload found by name, with the game closed: it carries an older build */
+        if (find_game() <= 0 && kill_named(ONE_PROC_NAME) > 0) {
+            usleep(300000);
+            (void)unlink(ARMED_LOCK);
+            (void)unlink(AUTOARM_FLAG);
+            logf_("stopped an armed payload found by name\n");
         }
     }
     (void)unlink(AUTO_STOP);
@@ -279,6 +301,7 @@ static void *sensors_thread(void *arg) {
 
 int main(void) {
     (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
     (void)unlink(LOG_PATH);
@@ -349,7 +372,7 @@ int main(void) {
             nap(1);
         }
         logf_("cycle %u: the game started (pid %d)\n", cycle, (int)pid);
-        int loaded = 0, healthy = 0;
+        int loaded = 0, healthy = 0, off = 0;
         while (find_game() == pid) {
             if (!loaded && file_has(LOADER_LOG, "module loader returned 0")) {
                 loaded = 1;
@@ -357,17 +380,23 @@ int main(void) {
                 logf_("cycle %u: frame generation loaded\n", cycle);
             }
             if (loaded && !healthy) {
-                const long g = run_generated();
-                if (g >= HEALTHY_GEN) {
+                /* generation switched off in the menu (gens0): no generated frames is expected, so judge the session
+                 * by real frames - the module still counts them, and a bring-up crash still leaves the guard */
+                const int gen_off = exists("/data/ps5-fg-gens0");
+                const long n = gen_off ? run_flips() : run_generated();
+                if (n >= HEALTHY_GEN) {
                     healthy = 1;
+                    off = gen_off;
                     (void)unlink(GUARD);
-                    logf_("cycle %u: frame generation running (%ld generated frames)\n", cycle, g);
+                    logf_("cycle %u: frame generation running (%ld %s)\n", cycle, n,
+                          gen_off ? "real frames, generation switched off" : "generated frames");
                 }
             }
             nap(2);
         }
         logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
-              healthy ? "ran" : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
+              healthy ? (off ? "ran, generation switched off" : "ran")
+                      : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
         nap(2);
     }
     return 0;

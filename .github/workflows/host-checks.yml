@@ -32,3 +32,6 @@ jobs:
 
       - name: Players' XML patches host test
         run: bash native/one/tests/run_user_patches_test.sh
+
+      - name: Code area layout host test
+        run: bash native/one/tests/run_cave_layout_test.sh

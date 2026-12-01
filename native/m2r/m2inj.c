@@ -288,7 +288,14 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
         g_why = "the RegisterBuffers2 stub jumps through another slot (another game version?)";
         return 0;
     }
+#ifdef M2INJ_CAVE
+    /* the one payload (v0.6, cave.inc): the blob's place in the text padding, around other mods already there - its
+     * usual 0x8f6a000 when free. 0 = no room left (the game check below says why and refuses). */
+    const uintptr_t cave_at = M2INJ_CAVE((int)pid, base);
+    const uintptr_t cave = cave_at ? cave_at : base + VA_CAVE, data = base + VA_DATA;
+#else
     const uintptr_t cave = base + VA_CAVE, data = base + VA_DATA;
+#endif
     uint64_t cur = 0;
     if (rd(pid, got, &cur, 8) != 0) {
         g_why = "its RegisterBuffers2 slot cannot be read";
@@ -359,7 +366,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 
     s.fn_mprotect = fmp;
     s.got2 = base + REG_VA_GOT2;
-    s.hook2_addr = base + VA_CAVE + REG_HOOK2_OFF;
+    s.hook2_addr = cave + REG_HOOK2_OFF;
     s.want_expand = 1;
     s.nbuf = g_nbuf();
     s.buf_bytes = BUF_BYTES;
@@ -459,8 +466,8 @@ int main(void) {
 #endif
         const int t = pid > 0 ? try_install(pid, &data) : 0;
         if (t < 0) {
-            out("the game's code cave is not empty (a module is already resident): nothing written. Close the game and "
-                "send this again.\nm2inj: done\n");
+            out("the game check refused it (the game check lines say why): nothing written. Close the game and send this "
+                "again.\nm2inj: done\n");
             return 2;
         }
         if (t > 0)
@@ -492,6 +499,21 @@ int main(void) {
         sleep_ms(POLL_MS);
         if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
             out("...hooked pid %d, waiting for its registration (%ds)\n", hooked, (i + 1) * POLL_MS / 1000);
+    }
+    /* seen_calls is bumped at the TOP of the hook; the buffer allocation and the combined registration happen
+     * afterwards on the game's thread. The first poll can catch it mid-flight (alloc fields still zero, count 0),
+     * so wait for the hook to finish before reading the result. */
+    for (int i = 0; i < 15000 / POLL_MS; i++) {
+        rd(hooked, data, &s, sizeof(s));
+        /* done: our buffers were registered, or the combined call ran and failed (expand_count), or the allocation
+         * failed and the hook appends none (it clears want_expand before alloc_done) - not a 15 s wait for those */
+        if (s.seen_calls > 0 && s.alloc_done && (s.expanded || s.expand_count > 0 || !s.want_expand))
+            break;
+        if (!proc_alive(hooked))
+            break;
+        sleep_ms(POLL_MS);
+        if (i % (8000 / POLL_MS) == (8000 / POLL_MS) - 1)
+            out("...hooked pid %d, waiting for the registration to finish (%ds)\n", hooked, (i + 1) * POLL_MS / 1000);
     }
     rd(hooked, data, &s, sizeof(s));
     out("seen_calls %lu\n", (unsigned long)s.seen_calls);

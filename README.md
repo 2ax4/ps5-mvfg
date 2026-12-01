@@ -5,8 +5,9 @@ generation (the game's motion vectors and depth, like FSR 3 / DLSS frame generat
 Scaling's frame generation. Research code.
 
 The 120 builds use the motion-vector generator by default, in SDR and HDR (before v0.5 SDR started on Lossless
-Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generator** row, or the folder
-`/data/ps5-fg-lsfg`, switches to LSFG.
+Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generator** row switches live between
+`MOTION`, `LSFG` (`/data/ps5-fg-lsfg`), and `FSR3` (`/data/ps5-fg-fsr3`, AMD FidelityFX FSR 3.1 Optical Flow + Frame
+Interpolation — see `docs/fsr3.md`).
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**

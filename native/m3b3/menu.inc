@@ -72,17 +72,13 @@ static bool flag_on(const char *name)
 {
     char p[64];
     snprintf(p, sizeof(p), "/data/ps5-fg-%s", name);
-    struct stat st;
-    return stat(p, &st) == 0;
+    return sw_on(p); /* loop_label_inline.inc's switch cache: the worker never waits on /data */
 }
 static void flag_set(const char *name, bool on)
 {
     char p[64];
     snprintf(p, sizeof(p), "/data/ps5-fg-%s", name);
-    if (on)
-        (void)mkdir(p, 0777);
-    else if (rmdir(p) != 0)
-        (void)unlink(p); /* a file switch */
+    sw_set(p, on); /* at once in the cache; the housekeeping thread writes it */
 }
 
 /* ---- page 2, the players' own XML patches. The payload lists every entry it found at launch in
@@ -261,7 +257,12 @@ static void menu_read_switches(void)
 {
     mx_load();
     g_mval[MI_GEN] = flag_on("gens0") ? 2 : flag_on("gens1") ? 1 : 0;
+#if G6_FSR3
+    g_mval[MI_ENGINE] = flag_on("fsr3") ? 2 : flag_on("lsfg") ? 1 : 0; /* MOTION unless fsr3 or lsfg */
+#else
     g_mval[MI_ENGINE] = flag_on("lsfg") ? 1 : 0; /* MOTION unless /data/ps5-fg-lsfg (mvfg.inc) */
+#endif
+    g_mval[MI_RCAS] = flag_on("rcas-high") ? 3 : flag_on("rcas-med") ? 2 : flag_on("rcas-low") ? 1 : 0;
     g_mval[MI_HUDBOX] = flag_on("hudalways") ? 0 : 1; /* DETECT unless /data/ps5-fg-hudalways (mvfg.inc) */
     g_mval[MI_STALE] = flag_on("nostale") ? 1 : 0;
     g_mval[MI_CUT] = flag_on("nocut") ? 1 : 0;
@@ -269,6 +270,7 @@ static void menu_read_switches(void)
     g_mval[MI_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_mval[MI_FLOW] = flag_on("flow100") ? 3 : flag_on("flow75") ? 2 : flag_on("flow50") ? 1 : 0;
     g_pval[PI_STATS] = flag_on("stats") ? 1 : 0;
+    g_pval[PI_COLOR] = flag_on("color-cinema") ? 3 : flag_on("color-vivid") ? 2 : flag_on("color-subtle") ? 1 : 0;
     g_pval[PI_FPS] = flag_on("patch-fps-unlock") ? 1 : flag_on("patch-fps-40") ? 2 : flag_on("patch-fps-full") ? 3 : 0;
     g_pval[PI_120HZ] = flag_on("patch-120hz") ? 1 : 0;
     g_pval[PI_BLUR] = flag_on("patch-noblur") ? 1 : 0;
@@ -282,8 +284,14 @@ static void menu_write_switches(void)
 {
     flag_set("gens0", g_mval[MI_GEN] == 2);
     flag_set("gens1", g_mval[MI_GEN] == 1);
+#if G6_FSR3
+    flag_set("fsr3", g_mval[MI_ENGINE] == 2);
+#endif
     flag_set("lsfg", g_mval[MI_ENGINE] == 1);
     flag_set("mvfg", g_mval[MI_ENGINE] == 0); /* the old opt-in flag, kept in step for older builds */
+    flag_set("rcas-low", g_mval[MI_RCAS] == 1);
+    flag_set("rcas-med", g_mval[MI_RCAS] == 2);
+    flag_set("rcas-high", g_mval[MI_RCAS] == 3);
     flag_set("hudalways", g_mval[MI_HUDBOX] == 0);
     flag_set("huddetect", g_mval[MI_HUDBOX] == 1); /* the old opt-in, kept in step for older builds */
     flag_set("nostale", g_mval[MI_STALE] == 1);
@@ -294,6 +302,9 @@ static void menu_write_switches(void)
     flag_set("flow75", g_mval[MI_FLOW] == 2);
     flag_set("flow100", g_mval[MI_FLOW] == 3);
     flag_set("stats", g_pval[PI_STATS] == 1); /* the stats overlay: at once (the menu thread follows g_pval) */
+    flag_set("color-subtle", g_pval[PI_COLOR] == 1);
+    flag_set("color-vivid", g_pval[PI_COLOR] == 2);
+    flag_set("color-cinema", g_pval[PI_COLOR] == 3);
     /* the game patches: the one payload applies them at the next launch (native/one/patches.inc) */
     flag_set("patch-fps-unlock", g_pval[PI_FPS] == 1);
     flag_set("patch-fps-40", g_pval[PI_FPS] == 2);
@@ -1081,9 +1092,9 @@ static void menu_poll(void)
     g_menu_values_applied = v;
     menu_write_switches();
     flog("/data/ps5-framegen-logs/ps5-worker.txt",
-         "menu: switches written (gen %d engine %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d | stats %d | "
-         "patches: fps %d 120hz %d noblur %d fpscounter %d gpumem %d | your XML patches on %d of %d)\n",
-         g_mval[MI_GEN], g_mval[MI_ENGINE], g_mval[MI_HUDBOX], g_mval[MI_STALE], g_mval[MI_CUT], g_mval[MI_HUDRECT],
-         g_mval[MI_LSFGHDR], g_mval[MI_FLOW], g_pval[PI_STATS], g_pval[PI_FPS], g_pval[PI_120HZ], g_pval[PI_BLUR],
-         g_pval[PI_FPSCOUNTER], g_pval[PI_GPUMEM], mx_count_on(), g_mx_n);
+         "menu: switches written (gen %d engine %d rcas %d hudbox %d stale %d cut %d hudrect %d lsfghdr %d flow %d | "
+         "stats %d color %d | patches: fps %d 120hz %d noblur %d fpscounter %d gpumem %d | your XML patches on %d of %d)\n",
+         g_mval[MI_GEN], g_mval[MI_ENGINE], g_mval[MI_RCAS], g_mval[MI_HUDBOX], g_mval[MI_STALE], g_mval[MI_CUT],
+         g_mval[MI_HUDRECT], g_mval[MI_LSFGHDR], g_mval[MI_FLOW], g_pval[PI_STATS], g_pval[PI_COLOR], g_pval[PI_FPS],
+         g_pval[PI_120HZ], g_pval[PI_BLUR], g_pval[PI_FPSCOUNTER], g_pval[PI_GPUMEM], mx_count_on(), g_mx_n);
 }

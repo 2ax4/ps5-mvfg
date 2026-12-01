@@ -204,8 +204,7 @@ static void cal_reset_sequence(void)
 /* with the live switches (the worker thread) */
 static void cal_poll(void)
 {
-    struct stat st;
-    const bool want = stat("/data/ps5-mv-calib", &st) == 0;
+    const bool want = sw_on("/data/ps5-mv-calib");
     if (want && !g_cal_flag_seen && g_mv_ready && g_cal_pipeline &&
         __atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE) == CAL_OFF)
     {
