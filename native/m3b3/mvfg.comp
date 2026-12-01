@@ -328,23 +328,34 @@ bool still_edge(ivec2 q, ivec2 osz)
     return mx3(span) > 40.0;
 }
 #endif
-/* p is UI with structure: one of four taps around it (8 px left, right, up, down) also carries the UI mark in
- * both frames, stays the same, and clearly differs from p in colour - text against its outline, an icon in its disc,
- * a bar against its frame. An overexposed sky or wall carries the mark too (alpha 255) but is flat, and what crosses it
- * (a pole, a trunk, a wire) is not marked and does not stay put. */
+/* the alpha from which a pixel counts as marked UI. r12: 215, was 220. Some of the icons on the minimap's rim are drawn
+ * at 85 % - alpha 217 on a quarter of their pixels (measured on real frames, 11.60) - so those pixels were not UI to
+ * any rule here and came out in pieces while the rest of the same icon was held. The world's own values are 0, 85 and
+ * 170; between 215 and 219 lie 0.05 % of a frame's pixels. */
+const float UI_A = 215.0;
+const ivec2 DIRS[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, 1), ivec2(0, -1));
+/* p is UI with structure: one of sixteen taps around it (4, 10, 16 and 22 px left, right, up and down) also carries
+ * the UI mark in both frames, stays the same, and clearly differs from p in colour - text against its outline, an icon
+ * in its disc, a bar against its frame. An overexposed sky or wall carries the mark too (alpha 255) but is flat, and
+ * what crosses it (a pole, a trunk, a wire) is not marked and does not stay put.
+ * r10: sixteen taps, not four at 8 px (r3 cut the eight of r1 to four for the pass's size; a loop's length costs no
+ * size). With four, only 75-78 % of the money's still pixels, 42 % of the bars' and 56-69 % of the compass's counted
+ * as UI, and the rest let the world through whenever both warped samples were world: digits and icons came out in
+ * pieces in fast pans (owner, 11.60, r9: the minimap in fast pans, the money in fast vertical ones). With sixteen:
+ * 95-97 %, 93-94 %, 73-98 % on four captured sets, and 0.0-0.3 % of a flat sky. */
 bool ui_edge_px(ivec2 q, ivec2 osz)
 {
     q = clamp(q, ivec2(0), osz - 1);
     const vec3 b0 = fetch(frameB, q).rgb;
     bool found = false;
-    for (int k = 0; k < 4; ++k) /* four taps, 8 px: the pass has to stay within what the console's compiler takes */
+    for (int k = 0; k < 16; ++k)
     {
-        const ivec2 t = clamp(q + ivec2(k == 0 ? 8 : (k == 1 ? -8 : 0), k == 2 ? 8 : (k == 3 ? -8 : 0)), ivec2(0), osz - 1);
+        const ivec2 t = clamp(q + DIRS[k & 3] * (4 + 6 * (k >> 2)), ivec2(0), osz - 1);
         const vec4 a = fetch(frameA, t), b = fetch(frameB, t);
         const vec3 d = ad3(a, b), c = abs(b.rgb - b0);
         /* no return from inside the loop: the console's shader compiler died on that form (the game closed while
          * compiling this pass) */
-        found = found || (a.a >= 220.0 && b.a >= 220.0 && mx3(d) < 24.0 && mx3(c) > 40.0);
+        found = found || (a.a >= UI_A && b.a >= UI_A && mx3(d) < 24.0 && mx3(c) > 40.0);
     }
     return found;
 }
@@ -359,11 +370,11 @@ bool ui_px(sampler2D own, sampler2D other, ivec2 q, ivec2 osz)
 {
     q = clamp(q, ivec2(0), osz - 1);
     const vec4 a = fetch(own, q);
-    if (a.a < 220.0)
+    if (a.a < UI_A)
         return false;
     const vec4 b = fetch(other, q);
     const vec3 d = ad3(a, b);
-    return b.a >= 220.0 && mx3(d) < 64.0;
+    return b.a >= UI_A && mx3(d) < 64.0;
 }
 /* any of the four texels a bilinear sample of `own` at q reads */
 bool ui_at(sampler2D own, sampler2D other, vec2 q, ivec2 osz)
@@ -445,7 +456,6 @@ bool on_minimap(vec2 q, float grow)
  * four points one flat grey clearly brighter - a signature no scene draws there. A radius scan, not single ring
  * points (owner 2026-11-29: the compass box never came on with single points, a pixel off the ring reads 74-123).
  * Fill points off the arrow inside, in case it turns. */
-const ivec2 DIRS[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, 1), ivec2(0, -1));
 const ivec2 FILL[4] = ivec2[4](ivec2(1908, 70), ivec2(1932, 70), ivec2(1920, 84), ivec2(1920, 56));
 bool compass_in(sampler2D s)
 {
@@ -528,7 +538,7 @@ void main()
                          * both frames: ground with strong texture that hardly moves between two frames (dirt, low
                          * plants seen from above) gave still edges with the HUD hidden - patches where the money
                          * and the minimap would be (owner, 11.60) */
-                        const bool mark = hdr() || (a0.a >= 220.0 && b0.a >= 220.0) || (a1.a >= 220.0 && b1.a >= 220.0);
+                        const bool mark = hdr() || (a0.a >= UI_A && b0.a >= UI_A) || (a1.a >= UI_A && b1.a >= UI_A);
                         if (mark && mx3(d) < 8.0 && mx3(c) > 40.0)
                         {
                             if (k == 0)
@@ -586,7 +596,7 @@ void main()
             for (int i = 0; i < 4; ++i)
             {
                 const ivec2 q = ivec2(150 + 140 * i, 1830 + 65 * j);
-                inside += (fetch(frameA, q).a >= 220.0 && fetch(frameB, q).a >= 220.0) ? 1u : 0u;
+                inside += (fetch(frameA, q).a >= UI_A && fetch(frameB, q).a >= UI_A) ? 1u : 0u;
             }
     }
     const bool map = inside >= 12u && (n >= 13u && (around >= 6u || steps >= 13u) ? true : (n <= 5u ? false : was_up));
@@ -710,7 +720,16 @@ void main()
      * frame's is used; with both covered, the nearer real frame. The minimap is the panel test above. */
     bool hudBoth = false;
     /* the compass strip, with 8-bit buffers and the HUD rules on */
-    const bool strip = !hdr() && (pc.hud_mask & 1u) != 0u && p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
+    const bool marks = !hdr() && (pc.hud_mask & 1u) != 0u;
+    const bool strip = marks && p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
+    /* r11: the minimap the same way as the compass strip. The icons on its rim slide along it as the map turns - over
+     * 100 px per game frame in a fast pan - so they are marked but not still, and they came out in pieces at both
+     * of their places (automatic pan test and the owner's driving recordings, r9/r10: 519-1839 wrong still pixels
+     * there where the compass strip, with this rule, had 0). mapHold: on the panel or its rim (40 px: the icons
+     * stick out about 35), whatever carries the mark in the nearer real frame is shown from it. mapRej: out to
+     * 110 px a marked warped sample is thrown out, so that no piece of the panel or an icon is carried into the
+     * scene beside it. The map itself then moves with the real frames, like the rest of the HUD. */
+    const bool mapHold = marks && map_up && on_minimap(c, 40.0), mapRej = marks && map_up && on_minimap(c, 110.0);
     bool rejA = false, rejB = false; /* a sample thrown out for being UI (any of the rules below) */
     if ((pc.hud_mask & 4u) != 0u && length(m) > 2.0)
     {
@@ -742,8 +761,8 @@ void main()
         /* in the compass strip a marked sample is thrown out even when it is not still: its letters and icons slide
          * along the bar, and the compass check (dark ring, grey fill) misses the bar against a bright sky - the
          * icons came out in pieces there (real frames, 11.60) */
-        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || (strip && cA.a > 200.0)),
-                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || (strip && cB.a > 200.0));
+        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || ((strip || mapRej) && cA.a > 200.0)),
+                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || ((strip || mapRej) && cB.a > 200.0));
         if (sA || sB)
         {
             visA = visA && !sA;
@@ -902,9 +921,9 @@ void main()
      * minimap and its strip keep their own rules: its map moves under the 255) */
     /* the compass strip: whatever carries the mark in the nearer real frame is shown from it (letters, icons, the
      * marker - and a bright sky behind them, which looks the same held) */
-    if (strip && (pc.t < 0.5 ? a0.a : b0.a) >= 220.0)
+    if ((strip || mapHold) && nr.a >= UI_A)
         o = nr;
-    else if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= 220.0 && b0.a >= 220.0 && du < 64.0 &&
+    else if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= UI_A && b0.a >= UI_A && du < 64.0 &&
         !(map_up && on_minimap(c, 34.0)))
     {
         /* Not where the mark is only an overexposed sky or wall and something crosses it between the two frames: both
