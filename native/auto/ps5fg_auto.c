@@ -236,8 +236,16 @@ static void take_auto_lock(void) {
                 logf_("the old launcher (pid %d, an older build's lock) did not exit; not forced\n", (int)p);
         }
         logf_("replaced the running launcher (pid %d)\n", (int)p);
-        /* a payload the old launcher armed carries the old build: with the game closed it is only waiting - end it, so
-         * this launcher arms its own (with the game running it may be loading: leave it). Only a verified lock. */
+    }
+    /* any other launcher by name: one whose lock was overwritten or could not be verified */
+    if (kill_named(AUTO_PROC_NAME) > 0) {
+        usleep(300000);
+        logf_("ended an older launcher found by name\n");
+    }
+    {
+        /* a payload an older launcher armed carries the old build: with the game closed it is only waiting - end it,
+         * so this launcher arms its own (with the game running it may be loading: leave it). By a verified lock, or
+         * by name. */
         int armed_verified = 0;
         const pid_t armed = lock_owner(ARMED_LOCK, &armed_verified);
         if (armed > 0 && armed_verified && find_game() <= 0) {
@@ -246,6 +254,13 @@ static void take_auto_lock(void) {
             (void)unlink(ARMED_LOCK);
             (void)unlink(AUTOARM_FLAG);
             logf_("stopped the payload the old launcher had armed (pid %d)\n", (int)armed);
+        }
+        /* an armed payload found by name, with the game closed: it carries an older build */
+        if (find_game() <= 0 && kill_named(ONE_PROC_NAME) > 0) {
+            usleep(300000);
+            (void)unlink(ARMED_LOCK);
+            (void)unlink(AUTOARM_FLAG);
+            logf_("stopped an armed payload found by name\n");
         }
     }
     (void)unlink(AUTO_STOP);
@@ -284,6 +299,7 @@ static void *sensors_thread(void *arg) {
 }
 
 int main(void) {
+    proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
     (void)unlink(LOG_PATH);

@@ -5,8 +5,48 @@
  * that time (2026-11-30: after a restart a stale lock named a live, unrelated pid - the launcher would have asked it
  * to stop and then killed it). A lock without a start (written by an older build) counts while its pid runs, but is
  * never grounds for a kill. */
+#include <signal.h>
+#include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
+
+/* Process names. A payload manager lists running payloads by the name in kinfo_proc's ki_comm, and can end them from
+ * that list; a payload that never names itself does not appear there. The name is the main thread's, set the way
+ * ps5-payload-dev's own payloads (ftpsrv) set it. A newer copy of a payload ends the older one by the same name, so
+ * sending a new build replaces the running one without a console restart. */
+#define AUTO_PROC_NAME "auto-ps5-mvfg.elf" /* the auto-launcher */
+#define ONE_PROC_NAME "ps5-mvfg.elf"        /* the one payload, every variant */
+/* the listing's thread-name field holds 16 characters, so a longer name may be listed cut short: names are compared
+ * on their first 16 (the two above still differ there) */
+#define PROC_NAME_CMP 16
+static void proc_set_name(const char *name) {
+    (void)syscall(SYS_thr_set_name, -1, name);
+}
+/* ends every other running process with this name; returns how many */
+static int kill_named(const char *name) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t len = 0;
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
+        return 0;
+    len += len / 4;
+    unsigned char *buf = (unsigned char *)malloc(len);
+    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
+        free(buf);
+        return 0;
+    }
+    int n = 0;
+    for (unsigned char *p = buf; p + sizeof(int) <= buf + len;) {
+        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
+        if (ki->ki_structsize <= 0)
+            break;
+        if (ki->ki_pid != getpid() && strncmp(ki->ki_comm, name, PROC_NAME_CMP) == 0 &&
+            kill(ki->ki_pid, SIGKILL) == 0)
+            n++;
+        p += ki->ki_structsize;
+    }
+    free(buf);
+    return n;
+}
 
 /* the start time of a running process, or -1 */
 static long long lock_proc_start(pid_t pid) {

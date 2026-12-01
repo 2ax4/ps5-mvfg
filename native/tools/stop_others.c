@@ -3,7 +3,9 @@
  * The one-payload flow refuses to arm when another instance is already waiting ("another ps5-fg payload (pid N) is
  * already waiting"), which is the case when a resident launcher is armed. Send this once, then send the payload you
  * want. It lists the processes it sees and kills the ones whose process name says "payload" (the elfldr name of a
- * running payload); the game ("eboot.bin") and the shell are never touched.
+ * running payload), or one of the names the auto-launcher and the one payload give themselves (auto-ps5-mvfg.elf,
+ * ps5-mvfg.elf, compared on their first 16 characters, as the listing may cut them there); the game ("eboot.bin")
+ * and the shell are never touched.
  *
  * Build: bash native/tools/build-stop-others.sh
  */
@@ -41,7 +43,8 @@ int main(void) {
                 printf("stop-others: pid %d comm %s\n", (int)ki->ki_pid, ki->ki_comm);
                 listed++;
             }
-            if (strstr(ki->ki_comm, "payload") != NULL) {
+            if (strstr(ki->ki_comm, "payload") != NULL || strncmp(ki->ki_comm, "auto-ps5-mvfg.elf", 16) == 0 ||
+                strncmp(ki->ki_comm, "ps5-mvfg.elf", 16) == 0) {
                 printf("stop-others: killing %d (%s)\n", (int)ki->ki_pid, ki->ki_comm);
                 kill(ki->ki_pid, SIGKILL);
                 killed++;

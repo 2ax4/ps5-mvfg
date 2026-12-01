@@ -547,6 +547,7 @@ static void report_switches(void) {
 }
 
 int main(void) {
+    proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(LOG_PATH);
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
@@ -562,6 +563,12 @@ int main(void) {
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
         return 1;
+    }
+    /* a payload from an earlier send still waiting for the launch: this newer one replaces it (the game is closed,
+     * checked above, so it has written nothing into the game yet) */
+    if (kill_named(ONE_PROC_NAME) > 0) {
+        usleep(300000);
+        out("replaced an earlier payload that was waiting for the launch\n");
     }
     pid_t other = 0;
     if (!take_armed_lock(&other)) {
