@@ -2160,6 +2160,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
 #endif
+#if G6_MVFG
+        post_rcas_init(device, allocator); /* HUD-safe FidelityFX RCAS + color (post_rcas.inc), optional on OOM */
+#endif
     }
     /* (c) install the per-flip hook. The GOT currently holds the loader payload's one-shot
      * blob hook (it restores only after this returns), so the TRUE original SetFlip comes

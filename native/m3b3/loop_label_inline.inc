@@ -115,6 +115,7 @@ static uint64_t g_cmd_ring_switches = 0;
 #include "fsr3.inc" /* AMD FidelityFX FSR 3.1 (OF + Frame Interpolation); /data/ps5-fg-fsr3 or menu Generator -> FSR3 */
 #endif
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
+#include "post_rcas.inc" /* FidelityFX RCAS sharpening + optional color/contrast polish (SDR + 10-bit HDR) */
 #endif
 #include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-fg-pad.txt) */
 
@@ -384,6 +385,7 @@ static void poll_live_switches(void)
 #endif
 #if G6_MVFG
     mvfg_poll();
+    post_rcas_poll();
 #endif
 #if G6_FSR3
     fsr3_poll();
@@ -640,6 +642,7 @@ static void inline_counters_append(void)
          (int)g_fsr3_ready, (int)g_fsr3_fi_ready, (unsigned long long)g_fsr3_switches,
          (unsigned long long)g_fsr3_blocks, (unsigned long long)g_fsr3_gen_blocks, FSR3_LW, FSR3_LH, FSR3_LEVELS);
 #endif
+    post_rcas_counters_append();
 #endif
 }
 
@@ -751,6 +754,7 @@ struct frame_job
     uint32_t target;
     const void *frame;  /* LSFG's ring image with this frame (the real one) */
     bool chained;       /* a block was built for it (its slot holds the decision) */
+    bool post_real;     /* the block ran post_rcas into g_post_real[target] */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -834,7 +838,12 @@ static void present_frame_job(const frame_job &j)
     /* the calibration copies this frame's ring image BEFORE it is presented: once it is, the worker may refill it */
     cal_after_present(j.seq, chain_ran, j.frame);
 #endif
+#if G6_MVFG
+    const bool use_post = chain_ran && j.post_real && g_post_real_mapped[j.target & 1u] != nullptr;
+    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_real_mapped[j.target & 1u] : j.frame, use_post});
+#else
     present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false});
+#endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
     mvview_after_chain(j.seq, chain_ran, j.chained,
@@ -964,8 +973,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     const bool lh_ok = lsfg_hdr_prepare(gens, (uint32_t)(seq & 1));
 #endif
     void *frame = g_backend->FrameMapped(); /* this frame's ring image, before Record moves on */
+#if G6_MVFG
+    const int ring_idx = post_rcas_ring_slot(frame);
+#endif
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
+    bool post_real = false;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     /* item 50: this block's own command buffer, so its tables outlive the next recordings until it has run */
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[seq % CMD_RING] : g_cmd;
@@ -989,6 +1002,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                                   : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
                                              : (g_backend->Record(cmd, gens, target) && lh_ok));
 #endif
+        post_real = post_rcas_record(cmd, seq, ring_idx, has_gens ? gens : 0u, target);
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
@@ -1059,7 +1073,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
-    queue_frame_job(frame_job{f, seq, target, frame, built});
+    queue_frame_job(frame_job{f, seq, target, frame, built, post_real});
 
     if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
         flog("/data/ps5-timing.txt",
