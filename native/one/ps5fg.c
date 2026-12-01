@@ -281,8 +281,10 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 }
 
 #include "locks.inc" /* the lock files, with the owner's start time (shared with the auto-launcher) */
+static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our code goes (checks.inc asks it) */
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
+#include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif
@@ -355,7 +357,12 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
     const uintptr_t count = base + VA_COUNT;
     const uintptr_t slots[2] = {base + VA_APPLY_SLOT, base + VA_APPLY_SLOT_PSSR};
     const uintptr_t origs[2] = {base + VA_APPLY_ORIG, base + VA_APPLY_ORIG_PSSR};
-    const uintptr_t stubs[2] = {base + VA_STUB, base + VA_STUB_PSSR};
+    const uintptr_t stub0 = one_cave_stubs(pid, base); /* cave.inc: usually base + VA_STUB */
+    if (!stub0) {
+        out("no place for the world-wait counters in the game's code area: stopping\n");
+        return 0;
+    }
+    const uintptr_t stubs[2] = {stub0, stub0 + (VA_STUB_PSSR - VA_STUB)};
     const char *names[2] = {"fallback", "PSSR"};
     int hooked[2] = {0, 0};
     const uint64_t zero = 0;
@@ -584,8 +591,8 @@ int main(void) {
         return 1;
     }
     if (m2 == 2) {
-        out("The game's code cave is not empty (a module is already resident): nothing was written. Close the game and\n"
-            "send this again after a fresh launch.\nps5-fg: done\n");
+        out("The game check refused it (the \"game check\" and \"code area\" lines above say why): nothing was written.\n"
+            "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
         return 1;
     }
     if (m2 != 0) {

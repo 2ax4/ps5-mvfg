@@ -348,9 +348,17 @@ static void test_apply(const char *repo_xml) {
     struct up_ent *u;
     u = find("Good");
     CHECK(u->state == UP_APPLIED && memcmp(g_mem + 0x100000, "\x11\x22\x33\x44", 4) == 0, "Good: state %d", u->state);
+    /* v0.6: the text padding is open to the players' entries - frame generation's own code goes around them (cave.inc) */
     u = find("Cave");
-    CHECK(u->state == UP_SKIPPED && strstr(u->why, "code cave") && g_mem[FP_CAVE_VA + 0x10] == 0, "Cave: %d %s",
-          u->state, u->why);
+    CHECK(u->state == UP_APPLIED && g_mem[FP_CAVE_VA + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
+    { /* and its line is among the ranges frame generation keeps clear of (up_written_ranges, cave.inc) */
+        uint32_t va[64], len[64];
+        const int n = up_written_ranges(va, len, 64);
+        int seen = 0;
+        for (int i = 0; i < n; i++)
+            seen |= va[i] == FP_CAVE_VA + 0x10 && len[i] == 1;
+        CHECK(seen, "the written ranges hold the Cave entry's line (%d ranges)", n);
+    }
     u = find("Blur clash");
     CHECK(u->state == UP_SKIPPED && strstr(u->why, "built-in"), "Blur clash: %d %s", u->state, u->why);
     u = find("Overlap good");
@@ -386,7 +394,7 @@ static void test_apply(const char *repo_xml) {
         lines += list[i] == '\n';
     CHECK(lines == 1 + up_n, "list lines %d", lines);
     CHECK(list && strstr(list, "\tapplied\tps5-fg-patches/a.xml\tGood\t"), "list: Good applied");
-    CHECK(list && strstr(list, "\tskipped\tps5-fg-patches/a.xml\tCave\t\tline 1"), "list: Cave skipped");
+    CHECK(list && strstr(list, "\tapplied\tps5-fg-patches/a.xml\tCave\t"), "list: Cave applied (v0.6)");
     CHECK(list && strstr(list, "\tna\tps5-fg-patches/a.xml\tOld version\t"), "list: Old version na");
     CHECK(list && strstr(list, "\tapplied\txml_prospero/PPSA38500.xml\t60 FPS\t"), "list: 60 FPS from the PS file");
     free(list);

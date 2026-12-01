@@ -64,7 +64,7 @@ static const struct {
     {0xa3ea780u, 8u, "the menu's controller hook (menu.inc)"},
     {0x8f67550u, 0x10u, "the PSSR check (frame generation sets it)"},
     {0xa3ea860u, 8u, "the PSSR check (frame generation sets it)"},
-    {FP_CAVE_VA, FP_CAVE_LEN, "frame generation's code cave"},
+    /* v0.6: no longer the code cave - frame generation's own code goes around the entries written here (cave.inc) */
     {VA_APPLY_SLOT, 8u, "the upscaler hook (mvview)"},
     {VA_APPLY_SLOT_PSSR, 8u, "the upscaler hook (mvview)"},
     {0x2afbfc0u, 0x100u, "the upscaler the motion vectors come from"},
@@ -265,6 +265,27 @@ static int up_wants_site(uint32_t addr, uint32_t len) {
                 return 1;
     }
     return 0;
+}
+
+/* the lines of the entries written at this launch (applied, or already in place), as VA ranges: frame generation's
+ * code keeps clear of them, zeros in their data included (cave.inc, v0.6). Returns how many were filled. */
+static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
+    static struct xp_line l;
+    int m = 0;
+    for (int k = 0; k < up_n && m < cap; k++) {
+        const struct up_ent *u = &up_ents[k];
+        if (u->state != UP_APPLIED && u->state != UP_ALREADY)
+            continue;
+        size_t pos = u->e.body;
+        char lwhy[XP_WHY_MAX];
+        while (m < cap && xp_next_line(up_files[u->file].buf, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+            if (l.addr >= GP_BASE) {
+                va[m] = l.addr - GP_BASE;
+                len[m] = l.len;
+                m++;
+            }
+    }
+    return m;
 }
 
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {

@@ -53,27 +53,27 @@ int one_verify_game(int pid, uintptr_t base) {
         cum += n;
 #endif
     }
-    int cave_ok = 1, first = -1;
-    for (uint32_t off = 0; off < FP_CAVE_LEN && cave_ok; off += (uint32_t)sizeof(buf)) {
-        if (rd((pid_t)pid, base + FP_CAVE_VA + off, buf, sizeof(buf)) != 0) {
-            cave_ok = 0;
-            break;
-        }
-        if (first < 0)
-            first = buf[0];
-        for (size_t i = 0; i < sizeof(buf) && cave_ok; i++)
-            cave_ok = buf[i] == (uint8_t)first;
-    }
+    /* v0.6: our code no longer needs the whole 8 KiB cave empty - it goes around other mods already in the game's text
+     * padding (cave.inc). A module already resident is told by our shared struct's marker. */
+    uint64_t magic = 0;
+    const int resident = rd((pid_t)pid, base + VA_REG_DATA, &magic, sizeof(magic)) == 0 && magic == REG_MAGIC;
+    const int cave_ok = !resident && one_cave_compute((pid_t)pid, base);
     const int fp_ok = h == FP_HASH && mismatch == 0;
-    out("game check: code fingerprint %016lx (expected %016lx), %d region(s) differ, code cave %s\n",
-        (unsigned long)h, (unsigned long)FP_HASH, mismatch, cave_ok ? "empty" : "NOT EMPTY");
+    out("game check: code fingerprint %016lx (expected %016lx), %d region(s) differ, code area %s\n",
+        (unsigned long)h, (unsigned long)FP_HASH, mismatch,
+        resident ? "ALREADY HOLDS frame generation" : cave_ok ? "has room for ours" : "has NO ROOM for ours");
     /* The fingerprint is a REPORT now, not a gate (2026-11-30): a backport patches bytes in place, so every address we
-     * write stays valid while the fingerprints differ. What must hold is (a) the code cave is empty (no module already
-     * resident) and (b) every individual write site still has its expected original bytes - m2inj's stub/GOT checks,
+     * write stays valid while the fingerprints differ. What must hold is (a) no module already resident, and room for
+     * our code in the text padding (cave.inc, v0.6: around other mods, not "the whole cave empty") and (b) every
+     * individual write site still has its expected original bytes - m2inj's stub/GOT checks,
      * m3b3c's SetFlip check, mvview's apply-original and the world-wait stub all refuse on their own. Anything at a
      * site we do not recognise is skipped, so a foreign build gets "nothing done", not a half-patched game. */
+    if (resident) {
+        out("game check: frame generation is already resident in this game process -> refusing\n");
+        return 0;
+    }
     if (!cave_ok) {
-        out("game check: a module is already resident (code cave not empty) -> refusing\n");
+        out("game check: no room for frame generation's code (the code area lines say what uses it) -> refusing\n");
         return 0;
     }
 #if !ONE_DIAG
