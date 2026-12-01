@@ -1190,6 +1190,21 @@ static void queue_frame_job(const frame_job &j)
         g_queue_max = depth;
 }
 
+/* every 120 real frames: the counters file (flips=, gen=, ...), off the frame path where a thread can take it */
+static void request_counters(void)
+{
+    if ((g_flips % 120) != 0)
+        return;
+    if (g_hk_ok)
+        g_hk_counters = true; /* written by the housekeeping thread: file I/O off the frame path (#93) */
+    else
+#if G6_MVVIEW
+    if (g_mv_writer_ok)
+        g_counters_req = true; /* build 12: written by the writer thread (file I/O off the frame worker) */
+    else
+#endif
+        write_counters("running");
+}
 static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 {
     g_flips++;
@@ -1210,6 +1225,9 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         direct_frame(f, seq);
         if (first && g_backend)
             g_backend->Reset();
+        /* frame generation OFF (gens 0) runs every frame through here: its real frames still reach the counters
+         * file, which the auto-launcher judges an OFF session by (#71) - it used to stop updating with OFF */
+        request_counters();
         return;
     }
 
@@ -1342,18 +1360,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
              (unsigned long long)(g_inline_calls ? g_inline_words / g_inline_calls : 0),
              (unsigned long long)(g_marker_wait_ns / 1000000ull), (unsigned long long)g_marker_timeouts,
              (unsigned long long)g_queue_max, (unsigned long long)g_present_done, (unsigned long long)g_real_only);
-    if ((g_flips % 120) == 0)
-    {
-        if (g_hk_ok)
-            g_hk_counters = true; /* written by the housekeeping thread: file I/O off the frame path */
-        else
-#if G6_MVVIEW
-        if (g_mv_writer_ok)
-            g_counters_req = true; /* build 12: written by the writer thread (file I/O off the frame worker) */
-        else
-#endif
-            write_counters("running");
-    }
+    request_counters();
     if (!g_stopped && g_burst_left > 0 && --g_burst_left == 0)
         stop_loop("burst complete");
 }
