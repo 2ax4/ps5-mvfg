@@ -106,7 +106,27 @@ echo "#define G6_MULTIGEN $G6_MULTIGEN" >> /tmp/g6_build_config.h
 echo "#define G6_LSFG_QUALITY $G6_LSFG_QUALITY" >> /tmp/g6_build_config.h
 echo "#define G6_MVVIEW $G6_MVVIEW" >> /tmp/g6_build_config.h
 echo "#define G6_MVFG $G6_MVFG" >> /tmp/g6_build_config.h
+G6_FSR3=${G6_FSR3:-$G6_MVFG}
+if [ "$G6_FSR3" = 1 ] && [ "$G6_MVFG" != 1 ]; then
+  echo "setup.sh: G6_FSR3 needs G6_MVFG=1" >&2
+  exit 1
+fi
+echo "#define G6_FSR3 $G6_FSR3" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)
+if [ "$G6_FSR3" = 1 ]; then
+  fsr3_want=$(python3 -c 'import hashlib,sys; h=hashlib.sha256(); [h.update(open(p,"rb").read().replace(b"\r",b"")) for p in sys.argv[1:]]; print(h.hexdigest()[:16])' \
+    "$M3/fsr3/of_luma.comp" "$M3/fsr3/of_downsample.comp" "$M3/fsr3/of_scd.comp" "$M3/fsr3/of_scd_finalize.comp" \
+    "$M3/fsr3/of_search.comp" "$M3/fsr3/of_filter.comp" "$M3/fsr3/of_scale.comp" "$M3/fsr3/of_warp.comp" \
+    "$M3/fsr3/fi_of_clear.comp" "$M3/fsr3/fi_of_scatter.comp" "$M3/fsr3/fi_of_resolve.comp" \
+    "$M3/fsr3/fi_resolve.comp")
+  fsr3_have=$(sed -n 's/^#define FSR3_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/fsr3_spv.h")
+  if [ "$fsr3_have" != "$fsr3_want" ]; then
+    echo "FAIL: fsr3_spv.h is stale (built from ${fsr3_have:-unknown}, the tree has $fsr3_want): run native/m3b3/fsr3/gen_fsr3_spv_h.sh" >&2
+    exit 1
+  fi
+  cp "$M3/fsr3.inc" /tmp/fsr3.inc
+  cp "$M3/fsr3_spv.h" /tmp/fsr3_spv.h
+fi
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
 cp "$M3/menu_draw.h" /tmp/menu_draw.h     # its look + compositing (no console code; menu_preview.py runs it on a PC)
 cp "$M3/menu_font.h" /tmp/menu_font.h     # its text (gen_menu_font.py from DejaVu Sans)

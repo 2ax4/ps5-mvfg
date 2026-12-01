@@ -1,0 +1,32 @@
+#version 450
+// Phase 2 Pass 8: Clear Optical Flow Vector Field atomic keys + initialize fallback flow (120x68).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;
+    uint w;          // 120
+    uint h;          // 68
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform texture2D rawFlowBA;
+layout(std430, set = 0, binding = 1) writeonly buffer OfKeys { uint k[]; } ofKeys;
+layout(set = 0, binding = 2, rg16f) uniform writeonly image2D ofField;
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    uint idx = uint(o.y) * pc.w + uint(o.x);
+    ofKeys.k[idx] = 0u;
+    // Fallback if no vector scatters into this cell: zero (so game MVs dominate cleanly)
+    imageStore(ofField, o, vec4(0.0));
+}

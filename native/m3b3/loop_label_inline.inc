@@ -111,6 +111,9 @@ static uint64_t g_cmd_ring_switches = 0;
 #endif
 #if G6_MVFG
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/ps5-fg-lsfg picks LSFG */
+#if G6_FSR3
+#include "fsr3.inc" /* AMD FidelityFX FSR 3.1 (OF + Frame Interpolation); /data/ps5-fg-fsr3 or menu Generator -> FSR3 */
+#endif
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #endif
 #include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-fg-pad.txt) */
@@ -382,6 +385,9 @@ static void poll_live_switches(void)
 #if G6_MVFG
     mvfg_poll();
 #endif
+#if G6_FSR3
+    fsr3_poll();
+#endif
     padhook_poll();
 }
 
@@ -627,6 +633,13 @@ static void inline_counters_append(void)
          g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
          g_fg_fmt_block ? " (PAUSED now)" : "");
     lsfg_hdr_counters_append();
+#if G6_FSR3
+    flog("/data/ps5-lsfg-run.txt",
+         "fsr3: %s (%s) ready %d fi_ready %d switches %llu blocks %llu generating %llu | luma %ux%u levels %d\n",
+         g_fsr3_on ? "ON" : "off", g_fsr3_fi_ready ? "FI+OF" : "OF-only",
+         (int)g_fsr3_ready, (int)g_fsr3_fi_ready, (unsigned long long)g_fsr3_switches,
+         (unsigned long long)g_fsr3_blocks, (unsigned long long)g_fsr3_gen_blocks, FSR3_LW, FSR3_LH, FSR3_LEVELS);
+#endif
 #endif
 }
 
@@ -963,10 +976,19 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
          * buffers never hold an old generated frame (the game keeps presenting them).
          * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
+#if G6_FSR3
+        const bool has_gens = (g_fsr3_on && g_fsr3_ready)
+                                  ? (fsr3_record(cmd, seq, gens, target) && (g_fg_copy || lh_ok))
+                                  : (g_fg_ready && g_fg_copy
+                                         ? mvfg_record(cmd, seq, gens, target)
+                                         : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
+                                                    : (g_backend->Record(cmd, gens, target) && lh_ok)));
+#else
         const bool has_gens = g_fg_ready && g_fg_copy
                                   ? mvfg_record(cmd, seq, gens, target)
                                   : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
                                              : (g_backend->Record(cmd, gens, target) && lh_ok));
+#endif
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif

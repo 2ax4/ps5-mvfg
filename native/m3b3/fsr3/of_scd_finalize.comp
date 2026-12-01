@@ -1,0 +1,45 @@
+#version 450
+// Pass 2b: Finalize 3x3 Scene Change Detection divergence -> scd.flags bit 0 (sceneChanged).
+// Dispatched as (1, 1, 1) with 16 threads.
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;      // bit 3 = external camera cut / stale menu flag, bit 4 = first_frame
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;
+    uint w;
+    uint h;
+    uint seq;
+} pc;
+
+layout(std430, set = 0, binding = 0) buffer ScdState
+{
+    uint flags;
+    uint history;
+    float last_val;
+    uint pad;
+    float div[9];
+} scd;
+
+void main()
+{
+    if (gl_LocalInvocationID.x != 0u)
+        return;
+
+    float sum = 0.0;
+    for (int i = 0; i < 9; ++i)
+        sum += scd.div[i];
+    float avgDiv = sum / 9.0;
+
+    bool extCut = (pc.flags & 8u) != 0u;
+    bool first = (pc.flags & 16u) != 0u;
+    // AMD FidelityFX SCD threshold (adapted for 64-bin normalized KL divergence)
+    bool sc = first || extCut || (avgDiv > 0.48);
+
+    scd.last_val = avgDiv;
+    scd.history = (scd.history << 1u) | (sc ? 1u : 0u);
+    scd.flags = sc ? 1u : 0u;
+}

@@ -2154,6 +2154,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_MVFG
         mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg */
 #endif
+#if G6_FSR3
+        fsr3_init(device, allocator); /* AMD FidelityFX FSR 3.1 (fsr3.inc), /data/ps5-fg-fsr3 or menu FSR3 */
+#endif
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
 #endif

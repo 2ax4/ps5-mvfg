@@ -1,0 +1,55 @@
+#version 450
+// Pass 0: Prepare 480x270 R8_UINT perceptual luma from 3840x2160 display buffer.
+// Hardware 2_10_10_10_UNORM (or SDR) uses 2 hardware bilinear textureLod taps (zero bit-shift unpack!).
+// Software 2:10:10:10 fallback (bit 0 = 1) kept for consoles where raw-view HW HDR is unavailable.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;      // bit 0 = software 2:10:10:10 unpack (0 when SDR or HW 2_10_10_10_UNORM)
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;
+    uint w;          // 480
+    uint h;          // 270
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler2D srcFrame;
+layout(set = 0, binding = 1, r8ui) uniform writeonly uimage2D dstLuma;
+
+vec3 unpack_sw_hdr(ivec2 q)
+{
+    uvec4 u = uvec4(texelFetch(srcFrame, q, 0) * 255.0 + 0.5);
+    uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
+    return vec3(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u)) * 0.25;
+}
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    float y;
+    if ((pc.flags & 1u) == 0u)
+    {
+        // Fast hardware path (SDR or HW 2_10_10_10_UNORM): 2 hardware-filtered taps covering the 8x8 cell
+        vec2 inv = 1.0 / vec2(float(pc.w), float(pc.h));
+        vec3 c0 = textureLod(srcFrame, (vec2(o) + vec2(0.25, 0.25)) * inv, 0.0).rgb;
+        vec3 c1 = textureLod(srcFrame, (vec2(o) + vec2(0.75, 0.75)) * inv, 0.0).rgb;
+        y = dot((c0 + c1) * 127.5, vec3(0.2627, 0.6780, 0.0593));
+    }
+    else
+    {
+        ivec2 base = o * 8;
+        ivec2 hi = textureSize(srcFrame, 0) - 1;
+        vec3 c0 = unpack_sw_hdr(min(base + ivec2(2, 2), hi));
+        vec3 c1 = unpack_sw_hdr(min(base + ivec2(6, 6), hi));
+        y = dot((c0 + c1) * 0.5, vec3(0.2627, 0.6780, 0.0593));
+    }
+
+    uint luma = uint(clamp(y + 0.5, 0.0, 255.0));
+    imageStore(dstLuma, o, uvec4(luma, 0u, 0u, 0u));
+}

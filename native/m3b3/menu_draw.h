@@ -36,6 +36,9 @@
 #ifndef MD_VERSION
 #define MD_VERSION "V0.5"
 #endif
+#ifndef G6_FSR3
+#define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
+#endif
 
 /* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc) ---- */
 enum
@@ -99,8 +102,13 @@ static const md_item MD_PITEMS[PI_COUNT] = {
 static const md_item MD_ITEMS[MI_COUNT] = {
     {"⚡", "Frame generation", 3, {"AUTO", "1×", "OFF"},
      "AUTO matches the screen: 2 generated frames per real one\nat 120 Hz, 1 at 60 Hz. OFF shows real frames only."},
+#if G6_FSR3
+    {"✦", "Generator", 3, {"MOTION", "LSFG", "FSR3"},
+     "MOTION: game MVs. LSFG: Lossless Scaling.\nFSR3: AMD FidelityFX FSR 3.1 (HDR-native, fast)."},
+#else
     {"✦", "Generator", 2, {"MOTION", "LSFG"},
      "MOTION uses the game’s own motion vectors: sharper.\nLSFG: Lossless Scaling’s frame generation."},
+#endif
     {"▣", "HUD boxes", 2, {"ALWAYS", "DETECT"},
      "ALWAYS keeps the minimap and HUD boxes from the real\nframe. DETECT does it only while they are seen."},
     {"☰", "Menus & pauses", 2, {"REAL", "BLEND"},

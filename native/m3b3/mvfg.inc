@@ -550,6 +550,9 @@ static void mvfg_poll(void)
      * /data/ps5-fg-lsfg picks LSFG (the menu's Generator row writes it). The old /data/ps5-fg-mvfg flag only ever meant
      * MOTION, which is now the default anyway. */
     const bool mvfg_flag = stat("/data/ps5-fg-lsfg", &st) != 0;
+#if G6_FSR3
+    const bool fsr3_flag = stat("/data/ps5-fg-fsr3", &st) == 0;
+#endif
     const bool lsfg_hdr = stat("/data/ps5-fg-lsfg-hdr", &st) == 0; /* opt-in */
     if (lsfg_hdr != g_fg_lsfg_hdr)
     {
@@ -558,7 +561,11 @@ static void mvfg_poll(void)
              lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr: its views read/written as 2_10_10_10, lsfg_hdr.inc)"
                       : "off (HDR selects mvfg by itself)");
     }
+#if G6_FSR3
+    const bool want = !fsr3_flag && g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
+#else
     const bool want = g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
+#endif
     /* diagnostic (final-1160 build 10): /data/ps5-fg-test-copy forces copy mode live - the generated frames become
      * copies of the real one and passes 1-5 and 7 are skipped, so the game's frame time with and without it is what
      * the generation costs on the GPU */
@@ -582,8 +589,15 @@ static void mvfg_poll(void)
     g_fg_last_seq = ~0ull;
     if (!want && g_backend)
         g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
+#if G6_FSR3
+    flog("/data/ps5-worker.txt", "live: %s\n",
+         want        ? "MOTION-VECTOR frame generation (mvfg)"
+         : fsr3_flag ? "mvfg off (FSR3 selected)"
+                     : "LSFG frame generation (mvfg off; LSFG restarts its history)");
+#else
     flog("/data/ps5-worker.txt", "live: %s\n",
          want ? "MOTION-VECTOR frame generation (mvfg)" : "LSFG frame generation (mvfg off; LSFG restarts its history)");
+#endif
 }
 
 static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, const fg_push &pc, uint32_t w, uint32_t h)

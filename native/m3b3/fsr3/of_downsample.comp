@@ -1,0 +1,36 @@
+#version 450
+// Pass 1: 2x2 box-filter luma pyramid downsample (R8_UINT -> R8_UINT), 8x8 workgroup (64 threads).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC
+{
+    uint flags;
+    uint level;
+    uint num_levels;
+    uint dir;
+    float t;
+    uint w;
+    uint h;
+    uint seq;
+} pc;
+
+layout(set = 0, binding = 0) uniform utexture2D srcLuma;
+layout(set = 0, binding = 1, r8ui) uniform writeonly uimage2D dstLuma;
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    ivec2 hi = textureSize(srcLuma, 0) - 1;
+    ivec2 base = o * 2;
+    uint l00 = texelFetch(srcLuma, min(base + ivec2(0, 0), hi), 0).x;
+    uint l10 = texelFetch(srcLuma, min(base + ivec2(1, 0), hi), 0).x;
+    uint l01 = texelFetch(srcLuma, min(base + ivec2(0, 1), hi), 0).x;
+    uint l11 = texelFetch(srcLuma, min(base + ivec2(1, 1), hi), 0).x;
+
+    uint avg = (l00 + l10 + l01 + l11 + 2u) >> 2u;
+    imageStore(dstLuma, o, uvec4(avg, 0u, 0u, 0u));
+}

@@ -1,0 +1,349 @@
+#version 450
+// Phase 2 Pass 11 (SW_HDR=1) & Pass 12 (HW_HDR=1): AMD FSR 3.1 Frame Interpolation Resolve at 4K (3840x2160).
+// Compiled twice by gen_fsr3_spv_h.sh:
+//   - HW_HDR=1 (SDR + PS5 HW 2_10_10_10_UNORM format 50): pure 1-instruction hardware textureLod + imageStore
+//     with ZERO software unpack dead code (~3x smaller ISA, minimal VGPRs, max RDNA 2 wave occupancy!).
+//   - HW_HDR=0 (software 2:10:10:10 fallback): only used if HW raw-view path is unavailable.
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#ifndef HW_HDR
+#define HW_HDR 1
+#endif
+
+const float S = 1.5;
+const uint RW = 2560u, RH = 1440u, RN = RW * RH;
+const float NEAR = 0.05;
+const uint STALE = 0x80000000u;
+const uint CUT = 0x40000000u;
+
+layout(push_constant) uniform PC
+{
+    uint flags;      // bit 0 = SW 2:10:10:10, bit 1 = copy, bit 2 = hud_mask, bit 3 = cut/stale,
+                     // bit 4 = first, bit 5 = hud_extra, bit 6 = hud_always, bit 7 = is_10bit_display,
+                     // bit 8 = disable OF fusion (live A/B)
+    uint level;
+    uint num_levels;
+    uint dir;        // half_ (0 or 1)
+    float t;         // interpolation time in (0, 1)
+    uint w;          // 3840
+    uint h;          // 2160
+    uint seq;        // frame sequence j
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler2D frameA;      // previous real 4K frame (t = 0)
+layout(set = 0, binding = 1) uniform sampler2D frameB;      // current real 4K frame  (t = 1)
+layout(set = 0, binding = 2) uniform sampler2D ofField;     // 60x34 forward-projected OF B->A (in 270p px -> * 8.0)
+layout(set = 0, binding = 3) uniform texture2D gameMvField; // 2560x1440 g_fg_lvl[g][0] (mv.xy in 1440p px, depth)
+layout(std430, set = 0, binding = 4) readonly buffer Keys { uint k[]; } keys;
+layout(std430, set = 0, binding = 5) readonly buffer Snap { uvec2 px[]; } snap;
+layout(std430, set = 0, binding = 6) readonly buffer Tags { uint tag[16]; } tags;
+layout(set = 0, binding = 7, rgba8) uniform writeonly image2D outImg;
+
+uint slot_of(uint frame) { return frame % 3u; }
+bool is_10bit() { return (pc.flags & 128u) != 0u; }
+float to_view_z(float d) { return d > 1e-6 ? (NEAR / d) : 1e5; }
+float max3(vec3 v) { return max(v.r, max(v.g, v.b)); }
+
+#if HW_HDR
+vec4 decode_px(vec4 b) { return b * 255.0; }
+vec4 sample_col(sampler2D s, vec2 q, vec2 invFsz, ivec2 hi)
+{
+    return textureLod(s, clamp(q * invFsz, vec2(0.0001), vec2(0.9999)), 0.0) * 255.0;
+}
+vec4 encode_px(vec3 c, float a)
+{
+    return vec4(clamp(c, vec3(0.0), vec3(255.0)), clamp(a, 0.0, 255.0)) / 255.0;
+}
+#else
+vec4 decode_px(vec4 b)
+{
+    uvec4 u = uvec4(b * 255.0 + 0.5);
+    uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
+    return vec4(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u), float(w >> 30u) * 4.0) * 0.25;
+}
+vec4 sample_col(sampler2D s, vec2 q, vec2 invFsz, ivec2 hi)
+{
+    vec2 g = clamp(q, vec2(0.5), vec2(hi) + 0.5) - 0.5;
+    ivec2 i = ivec2(floor(g));
+    vec2 f = g - vec2(i);
+    vec4 c00 = decode_px(texelFetch(s, clamp(i, ivec2(0), hi), 0));
+    vec4 c10 = decode_px(texelFetch(s, clamp(i + ivec2(1, 0), ivec2(0), hi), 0));
+    vec4 c01 = decode_px(texelFetch(s, clamp(i + ivec2(0, 1), ivec2(0), hi), 0));
+    vec4 c11 = decode_px(texelFetch(s, clamp(i + ivec2(1, 1), ivec2(0), hi), 0));
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+vec4 encode_px(vec3 c, float a)
+{
+    uvec3 v = uvec3(clamp(c * 4.0 + 0.5, vec3(0.0), vec3(1023.0)));
+    uint w = v.r | (v.g << 10u) | (v.b << 20u) | (uint(clamp(a + 0.5, 0.0, 3.0)) << 30u);
+    return vec4(float(w & 255u), float((w >> 8u) & 255u), float((w >> 16u) & 255u), float(w >> 24u)) / 255.0;
+}
+#endif
+
+bool on_minimap(vec2 q, float grow)
+{
+    return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 30.5 + grow;
+}
+
+// Exact PPSA38500 HUD box coordinates matching mvfg.comp Pass 7
+bool in_up_box(ivec2 q, bool money_up, bool bars_up, bool popup_up)
+{
+    return (money_up && q.x >= 3465 && q.x < 3795 && q.y >= 40   && q.y < 285)  ||
+           (bars_up  && q.x >= 60   && q.x < 540  && q.y >= 45   && q.y < 215)  ||
+           (popup_up && q.x >= 60   && q.x < 675  && q.y >= 1515 && q.y < 1755);
+}
+
+bool on_compass(ivec2 q, bool compass_up)
+{
+    return compass_up && q.x >= 1320 && q.x < 2520 && q.y >= 30 && q.y < 170;
+}
+
+float snap_depth(uint slotBase, vec2 pos4K)
+{
+    ivec2 r = clamp(ivec2(pos4K / S), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
+    return uintBitsToFloat(snap.px[slotBase + uint(r.y) * RW + uint(r.x)].y);
+}
+
+bool same_surface_at_o(uint prevBase, uint currBase, vec2 c, float zP, bool hasPrevDepth)
+{
+    float zB0 = to_view_z(snap_depth(currBase, c));
+    float zA0 = hasPrevDepth ? to_view_z(snap_depth(prevBase, c)) : zB0;
+    return (zA0 > zP * 0.82 - 0.10 && zA0 < zP * 1.20 + 0.20) &&
+           (zB0 > zP * 0.82 - 0.10 && zB0 < zP * 1.20 + 0.20);
+}
+
+void main()
+{
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.w) || o.y >= int(pc.h))
+        return;
+
+    uint tCur = tags.tag[slot_of(pc.seq)];
+    uint tPrv = tags.tag[slot_of(pc.seq - 1u)];
+    bool passthrough = ((pc.flags & (2u | 8u | 16u)) != 0u) ||
+                       (tCur == (pc.seq | STALE)) || (tPrv == ((pc.seq - 1u) | STALE)) ||
+                       (tCur == (pc.seq | CUT)) || (tCur != pc.seq);
+    if (passthrough)
+    {
+        imageStore(outImg, o, pc.t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0));
+        return;
+    }
+
+    ivec2 osz = ivec2(int(pc.w), int(pc.h));
+    ivec2 hiPx = osz - 1;
+    vec2 fsz = vec2(osz);
+    vec2 invFsz = 1.0 / fsz;
+    vec2 c = vec2(o) + 0.5;
+    float t = pc.t;
+
+    uint hudBits = tags.tag[3];
+    bool hudOn = (pc.flags & 4u) != 0u;
+    bool hudExtra = (pc.flags & 32u) != 0u;
+    bool hudAlways = (pc.flags & 64u) != 0u;
+    bool map_up     = hudOn && (hudAlways || (hudBits & 1u) != 0u);
+    bool compass_up = hudOn && (hudAlways || (hudBits & 2u) != 0u);
+    bool money_up   = hudOn && hudExtra && (hudBits & 4u) != 0u;
+    bool bars_up    = hudOn && hudExtra && (hudBits & 8u) != 0u;
+    bool popup_up   = hudOn && hudExtra && (hudBits & 16u) != 0u;
+
+    if (map_up && (hudAlways ? (o.x >= 40 && o.x < 720 && o.y >= 1720 && o.y < 2150) : on_minimap(c, 0.0)))
+    {
+        imageStore(outImg, o, t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0));
+        return;
+    }
+
+    ivec2 r = clamp(ivec2(vec2(o) / S), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
+    vec4 gv = texelFetch(gameMvField, r, 0);
+    vec2 mGame = gv.xy * S;
+    float m2 = dot(mGame, mGame);
+
+    vec4 rawA0 = texelFetch(frameA, o, 0);
+    vec4 rawB0 = texelFetch(frameB, o, 0);
+    vec4 pxA0 = decode_px(rawA0);
+    vec4 pxB0 = decode_px(rawB0);
+    float du = max3(abs(pxA0.rgb - pxB0.rgb));
+
+    if ((m2 < 0.04 && du < 6.0) || (du < 3.0 && m2 > 4.0))
+    {
+        imageStore(outImg, o, t < 0.5 ? rawA0 : rawB0);
+        return;
+    }
+
+    float zP = to_view_z(gv.z);
+    bool hole = keys.k[pc.dir * RN + uint(r.y) * RW + uint(r.x)] == 0u;
+
+    vec2 qA = c + t * mGame;
+    vec2 qB = c - (1.0 - t) * mGame;
+    bool inA = (qA.x >= 0.0 && qA.y >= 0.0 && qA.x < fsz.x && qA.y < fsz.y);
+    bool inB = (qB.x >= 0.0 && qB.y >= 0.0 && qB.x < fsz.x && qB.y < fsz.y);
+
+    bool visA = inA;
+    uint prev = pc.seq - 1u;
+    bool hasPrevDepth = (tPrv & ~CUT) == prev;
+    uint prevBase = slot_of(prev) * RN;
+    uint currBase = slot_of(pc.seq) * RN;
+
+    if (visA && hasPrevDepth)
+    {
+        ivec2 hiR = ivec2(int(RW) - 1, int(RH) - 1);
+        ivec2 ra = clamp(ivec2(qA / S), ivec2(0), hiR);
+        float dA = uintBitsToFloat(snap.px[prevBase + uint(ra.y) * RW + uint(ra.x)].y);
+        float zA = to_view_z(dA);
+        visA = (zA > zP * 0.97 - 0.05) && (zA < zP * 1.30 + 1.0);
+        if (visA)
+        {
+            float dn = max(dA,
+                max(max(uintBitsToFloat(snap.px[prevBase + uint(ra.y) * RW + uint(min(ra.x + 1, hiR.x))].y),
+                        uintBitsToFloat(snap.px[prevBase + uint(ra.y) * RW + uint(max(ra.x - 1, 0))].y)),
+                    max(uintBitsToFloat(snap.px[prevBase + uint(min(ra.y + 1, hiR.y)) * RW + uint(ra.x)].y),
+                        uintBitsToFloat(snap.px[prevBase + uint(max(ra.y - 1, 0)) * RW + uint(ra.x)].y))));
+            visA = to_view_z(dn) > zP * 0.90 - 0.05;
+        }
+    }
+    bool visB = !hole && inB;
+
+    bool hudBoth = false;
+    bool panelA = map_up && on_minimap(qA, 2.0);
+    bool panelB = map_up && on_minimap(qB, 2.0);
+    if (panelA) visA = false;
+    if (panelB) visB = false;
+    if (hudOn && m2 > 4.0)
+    {
+        bool hA = inA && (on_compass(ivec2(qA), compass_up) || in_up_box(ivec2(qA), money_up, bars_up, popup_up));
+        bool hB = inB && (on_compass(ivec2(qB), compass_up) || in_up_box(ivec2(qB), money_up, bars_up, popup_up));
+        if (hA) visA = false;
+        if (hB) visB = false;
+        hudBoth = (hA && hB) || (hA && !visB) || (hB && !visA);
+    }
+    if ((panelA && !visB) || (panelB && !visA))
+        hudBoth = true;
+
+    vec3 cA = sample_col(frameA, qA, invFsz, hiPx).rgb;
+    vec3 cB = sample_col(frameB, qB, invFsz, hiPx).rgb;
+    float dw = max3(abs(cA - cB));
+    vec3 u0 = mix(pxA0.rgb, pxB0.rgb, t);
+
+    vec3 outRgb;
+    if (hudBoth || (panelA && panelB))
+    {
+        outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+    }
+    else if (visA && visB)
+    {
+        if (dw <= 18.0)
+        {
+            outRgb = mix(cA, cB, t);
+        }
+        else if (du < 0.40 * dw && du < 24.0)
+        {
+            // Screen-stationary lighting/shadow/overlay over moving world surface (e.g. car cast
+            // shadow on fast-scrolling road): prefer the warped sample consistent with u0 (keeps
+            // road texture moving smoothly without flashing across the shadow edge), else hold u0.
+            float dAu = max3(abs(cA - u0));
+            float dBu = max3(abs(cB - u0));
+            if (min(dAu, dBu) < max(du * 1.5, 16.0))
+                outRgb = (dAu < dBu) ? cA : cB;
+            else
+                outRgb = u0;
+        }
+        else
+        {
+            bool usedOF = false;
+            if ((pc.flags & 256u) == 0u && dw > 28.0 && zP > 10.0)
+            {
+                vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
+                if (dot(mOF, mOF) > 1.0 && length(mOF - mGame) > 3.0)
+                {
+                    vec2 qAof = c + t * mOF;
+                    vec2 qBof = c - (1.0 - t) * mOF;
+                    if (qAof.x >= 0.0 && qAof.y >= 0.0 && qAof.x < fsz.x && qAof.y < fsz.y &&
+                        qBof.x >= 0.0 && qBof.y >= 0.0 && qBof.x < fsz.x && qBof.y < fsz.y)
+                    {
+                        float zAof = hasPrevDepth ? to_view_z(snap_depth(prevBase, qAof)) : zP;
+                        float zBof = to_view_z(snap_depth(currBase, qBof));
+                        if (zAof > zP * 0.75 - 0.5 && zAof < zP * 1.35 + 1.0 &&
+                            zBof > zP * 0.75 - 0.5 && zBof < zP * 1.35 + 1.0 &&
+                            !(map_up && (on_minimap(qAof, 2.0) || on_minimap(qBof, 2.0))))
+                        {
+                            vec3 cAof = sample_col(frameA, qAof, invFsz, hiPx).rgb;
+                            vec3 cBof = sample_col(frameB, qBof, invFsz, hiPx).rgb;
+                            float ofDiff = max3(abs(cAof - cBof));
+                            if (ofDiff < 14.0 && ofDiff < dw * 0.35)
+                            {
+                                outRgb = mix(cAof, cBof, t);
+                                usedOF = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!usedOF)
+            {
+                if (dw > 32.0)
+                    outRgb = (t < 0.5) ? cA : cB;
+                else
+                    outRgb = mix(cA, cB, t);
+            }
+        }
+    }
+    else if (visA)
+    {
+        float dAu = max3(abs(cA - u0));
+        if ((inB || (o.y > int(pc.h) - 240 && zP < 12.0)) &&
+            m2 > 16.0 && du < 24.0 && dAu > 18.0 && du < 0.45 * dAu &&
+            same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth))
+            outRgb = u0;
+        else
+            outRgb = cA;
+    }
+    else if (visB)
+    {
+        // Under/behind-car shadow protection: when qA hit the car body (visA=false) while pixel o
+        // itself stayed on the same continuous road surface in both A and B (dark shadow in both),
+        // do not let cB jump downstream into sunlit road and flicker at 30 Hz.
+        float dBu = max3(abs(cB - u0));
+        if (inA && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu &&
+            same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth))
+            outRgb = u0;
+        else
+            outRgb = cB;
+    }
+    else
+    {
+        if (inB)
+        {
+            float zB = to_view_z(snap_depth(currBase, qB));
+            float dBu = max3(abs(cB - u0));
+            bool shadowHold = inA && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu &&
+                              same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth);
+            outRgb = (!shadowHold && zB > zP * 0.90 - 0.1) ? cB : u0;
+        }
+        else if (inA)
+        {
+            float dAu = max3(abs(cA - u0));
+            bool shadowHold = m2 > 16.0 && du < 24.0 && dAu > 18.0 && du < 0.45 * dAu &&
+                              same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth);
+            outRgb = shadowHold ? u0 : cA;
+        }
+        else
+        {
+            outRgb = u0;
+        }
+    }
+
+    if (hudOn)
+    {
+        if ((on_compass(o, compass_up) || in_up_box(o, money_up, bars_up, popup_up)) && (du < 3.0 || dw > 36.0))
+            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        else if (map_up && on_minimap(c, 34.0) && dw > 36.0)
+            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        else if (map_up && on_minimap(c, 110.0) && dw > 40.0)
+            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        else if (!is_10bit() && m2 > 4.0 && pxA0.a >= 220.0 && pxB0.a >= 220.0 && du < 64.0 &&
+                 !(map_up && on_minimap(c, 110.0)))
+            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+    }
+
+    imageStore(outImg, o, encode_px(outRgb, pxB0.a));
+}
