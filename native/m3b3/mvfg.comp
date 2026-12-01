@@ -14,6 +14,19 @@
 // 7 HUD check (one invocation, before the resolves: is the minimap / compass up? -> tags.tag[3]),
 // 8 hole motion check (after the pyramid: a hole A does not show with its filled motion takes the background's).
 #extension GL_EXT_samplerless_texture_functions : require
+/* test switches (gen_mvfg_spv_h.sh passes MVFG_DEFS): each r5/r6 vehicle rule can be compiled out to find which one
+ * breaks the HUD at the screen's edge */
+#ifndef MVFG_R5_MOTION
+#define MVFG_R5_MOTION 1
+#endif
+/* r7: OFF. With the looser thresholds the icons on the minimap's rim came out in pieces in a fast pan (automatic pan
+ * test, 11.60, 176-192 px/frame: 3751-7463 broken HUD pixels with it, 16 without; r4, which never had it: 0) */
+#ifndef MVFG_R5_RELAX
+#define MVFG_R5_RELAX 0
+#endif
+#ifndef MVFG_R6_EDGE
+#define MVFG_R6_EDGE 1
+#endif
 #ifndef MVFG_HDR_STILL_EDGE
 #define MVFG_HDR_STILL_EDGE 0
 #endif
@@ -660,12 +673,14 @@ void main()
          * the bike, bits of the bumper on the road under the car (owner's videos, 11.60). What A shows at the sample
          * (frame j-1's own motion there) must move like the point: otherwise it is another object and the point is
          * hidden. Offline on two driving sets: error around the car 6.87 -> 5.62 and 9.39 -> 9.09. */
+#if MVFG_R5_MOTION
         if (visA)
         {
             const ivec2 rc = clamp(ra, ivec2(0), ivec2(RW - 1u, RH - 1u));
             const vec2 mA = unpackHalf2x16(snap.px[slot_of(prev) * RN + uint(rc.y) * RW + uint(rc.x)].x);
             visA = distance(mA, v.xy) <= max(4.0, 0.45 * length(v.xy));
         }
+#endif
     }
     bool visB = !hole && inB;
     /* the world next to the minimap (owner 2026-11-29 videos: white speckles, then a second panel offset down-left,
@@ -755,8 +770,10 @@ void main()
      * is the bumper - the blend drew bumpers and plates in rows under the car (owner's video, 11.60, r5). Nothing
      * to warp from: the nearer real frame, which shows road there. Offline on two driving sets the error on those
      * pixels falls 18.1 -> 10.0 and 7.2 -> 6.3. */
+#if MVFG_R6_EDGE
     if (!visA && !visB && !(inA && inB))
         hudBoth = true;
+#endif
     if (!visA && !visB && inA && inB && tags.tag[slot_of(prev)] == prev)
     {
         wA = depth_at(prev, ivec2(qA / S)) <= depth_at(pc.seq, ivec2(qB / S)) ? 1.0 : 0.0; /* reversed-Z: smaller = farther */
@@ -797,7 +814,11 @@ void main()
         /* r5: 0.5 / 24 (was 0.25 / 48): a vehicle's shadow stays put on the screen while the road runs under it, and
          * its edge is only 25-40 units darker - it was warped with the road and came out ragged. Offline on two
          * driving sets and one on foot the frame's error falls (5.3-6.3 % of the pixels take this rule). */
+#if MVFG_R5_RELAX
         if (du < 0.5 * dw && du < 24.0 && dw > 24.0)
+#else
+        if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
+#endif
             o = a0 * (1.0 - pc.t) + b0 * pc.t;
         /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,
          * a light, a reflection - things the motion vectors do not describe): blending them is the double image

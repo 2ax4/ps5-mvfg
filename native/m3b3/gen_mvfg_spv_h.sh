@@ -11,7 +11,7 @@ trap 'exit 143' TERM
 for p in 0 1 2 3 4 5 6 7 8; do
   output="$work_dir/mvfg$p.spv"
   log="$work_dir/mvfg$p.log"
-  glslangValidator -V --target-env vulkan1.1 -DPASS=$p -o "$output" "$HERE/mvfg.comp" > "$log" || { cat "$log"; exit 1; }
+  glslangValidator -V --target-env vulkan1.1 -DPASS=$p ${MVFG_DEFS:-} -o "$output" "$HERE/mvfg.comp" > "$log" || { cat "$log"; exit 1; }
   spirv-val --target-env vulkan1.1 "$output"
 done
 python3 - "$work_dir" "$HERE/mvfg.comp" <<'EOF'
