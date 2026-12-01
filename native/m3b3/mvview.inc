@@ -359,6 +359,24 @@ static VkImageView mv_dummy_view(VkDevice device, VmaAllocator allocator, VkForm
 static void mvview_init(VkDevice device, VmaAllocator allocator)
 {
     const char *const L = "/data/ps5-worker.txt";
+    /* 2026-12-02: the UI layer's descriptor at start too, not only when a UI capture is armed (bring-up thread, not the
+     * worker). The built-in one is a base PS5's: on a PS5 Pro 13.60 (stock eboot, PSSR kept, TileHeap 4700 MiB) the
+     * compose draw read 0xfbdbf80000 (dcbprobe), the built-in 0xfbdd080000 was another image and the self-check refused
+     * the masks (1-5 of 25 points the UI mark). Taken only if it is a 3840x2160 RGBA8 view like the built-in one. */
+    {
+        FILE *const f = fopen("/data/ps5-fg-uidesc.txt", "r");
+        if (f)
+        {
+            uint32_t w[8];
+            const bool ok = fscanf(f, "%x %x %x %x %x %x %x %x", &w[0], &w[1], &w[2], &w[3], &w[4], &w[5], &w[6], &w[7]) == 8 &&
+                            w[2] == g_mv_ui_words[2] && w[3] == g_mv_ui_words[3];
+            fclose(f);
+            if (ok)
+                memcpy(g_mv_ui_words, w, sizeof(w));
+            flog(L, "mvview: /data/ps5-fg-uidesc.txt %s (UI layer %#llx)\n", ok ? "taken" : "IGNORED (not 8 words of a 3840x2160 view)",
+                 (unsigned long long)(((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8));
+        }
+    }
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smi.codeSize = g_mvview_spv_words * 4;
     smi.pCode = g_mvview_spv;
