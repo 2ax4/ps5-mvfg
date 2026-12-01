@@ -11,7 +11,16 @@
 // passes: 0 snap, 1 prep (3x3 nearest-depth dilation; clears), 2 scatter keys (B's texels to time t, 2x2 footprint,
 // atomicMax of depth: the nearest wins), 3 scatter motion (the winners), 4 pyramid down (farthest valid child),
 // 5 pyramid up (holes take the parent), 6 resolve (4K: two bilinear fetches, A-depth visibility, HUD keep),
-// 7 HUD check (one invocation, before the resolves: is the minimap / compass up? -> tags.tag[3]).
+// 7 HUD check (one invocation, before the resolves: is the minimap / compass up? -> tags.tag[3]; half_ 2: the UI masks'
+//   self-check, below), 8 the Guard, 9 the hybrid's UI save / restore, 10 UI mask (phase 2, 2026-12-01: the game's own UI
+//   layer -> 1 bit a pixel, see PASS 10).
+//
+// The exact UI masks (phase 2): the game draws its whole UI into its own 3840x2160 RGBA8 layer and blends it onto the
+// display buffer last (dcbprobe 7/8; display = ui.rgb + scene * (1 - ui.a), checked exactly on real frames). When block
+// j runs (after the game's frame j+1) the layer holds frame j+1's UI (uicap run 2: 3 of 3 captures matched real frame
+// j+1 exactly), so PASS 10 keeps it as frame j+1's mask; the resolve of block j+1 / j+2 reads it as B's / A's. With both
+// masks there (hud_mask bit 5, tags), a warped sample on its frame's UI is thrown out and the UI pixels are the nearer
+// real frame's - every hand-made HUD rule below (boxes, the minimap rim, still edges, the alpha mark) is skipped.
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -41,12 +50,26 @@ const uint STALE = 0x80000000u;
 /* a slot whose frame starts a camera cut (HANDOFF item 55): tagged frame | CUT. Only B's tag is tested for it: the motion
  * from the frame before the cut to the cut frame is meaningless; the block after (A = the cut frame) is ordinary. */
 const uint CUT = 0x40000000u;
+/* the tags buffer: 0..15 the generators' (0..2 the snapshot slots, 3 the HUD check, 4..8 its votes - 9..11 cleared
+ * with them - 15 the HUD elements' hold counters: FSR3 PR #128 fix2); the UI masks' from 16 so they never meet:
+ * 16..18 the mask slots (the frame each holds), 19 the size PASS 10 saw (w << 16 | h), 20 the last frame PASS 10 ran for
+ * (diagnostics), 21 the self-check's block, 32..63 its counts (one word per invocation: set << 16 | agreeing) */
+#define TAGS 256 /* 64..223: the self-check's brightness sums (5 floats per invocation) */
+/* the UI masks: 1 bit a 4K pixel (bit x & 31 of word y * MW + x / 32), 3 slots by frame, two planes each: plane 0 any
+ * UI (alpha > 0), plane 1 opaque UI (alpha >= 250/255) - the self-check's (uimask run 5: UI fading in or out is
+ * partly see-through, its display alpha not 255 yet, and turned the masks off for 3 frames seven times) */
+const uint OW = 3840u, OH = 2160u, MW = OW / 32u, MN = MW * OH, UIM_TAG = 16u, UIS_STAMP = 21u, UIS_TAG = 32u;
+/* after the 3 slots x 2 planes: the UI layer's colour at the self-check's 64 x 64 grid points, 4096 words a slot
+ * (packUnorm4x8), written by PASS 10 with the masks; and the self-check's brightness sums in the tags */
+const uint SAMP_OFF = 6u * MN, UIS_STAT = 64u;
+/* the self-check's grid point i (0..4095): 64 columns 60 px apart from x 30, 64 rows 33 px apart from y 16 */
+ivec2 grid_pt(uint i) { return ivec2(int(i % 64u) * 60 + 30, int(i / 64u) * 33 + 16); }
 
 #if PASS == 0 // ---------------- snap: the live motion + depth (frame j+1's) into slot j+1 ----------------
 layout(set = 0, binding = 0) uniform texture2D motion_tex;
 layout(set = 0, binding = 1) uniform texture2D depth_tex;
 layout(std430, set = 0, binding = 2) writeonly buffer Snap { uvec2 px[]; } snap;
-layout(std430, set = 0, binding = 3) buffer Tags { uint tag[16]; } tags;
+layout(std430, set = 0, binding = 3) buffer Tags { uint tag[TAGS]; } tags;
 void main()
 {
     const uvec2 o = gl_GlobalInvocationID.xy;
@@ -200,12 +223,32 @@ layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // motion a
 layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
 #if PASS == 7
-layout(std430, set = 0, binding = 5) buffer Tags { uint tag[16]; } tags;
+layout(std430, set = 0, binding = 5) buffer Tags { uint tag[TAGS]; } tags;
 #else
-layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[16]; } tags;
+layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[TAGS]; } tags;
 #endif
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
+layout(std430, set = 0, binding = 7) readonly buffer Masks { uint w[]; } masks; // the UI masks (PASS 10)
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
+/* is q UI in `frame`'s mask? (its slot must hold that frame: the caller checks the tags) */
+bool uim(uint frame, ivec2 q)
+{
+    q = clamp(q, ivec2(0), ivec2(int(OW) - 1, int(OH) - 1));
+    return ((masks.w[slot_of(frame) * 2u * MN + uint(q.y) * MW + uint(q.x >> 5)] >> uint(q.x & 31)) & 1u) != 0u;
+}
+/* is q opaque UI in `frame`'s mask (plane 1)? */
+bool uim_opaque(uint frame, ivec2 q)
+{
+    q = clamp(q, ivec2(0), ivec2(int(OW) - 1, int(OH) - 1));
+    return ((masks.w[(slot_of(frame) * 2u + 1u) * MN + uint(q.y) * MW + uint(q.x >> 5)] >> uint(q.x & 31)) & 1u) != 0u;
+}
+/* any of the four texels a bilinear sample at q reads */
+bool uim_at(uint frame, vec2 q)
+{
+    const ivec2 i = ivec2(floor(q - 0.5));
+    return uim(frame, i) || uim(frame, i + ivec2(1, 0)) || uim(frame, i + ivec2(0, 1)) || uim(frame, i + ivec2(1, 1));
+}
+bool masks_for(uint frame) { return tags.tag[UIM_TAG + slot_of(frame)] == frame; }
 /* HDR output: the game's display buffers are then 2:10:10:10 packed words, not four bytes. The frame images stay
  * R8G8B8A8 (the same 32 bits a pixel; the driver takes no 10-bit storage image), so the shader unpacks them itself:
  * the four bytes back into the word, its three 10-bit channels, the 2-bit alpha. Colours are kept in "8-bit units"
@@ -428,6 +471,54 @@ bool in_up_box(ivec2 q, bool money, bool bars, bool popup, bool phone, bool noti
 #if PASS == 7
 void main()
 {
+    /* phase 2: the UI masks' self-check (half_ 2, one group of 64). The game's 8-bit display buffer has alpha 255 on its
+     * UI (build 27's mark; uicap run 2: 99.97 % of the layer's opaque pixels, 9-16 % of the world in daylight). On a
+     * 64 x 64 grid, each invocation 64 points: how many are in B's mask, and how many of those are 255 in B. The CPU
+     * (mvfg_after_chain) turns the masks on only while they agree - a layer that is not the UI cannot. It proves the
+     * layer is UI, not that it is the right frame's (run 2 showed that; the block's place in the stream is fixed). */
+    if (pc.half_ == 2u)
+    {
+        const uint li = gl_LocalInvocationIndex;
+        /* uimask run 3: of this one-group dispatch only invocations 0..31 ever wrote (words 32..63 never arrived, in
+         * every block): the first 32 do the work, 128 points each (point k * 32 + li: the whole 64 x 64 grid) */
+        if (li >= 32u)
+            return;
+        const bool have = masks_for(pc.seq);
+        uint nset = 0u, ngood = 0u;
+        /* HDR: the display's alpha is 3 everywhere - no UI mark. Instead the UI layer's brightness and the display's,
+         * at the opaque points, must rise and fall together (the CPU's correlation of these sums; the layer's luma
+         * raised to 0.45 for HDR's PQ curve: offline 0.995+ for the right layer, 0.80 at most for a shifted one) */
+        const float gam = (pc.hud_mask & 128u) != 0u ? 0.45 : 1.0;
+        float sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0, sxy = 0.0;
+        for (uint k = 0u; have && k < 128u; ++k)
+        {
+            const uint i = k * 32u + li;
+            const ivec2 q = ivec2(int(i % 64u) * 60 + 30, int(i / 64u) * 33 + 16);
+            if (uim_opaque(pc.seq, q))
+            {
+                nset++;
+                const vec4 d = fetch(frameB, q);
+                ngood += d.a >= 250.0 ? 1u : 0u;
+                const vec4 s = unpackUnorm4x8(masks.w[SAMP_OFF + slot_of(pc.seq) * 4096u + i]);
+                const float x = 255.0 * pow(clamp(dot(s.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0), gam);
+                const float y = dot(d.rgb, vec3(0.2126, 0.7152, 0.0722));
+                sx += x;
+                sy += y;
+                sxx += x * x;
+                syy += y * y;
+                sxy += x * y;
+            }
+        }
+        tags.tag[UIS_TAG + li] = have ? ((nset << 16) | ngood) : 0xffffffffu;
+        tags.tag[UIS_STAT + li * 5u + 0u] = floatBitsToUint(sx);
+        tags.tag[UIS_STAT + li * 5u + 1u] = floatBitsToUint(sy);
+        tags.tag[UIS_STAT + li * 5u + 2u] = floatBitsToUint(sxx);
+        tags.tag[UIS_STAT + li * 5u + 3u] = floatBitsToUint(syy);
+        tags.tag[UIS_STAT + li * 5u + 4u] = floatBitsToUint(sxy);
+        if (li == 0u)
+            tags.tag[UIS_STAMP] = pc.seq;
+        return;
+    }
     /* build 21: two dispatches. half_ 1 (the second): the money / bars / popup / phone / notification check below,
      * which adds its votes to tags.tag[4..8]; half_ 0 (the first): one invocation, the minimap and the compass as
      * before, and it zeroes those votes.
@@ -550,9 +641,12 @@ void main()
     /* pass 7's answer for this block (another block's, or none: no boxes). Bit 4 (the default): the minimap and
      * compass boxes always on, as before the check - in a console test the check missed the minimap in SDR and the
      * minimap was warped */
+    /* phase 2: the exact UI masks for A and B (bit 5, and both slots hold their frames): the HUD rules are skipped */
+    const bool exact = (pc.hud_mask & 32u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u);
+    const uint hm = exact ? (pc.hud_mask & ~(1u | 4u | 16u)) : pc.hud_mask;
     const uint hud = tags.tag[3];
-    const bool always = (pc.hud_mask & 17u) == 17u;
-    const bool fresh = (pc.hud_mask & 1u) != 0u && (hud >> HUD_SHIFT) == (pc.seq & HUD_SEQ);
+    const bool always = (hm & 17u) == 17u;
+    const bool fresh = (hm & 1u) != 0u && (hud >> HUD_SHIFT) == (pc.seq & HUD_SEQ);
     const bool map_up = always || (fresh && (hud & HUD_MAP) != 0u);
     const bool compass_up = always || (fresh && (hud & HUD_COMPASS) != 0u);
     /* an element is up with enough still edges in its box, in both directions (pass 7's votes) */
@@ -643,7 +737,16 @@ void main()
      * paste a shifted copy of it. Such a sample is rejected - the HUD was covering the world there - and the other
      * frame's is used; with both covered, the nearer real frame. The minimap is the panel test above. */
     bool hudBoth = false;
-    if ((pc.hud_mask & 4u) != 0u && length(m) > 2.0)
+    /* phase 2: a sample whose footprint touches its frame's UI is not the world - thrown out; both (or the other not
+     * visible): the nearer real frame */
+    if (exact)
+    {
+        const bool sA = inA && uim_at(pc.seq - 1u, qA), sB = inB && uim_at(pc.seq, qB);
+        visA = visA && !sA;
+        visB = visB && !sB;
+        hudBoth = (sA && sB) || (sA && !visB) || (sB && !visA);
+    }
+    if ((hm & 4u) != 0u && length(m) > 2.0)
     {
         const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qA), osz, compass_up));
         const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qB), osz, compass_up));
@@ -666,7 +769,7 @@ void main()
      * still UI texel (its filtered alpha is above 170 only if one of its four texels is 255) is thrown out. Offline
      * on three calibration sets: 0.1-1 % of the pixels change; on the two with UI nobody listed (a navigation panel,
      * markers) their error falls from 23-27 to 6. The still-edge test below stays for 10-bit buffers (2-bit alpha). */
-    if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0)
+    if (!hdr() && (hm & 1u) != 0u && length(m) > 2.0)
     {
         /* build 28: asked only where the two samples disagree, with texel reads. Build 27 asked where the filtered
          * sample's own alpha was above 170 - and never threw a sample out on the console (copies of the money
@@ -681,7 +784,7 @@ void main()
             hudBoth = hudBoth || (sA && sB) || (sA && !visB) || (sB && !visA);
         }
     }
-    if (hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && inA && inB)
+    if (hdr() && (hm & 1u) != 0u && length(m) > 2.0 && inA && inB)
     {
         const vec3 dq = abs(cA.rgb - cB.rgb);
         if (max(dq.r, max(dq.g, dq.b)) > 12.0)
@@ -732,7 +835,7 @@ void main()
      * 2026-11-29: the old 40..720 x 1720..2150 box showed the juddering scene in a strip around the panel); the blips
      * on its rim stick out of it and get the per-pixel rules above. The compass box (top centre) from
      * capture-20261128-183039 and calib-20261128-182035: its bar is see-through, so it covers the letters and blips. */
-    if ((pc.hud_mask & 1u) != 0u)
+    if ((hm & 1u) != 0u)
     {
         /* always on: the full rectangle, so the icons on the panel's rim stay in it (the panel's own shape cut them
          * in half: the outside half was warped with the world) */
@@ -748,7 +851,7 @@ void main()
          * The scene between the letters is interpolated. Offline on a day and a night pan (330 and 112 px/frame):
          * text, bars, icons and the popup whole, no rectangle. */
         /* build 25: the compass box the same way (a post behind it was cut off at the box's edge) */
-        else if ((compass && compass_up) || ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up, phone_up, notif_up)))
+        else if ((compass && compass_up) || ((hm & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up, phone_up, notif_up)))
         {
             const vec4 n0 = pc.t < 0.5 ? a0 : b0;
             const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
@@ -794,9 +897,18 @@ void main()
     }
     /* build 27: and a pixel that is itself still UI by its alpha keeps the nearer real frame, wherever it is (the
      * minimap and its strip keep their own rules: its map moves under the 255) */
-    if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= 220.0 && b0.a >= 220.0 && du < 64.0 &&
+    if (!hdr() && (hm & 1u) != 0u && length(m) > 2.0 && a0.a >= 220.0 && b0.a >= 220.0 && du < 64.0 &&
         !(map_up && on_minimap(c, 110.0)))
         o = pc.t < 0.5 ? a0 : b0;
+    /* phase 2: the UI itself - the nearer real frame's pixels wherever its mask has UI. Sharp, at the game's own rate,
+     * appearing / leaving at the midpoint; the scene behind see-through UI is that frame's too (~0.1 % of pixels). */
+    if (exact && uim(pc.t < 0.5 ? pc.seq - 1u : pc.seq, p))
+        o = pc.t < 0.5 ? a0 : b0;
+    /* the masks made visible (bit 6, /data/ps5-fg-uimaskdebug): the nearer real frame's UI pixels tinted magenta in the
+     * generated frames - with the masks on or not, whenever both slots hold their frames */
+    if ((pc.hud_mask & 64u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) &&
+        uim(pc.t < 0.5 ? pc.seq - 1u : pc.seq, p))
+        o.rgb = mix(o.rgb, hdr() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6); /* HDR: ~the UI's paper white, not 10000 nits */
     imageStore(outImg, p, bytes(o.rgb, b0.a));
 }
 #endif
@@ -973,5 +1085,47 @@ void main()
     const uint v = save.w[idx];
     if (v != 0u)
         imageStore(outImg, p, vec4(unpackUnorm4x8(v).rgb, imageLoad(outImg, p).a));
+}
+#elif PASS == 10 // ---------------- UI mask: the game's UI layer (frame j+1's, live) -> 1 bit a pixel, slot j+1 ---------
+layout(set = 0, binding = 0) uniform texture2D ui_tex; // the game's UI layer through its own descriptor (mvview's view)
+layout(std430, set = 0, binding = 1) writeonly buffer Masks { uint w[]; } masks;
+layout(std430, set = 0, binding = 2) buffer Tags { uint tag[TAGS]; } tags;
+void main()
+{
+    /* one invocation per 32 pixels of a row: one mask word, no atomics, nothing to clear */
+    const uvec2 g = gl_GlobalInvocationID.xy;
+    if (g.x >= MW || g.y >= OH)
+        return;
+    /* not the 3840x2160 layer (a descriptor that is not the UI's): no mask, and the slot keeps its old tag */
+    const ivec2 sz = textureSize(ui_tex, 0);
+    if (g.x == 0u && g.y == 0u)
+    {
+        tags.tag[19] = (uint(sz.x) << 16) | (uint(sz.y) & 0xffffu); /* diagnostics: what the view is */
+        tags.tag[20] = pc.seq + 1u;                                 /* and that the pass ran on the GPU */
+    }
+    if (sz != ivec2(int(OW), int(OH)))
+        return;
+    uint bits = 0u, opaque = 0u;
+    for (uint i = 0u; i < 32u; ++i)
+    {
+        const float a = texelFetch(ui_tex, ivec2(int(g.x * 32u + i), int(g.y)), 0).a;
+        if (a > 0.5 / 255.0)
+            bits |= 1u << i;
+        if (a >= 250.0 / 255.0)
+            opaque |= 1u << i;
+    }
+    const uint slot = slot_of(pc.seq + 1u);
+    masks.w[slot * 2u * MN + g.y * MW + g.x] = bits;
+    masks.w[(slot * 2u + 1u) * MN + g.y * MW + g.x] = opaque;
+    /* the self-check's grid points in this 32-px run (at most one: they are 60 px apart): the layer's colour there */
+    if (g.y >= 16u && (g.y - 16u) % 33u == 0u && (g.y - 16u) / 33u < 64u)
+    {
+        const uint x0 = g.x * 32u, c = x0 >= 30u ? (x0 - 30u + 59u) / 60u : 0u, cx = 30u + 60u * c;
+        if (c < 64u && cx < x0 + 32u)
+            masks.w[SAMP_OFF + slot * 4096u + ((g.y - 16u) / 33u) * 64u + c] =
+                packUnorm4x8(texelFetch(ui_tex, ivec2(int(cx), int(g.y)), 0));
+    }
+    if (g.x == 0u && g.y == 0u)
+        tags.tag[UIM_TAG + slot] = pc.seq + 1u;
 }
 #endif

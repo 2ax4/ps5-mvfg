@@ -20,6 +20,14 @@ void main()
     const uvec2 o = gl_GlobalInvocationID.xy;
     if (o.x >= OUT_W || o.y >= OUT_H)
         return;
+    /* the UI-layer capture (/data/ps5-ui-capture, mvview.inc): the module installs the game's UI layer (3840x2160 RGBA8,
+     * premultiplied alpha - the composite blends it ONE, ONE_MINUS_SRC_ALPHA) on the colour view; every 3rd texel of it,
+     * as is (r, g, b, a in 0..1), at the same 1280x720 grid. Told apart by its size: the colour input is 2560x1440. */
+    if (textureSize(colour_tex, 0) == ivec2(3840, 2160))
+    {
+        outb.px[o.y * OUT_W + o.x] = texelFetch(colour_tex, ivec2(o * 3u), 0);
+        return;
+    }
     const ivec2 s = ivec2(o * 2u);
     const vec2 mv = texelFetch(motion_tex, s, 0).xy;
     const float d = texelFetch(depth_tex, s, 0).x;

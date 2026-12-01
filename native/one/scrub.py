@@ -15,7 +15,8 @@ if sys.argv[1] == "--check":
 src, dst, user = sys.argv[1], sys.argv[2], sys.argv[3].encode()
 data = open(src, "rb").read()
 total = 0
-for prefix in (b"/home/", b"/Users/"):
+# root's home is /root/ (a WSL or container build), not /home/root/
+for prefix in (b"/home/", b"/Users/") + ((b"/",) if user == b"root" else ()):
     old, new = prefix + user + b"/", prefix + b"x" * len(user) + b"/"
     n = data.count(old)
     if n:
