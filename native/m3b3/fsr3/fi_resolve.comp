@@ -81,6 +81,52 @@ vec4 encode_px(vec3 c, float a)
 }
 #endif
 
+vec4 fetch_col(sampler2D s, ivec2 p, ivec2 hi)
+{
+    return decode_px(texelFetch(s, clamp(p, ivec2(0), hi), 0));
+}
+
+// Unlisted static UI detector for 10-bit HDR (matches mvfg.comp still_edge):
+// true when q and nearby 4/12 px taps are unchanged between A and B and form a crisp edge.
+bool still_edge(ivec2 q, ivec2 hi)
+{
+    q = clamp(q, ivec2(0), hi);
+    vec3 b0 = fetch_col(frameB, q, hi).rgb;
+    if (max3(abs(fetch_col(frameA, q, hi).rgb - b0)) >= 4.0)
+        return false;
+    vec3 lo = b0, hiC = b0;
+    for (int k = 0; k < 8; ++k)
+    {
+        int rad = k < 4 ? 4 : 12;
+        ivec2 p = q + ivec2((k & 3) == 0 ? rad : ((k & 3) == 1 ? -rad : 0),
+                            (k & 3) == 2 ? rad : ((k & 3) == 3 ? -rad : 0));
+        vec3 b = fetch_col(frameB, p, hi).rgb;
+        if (max3(abs(fetch_col(frameA, p, hi).rgb - b)) < 4.0)
+        {
+            lo = min(lo, b);
+            hiC = max(hiC, b);
+        }
+    }
+    return max3(hiC - lo) > 40.0;
+}
+
+// Unlisted static UI detector for 8-bit SDR (matches mvfg.comp ui_at): alpha >= 220 in both frames.
+bool ui_px(sampler2D own, sampler2D other, ivec2 q, ivec2 hi)
+{
+    vec4 a = fetch_col(own, q, hi);
+    if (a.a < 220.0)
+        return false;
+    vec4 b = fetch_col(other, q, hi);
+    return b.a >= 220.0 && max3(abs(a.rgb - b.rgb)) < 64.0;
+}
+
+bool ui_at(sampler2D own, sampler2D other, vec2 q, ivec2 hi)
+{
+    ivec2 i = ivec2(floor(q - 0.5));
+    return ui_px(own, other, i, hi) || ui_px(own, other, i + ivec2(1, 0), hi) ||
+           ui_px(own, other, i + ivec2(0, 1), hi) || ui_px(own, other, i + ivec2(1, 1), hi);
+}
+
 bool on_minimap(vec2 q, float grow)
 {
     return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 30.5 + grow;
@@ -137,15 +183,18 @@ void main()
     vec2 c = vec2(o) + 0.5;
     float t = pc.t;
 
+    const uint HUD_SHIFT = 5u;
+    const uint HUD_SEQ = 0x07ffffffu;
     uint hudBits = tags.tag[3];
     bool hudOn = (pc.flags & 4u) != 0u;
     bool hudExtra = (pc.flags & 32u) != 0u;
     bool hudAlways = (pc.flags & 64u) != 0u;
-    bool map_up     = hudOn && (hudAlways || (hudBits & 1u) != 0u);
-    bool compass_up = hudOn && (hudAlways || (hudBits & 2u) != 0u);
-    bool money_up   = hudOn && hudExtra && (hudBits & 4u) != 0u;
-    bool bars_up    = hudOn && hudExtra && (hudBits & 8u) != 0u;
-    bool popup_up   = hudOn && hudExtra && (hudBits & 16u) != 0u;
+    bool hudFresh = hudOn && ((hudBits >> HUD_SHIFT) == (pc.seq & HUD_SEQ));
+    bool map_up     = hudOn && (hudAlways || (hudFresh && (hudBits & 1u) != 0u));
+    bool compass_up = hudOn && (hudAlways || (hudFresh && (hudBits & 2u) != 0u));
+    bool money_up   = hudFresh && hudExtra && tags.tag[4] >= 6u && tags.tag[5] >= 3u;
+    bool bars_up    = hudFresh && hudExtra && tags.tag[6] >= 6u && tags.tag[7] >= 3u;
+    bool popup_up   = hudFresh && hudExtra && tags.tag[8] >= 6u && tags.tag[9] >= 3u;
 
     if (map_up && (hudAlways ? (o.x >= 40 && o.x < 720 && o.y >= 1720 && o.y < 2150) : on_minimap(c, 0.0)))
     {
@@ -173,24 +222,62 @@ void main()
     float zP = to_view_z(gv.z);
     bool hole = keys.k[pc.dir * RN + uint(r.y) * RW + uint(r.x)] == 0u;
 
+    uint prev = pc.seq - 1u;
+    bool hasPrevDepth = (tPrv & ~CUT) == prev;
+    uint prevBase = slot_of(prev) * RN;
+    uint currBase = slot_of(pc.seq) * RN;
+    uint rIdx = uint(r.y) * RW + uint(r.x);
+
+    // Bottom/side screen-exit hole recovery (e.g. fast-scrolling road exiting the bottom edge while
+    // driving): the 9-level hole-fill pyramid picks the FARTHEST cell, which near the bottom edge
+    // grabs the car body (z ~ 4.5 m) or far road above the bottom strip instead of the closer road
+    // at o (z ~ 2-3 m), causing visA to match and stamp the silver car bumper onto the bottom edge.
+    // When both frames show the same continuous near surface at o while the pyramid guessed farther,
+    // use Frame B's exact un-splatted MV & depth right at o.
+    uvec2 snapA0 = hasPrevDepth ? snap.px[prevBase + rIdx] : uvec2(0u);
+    if (hole)
+    {
+        uvec2 snapB0 = snap.px[currBase + rIdx];
+        float zB0 = to_view_z(uintBitsToFloat(snapB0.y));
+        float zA0 = hasPrevDepth ? to_view_z(uintBitsToFloat(snapA0.y)) : zB0;
+        bool sameNear = (zB0 < 12.0) &&
+                        (zA0 > zB0 * 0.85 - 0.10 && zA0 < zB0 * 1.18 + 0.15);
+        if (sameNear && zP > max(zA0, zB0) * 1.12 + 0.15)
+        {
+            mGame = unpackHalf2x16(snapB0.x) * S;
+            m2 = dot(mGame, mGame);
+            zP = 0.5 * (zA0 + zB0);
+        }
+    }
+
     vec2 qA = c + t * mGame;
     vec2 qB = c - (1.0 - t) * mGame;
     bool inA = (qA.x >= 0.0 && qA.y >= 0.0 && qA.x < fsz.x && qA.y < fsz.y);
     bool inB = (qB.x >= 0.0 && qB.y >= 0.0 && qB.x < fsz.x && qB.y < fsz.y);
 
     bool visA = inA;
-    uint prev = pc.seq - 1u;
-    bool hasPrevDepth = (tPrv & ~CUT) == prev;
-    uint prevBase = slot_of(prev) * RN;
-    uint currBase = slot_of(pc.seq) * RN;
 
     if (visA && hasPrevDepth)
     {
         ivec2 hiR = ivec2(int(RW) - 1, int(RH) - 1);
         ivec2 ra = clamp(ivec2(qA / S), ivec2(0), hiR);
-        float dA = uintBitsToFloat(snap.px[prevBase + uint(ra.y) * RW + uint(ra.x)].y);
+        uvec2 sA = snap.px[prevBase + uint(ra.y) * RW + uint(ra.x)];
+        float dA = uintBitsToFloat(sA.y);
         float zA = to_view_z(dA);
-        visA = (zA > zP * 0.97 - 0.05) && (zA < zP * 1.30 + 1.0);
+        // Tight lower bound rejects foreground occluders (car bumper/poles); slightly wider upper
+        // bound (+1.4 m) keeps fast-approaching close road near the bottom edge visible while driving.
+        visA = (zA > zP * 0.97 - 0.05) && (zA < zP * 1.35 + 1.4);
+        // Free velocity-consistency check (mA is in the same uvec2 we already loaded for dA):
+        // when o was already moving fast in Frame A (steady driving, not a 1-frame camera flick
+        // from standstill) and qA lands on a stationary-on-screen object (the silver car body,
+        // mA ~ 0), reject qA even if the car bumper happens to match road depth.
+        if (visA && m2 > 64.0)
+        {
+            vec2 mA0 = unpackHalf2x16(snapA0.x) * S;
+            vec2 mA  = unpackHalf2x16(sA.x) * S;
+            if (dot(mA0, mGame) > 0.25 * m2 && dot(mA, mGame) < 0.20 * m2)
+                visA = false;
+        }
         if (visA)
         {
             float dn = max(dA,
@@ -198,6 +285,12 @@ void main()
                         uintBitsToFloat(snap.px[prevBase + uint(ra.y) * RW + uint(max(ra.x - 1, 0))].y)),
                     max(uintBitsToFloat(snap.px[prevBase + uint(min(ra.y + 1, hiR.y)) * RW + uint(ra.x)].y),
                         uintBitsToFloat(snap.px[prevBase + uint(max(ra.y - 1, 0)) * RW + uint(ra.x)].y))));
+            // 2-texel diagonal ring catches wider 3-px 4K TAA/upscaler foreground fringes over background.
+            dn = max(dn,
+                max(max(uintBitsToFloat(snap.px[prevBase + uint(min(ra.y + 2, hiR.y)) * RW + uint(min(ra.x + 2, hiR.x))].y),
+                        uintBitsToFloat(snap.px[prevBase + uint(min(ra.y + 2, hiR.y)) * RW + uint(max(ra.x - 2, 0))].y)),
+                    max(uintBitsToFloat(snap.px[prevBase + uint(max(ra.y - 2, 0)) * RW + uint(min(ra.x + 2, hiR.x))].y),
+                        uintBitsToFloat(snap.px[prevBase + uint(max(ra.y - 2, 0)) * RW + uint(max(ra.x - 2, 0))].y))));
             visA = to_view_z(dn) > zP * 0.90 - 0.05;
         }
     }
@@ -223,15 +316,49 @@ void main()
     vec3 cB = sample_col(frameB, qB, invFsz, hiPx).rgb;
     float dw = max3(abs(cA - cB));
     vec3 u0 = mix(pxA0.rgb, pxB0.rgb, t);
+    vec3 near0 = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+    vec3 holdCol = (du < 10.0) ? u0 : near0;
+
+    // Unlisted UI source rejection (prompts, wanted stars, markers, bottom-right HUD):
+    // gated on dw > 12 (or off-screen) so normal matched world pixels pay zero extra fetches.
+    if (hudOn && m2 > 4.0 && !hudBoth)
+    {
+        if (!is_10bit() && (dw > 12.0 || !inA || !inB))
+        {
+            bool sA = inA && ui_at(frameA, frameB, qA, hiPx);
+            bool sB = inB && ui_at(frameB, frameA, qB, hiPx);
+            if (sA || sB)
+            {
+                if (sA) visA = false;
+                if (sB) visB = false;
+                hudBoth = (sA && sB) || (sA && !visB) || (sB && !visA);
+            }
+        }
+        else if (is_10bit() && inA && inB && dw > 12.0)
+        {
+            bool eA = still_edge(ivec2(qA), hiPx);
+            bool eB = still_edge(ivec2(qB), hiPx);
+            if (eA || eB)
+            {
+                if (eA) visA = false;
+                if (eB) visB = false;
+                hudBoth = (eA && eB) || (eA && !visB) || (eB && !visA);
+            }
+        }
+    }
+
+    float blendThr = is_10bit() ? 14.0 : 18.0;
+    float snapThr  = is_10bit() ? 22.0 : 30.0;
+    float ofMaxDiff = is_10bit() ? 9.0 : 12.0;
 
     vec3 outRgb;
     if (hudBoth || (panelA && panelB))
     {
-        outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        outRgb = near0;
     }
     else if (visA && visB)
     {
-        if (dw <= 18.0)
+        if (dw <= blendThr)
         {
             outRgb = mix(cA, cB, t);
         }
@@ -239,18 +366,18 @@ void main()
         {
             // Screen-stationary lighting/shadow/overlay over moving world surface (e.g. car cast
             // shadow on fast-scrolling road): prefer the warped sample consistent with u0 (keeps
-            // road texture moving smoothly without flashing across the shadow edge), else hold u0.
+            // road texture moving smoothly without flashing across the shadow edge), else holdCol.
             float dAu = max3(abs(cA - u0));
             float dBu = max3(abs(cB - u0));
             if (min(dAu, dBu) < max(du * 1.5, 16.0))
                 outRgb = (dAu < dBu) ? cA : cB;
             else
-                outRgb = u0;
+                outRgb = holdCol;
         }
         else
         {
             bool usedOF = false;
-            if ((pc.flags & 256u) == 0u && dw > 28.0 && zP > 10.0)
+            if ((pc.flags & 256u) == 0u && dw > snapThr && zP > 10.0)
             {
                 vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
                 if (dot(mOF, mOF) > 1.0 && length(mOF - mGame) > 3.0)
@@ -262,14 +389,18 @@ void main()
                     {
                         float zAof = hasPrevDepth ? to_view_z(snap_depth(prevBase, qAof)) : zP;
                         float zBof = to_view_z(snap_depth(currBase, qBof));
-                        if (zAof > zP * 0.75 - 0.5 && zAof < zP * 1.35 + 1.0 &&
-                            zBof > zP * 0.75 - 0.5 && zBof < zP * 1.35 + 1.0 &&
-                            !(map_up && (on_minimap(qAof, 2.0) || on_minimap(qBof, 2.0))))
+                        bool ofHud = (map_up && (on_minimap(qAof, 2.0) || on_minimap(qBof, 2.0))) ||
+                                     (hudOn && (on_compass(ivec2(qAof), compass_up) || on_compass(ivec2(qBof), compass_up) ||
+                                                in_up_box(ivec2(qAof), money_up, bars_up, popup_up) ||
+                                                in_up_box(ivec2(qBof), money_up, bars_up, popup_up)));
+                        if (!ofHud &&
+                            zAof > zP * 0.85 - 0.5 && zAof < zP * 1.20 + 1.0 &&
+                            zBof > zP * 0.85 - 0.5 && zBof < zP * 1.20 + 1.0)
                         {
                             vec3 cAof = sample_col(frameA, qAof, invFsz, hiPx).rgb;
                             vec3 cBof = sample_col(frameB, qBof, invFsz, hiPx).rgb;
                             float ofDiff = max3(abs(cAof - cBof));
-                            if (ofDiff < 14.0 && ofDiff < dw * 0.35)
+                            if (ofDiff < ofMaxDiff && ofDiff < dw * 0.30)
                             {
                                 outRgb = mix(cAof, cBof, t);
                                 usedOF = true;
@@ -280,7 +411,7 @@ void main()
             }
             if (!usedOF)
             {
-                if (dw > 32.0)
+                if (dw > snapThr)
                     outRgb = (t < 0.5) ? cA : cB;
                 else
                     outRgb = mix(cA, cB, t);
@@ -289,11 +420,15 @@ void main()
     }
     else if (visA)
     {
+        // Under-car shadow / silver-smear guard on continuous road (including bottom-edge exit strip
+        // where qA looks upward into the car's dark cast shadow): when cA jumps sharply away from both
+        // pxA0 and pxB0 on the same surface, hold cleanly via holdCol (near0 when textured, u0 only
+        // when uniform dark shadow -> zero 50/50 double-exposure).
         float dAu = max3(abs(cA - u0));
-        if ((inB || (o.y > int(pc.h) - 240 && zP < 12.0)) &&
-            m2 > 16.0 && du < 24.0 && dAu > 18.0 && du < 0.45 * dAu &&
+        if ((inB || (o.y > int(pc.h) - 360 && zP < 12.0)) &&
+            m2 > 16.0 && du < 24.0 && dAu > 22.0 && du < 0.40 * dAu &&
             same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth))
-            outRgb = u0;
+            outRgb = holdCol;
         else
             outRgb = cA;
     }
@@ -305,44 +440,61 @@ void main()
         float dBu = max3(abs(cB - u0));
         if (inA && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu &&
             same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth))
-            outRgb = u0;
+            outRgb = holdCol;
         else
             outRgb = cB;
     }
     else
     {
+        // Neither visA nor visB is valid. If inB is valid with matching depth (and not shadow),
+        // use cB; if !inB (e.g. bottom edge while driving where qA already failed depth/occluder
+        // check against the car's rear bumper), NEVER paste rejected cA or a 50/50 blend — snap
+        // cleanly to near0 (or u0 only for uniform dark shadows).
         if (inB)
         {
             float zB = to_view_z(snap_depth(currBase, qB));
             float dBu = max3(abs(cB - u0));
             bool shadowHold = inA && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu &&
                               same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth);
-            outRgb = (!shadowHold && zB > zP * 0.90 - 0.1) ? cB : u0;
-        }
-        else if (inA)
-        {
-            float dAu = max3(abs(cA - u0));
-            bool shadowHold = m2 > 16.0 && du < 24.0 && dAu > 18.0 && du < 0.45 * dAu &&
-                              same_surface_at_o(prevBase, currBase, c, zP, hasPrevDepth);
-            outRgb = shadowHold ? u0 : cA;
+            outRgb = (!shadowHold && zB > zP * 0.90 - 0.1) ? cB : holdCol;
         }
         else
         {
-            outRgb = u0;
+            outRgb = holdCol;
         }
     }
 
     if (hudOn)
     {
-        if ((on_compass(o, compass_up) || in_up_box(o, money_up, bars_up, popup_up)) && (du < 3.0 || dw > 36.0))
-            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
-        else if (map_up && on_minimap(c, 34.0) && dw > 36.0)
-            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
-        else if (map_up && on_minimap(c, 110.0) && dw > 40.0)
-            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        if (on_compass(o, compass_up) || in_up_box(o, money_up, bars_up, popup_up))
+        {
+            vec3 other0 = (t < 0.5) ? sample_col(frameB, c - mGame, invFsz, hiPx).rgb
+                                    : sample_col(frameA, c + mGame, invFsz, hiPx).rgb;
+            bool hudpx = (du < 3.0) || (dw > 36.0) || (max3(abs(near0 - other0)) > 36.0);
+            for (int k = 0; k < 4 && !hudpx; k++)
+            {
+                ivec2 q = o + ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0));
+                hudpx = max3(abs(fetch_col(frameA, q, hiPx).rgb - fetch_col(frameB, q, hiPx).rgb)) < 3.0;
+            }
+            if (hudpx)
+                outRgb = near0;
+        }
+        else if (map_up && on_minimap(c, 34.0))
+        {
+            vec3 other0 = (t < 0.5) ? sample_col(frameB, c - mGame, invFsz, hiPx).rgb
+                                    : sample_col(frameA, c + mGame, invFsz, hiPx).rgb;
+            if (dw > 36.0 || max3(abs(near0 - other0)) > 36.0)
+                outRgb = near0;
+        }
+        else if (map_up && on_minimap(c, 110.0) && dw > 36.0)
+        {
+            outRgb = near0;
+        }
         else if (!is_10bit() && m2 > 4.0 && pxA0.a >= 220.0 && pxB0.a >= 220.0 && du < 64.0 &&
                  !(map_up && on_minimap(c, 110.0)))
-            outRgb = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        {
+            outRgb = near0;
+        }
     }
 
     imageStore(outImg, o, encode_px(outRgb, pxB0.a));
