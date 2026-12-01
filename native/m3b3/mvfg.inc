@@ -694,15 +694,32 @@ static void mvfg_poll(void)
         const int q = sceKernelQueryMemoryProtection
                           ? sceKernelQueryMemoryProtection((void *)(uintptr_t)base, &start, &end, &prot)
                           : -1;
-        const bool mapped = q == 0 && (uint64_t)(uintptr_t)start <= base &&
-                            base + (uint64_t)FG_OW * FG_OH * 4ull <= (uint64_t)(uintptr_t)end;
+        /* 2026-12-02 (PS5 Pro 13.60): the layer spans more than one mapping there - the one holding its start ended at
+         * 0xfbddf90000, 15 MiB short of its end ("NOT mapped", no mask pass). Follow the mappings while each one starts
+         * where the last ended; any gap (or a failed query) and the layer counts as not mapped. */
+        const uint64_t need_end = base + (uint64_t)FG_OW * FG_OH * 4ull;
+        bool mapped = q == 0 && (uint64_t)(uintptr_t)start <= base;
+        uint64_t covered = mapped ? (uint64_t)(uintptr_t)end : 0;
+        int spans = mapped ? 1 : 0;
+        while (mapped && covered < need_end && spans < 16)
+        {
+            void *s2 = nullptr, *e2 = nullptr;
+            uint32_t p2 = 0;
+            const int q2 = sceKernelQueryMemoryProtection((void *)(uintptr_t)covered, &s2, &e2, &p2);
+            if (q2 != 0 || (uint64_t)(uintptr_t)s2 != covered || (uint64_t)(uintptr_t)e2 <= covered)
+                mapped = false;
+            else
+                covered = (uint64_t)(uintptr_t)e2, spans++;
+        }
+        mapped = mapped && covered >= need_end;
         static bool logged = false;
         if (want != g_fg_uimask_want || mapped != g_fg_ui_mapped || !logged)
         {
-            flog("/data/ps5-worker.txt", "live: exact UI masks %s; UI layer %#llx %s (rc %d, %#llx .. %#llx prot %#x)\n",
+            flog("/data/ps5-worker.txt",
+                 "live: exact UI masks %s; UI layer %#llx %s (rc %d, %#llx .. %#llx prot %#x; %d mapping(s) to %#llx)\n",
                  want ? "wanted" : "OFF (/data/ps5-fg-nouimask)", (unsigned long long)base,
                  mapped ? "mapped" : "NOT mapped - no mask pass", q, (unsigned long long)(uintptr_t)start,
-                 (unsigned long long)(uintptr_t)end, prot);
+                 (unsigned long long)(uintptr_t)end, prot, spans, (unsigned long long)covered);
             logged = true;
         }
         g_fg_uimask_want = want;
