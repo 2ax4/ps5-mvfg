@@ -80,6 +80,14 @@ static volatile bool g_hide_gens = false;
  * /data/ps5-cap-NN-<seq>-<kind>.raw, with /data/ps5-framegen-logs/ps5-cap-index.txt; native/tools/detile_frames.py turns them
  * into PNGs. Once per appearance of the flag (remove it and make it again for another capture). */
 #define CAPTURE_FRAMES 3
+/* 2026-12-01: the capture is staged. Written straight to /data from the present thread, each image stalled the loop
+ * for about a second, the blocks after the first came out real-only, and a set (real j-1, the two generated frames,
+ * real j) was rarely complete. Now the four images are copied into the calibration capture's frame buffers
+ * (mvcalib.inc: allocated once, on the first capture) as they are shown, and written only when the set is complete.
+ * CAPTURE_TRIES: blocks to wait for a block with two generated frames after a real one before giving up. */
+#define CAPTURE_TRIES 200
+static int g_cap_have = 0;        /* images of the set so far: 1 = real j-1, 2/3 = + gen 1/2, 4 = complete */
+static uint64_t g_cap_seq0 = 0;   /* j-1 */
 static volatile int g_capture_left = 0;
 static bool g_capture_flag_seen = false;
 static uint64_t g_capture_index = 0;
@@ -343,8 +351,12 @@ static void poll_live_switches(void)
             int fd = open("/data/ps5-framegen-logs/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
-            __atomic_store_n(&g_capture_left, CAPTURE_FRAMES, __ATOMIC_RELEASE);
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture armed (%d frames)\n", CAPTURE_FRAMES);
+            if (!g_cal_alloc_tried)
+                g_cal_alloc_ok = cal_alloc(); /* the staging buffers */
+            g_cap_have = 0;
+            __atomic_store_n(&g_capture_left, g_cal_alloc_ok ? CAPTURE_TRIES : 0, __ATOMIC_RELEASE);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", g_cal_alloc_ok ? "live: capture armed (one set of 4 images, staged)\n"
+                                                                  : "live: capture NOT armed (no staging buffers)\n");
         }
         g_capture_flag_seen = cap;
     }
@@ -696,8 +708,12 @@ static void present_now(const present_job &j)
         }
         else
             g_last_rc = -1;
-        if (capture) /* after show(): its copy flushed the output's CPU cache lines, so these bytes are fresh */
-            capture_image(out, j.seq, g == 0 ? "gen1of3" : "gen2of3", j.gens, j.target);
+        /* after show(): its copy flushed the output's CPU cache lines, so these bytes are fresh */
+        if (capture && j.gens == 2 && g_cap_have == 1 + (int)g && j.seq == g_cap_seq0 + 1)
+        {
+            memcpy(g_cal_frame[1 + g], out, (size_t)g_buf_bytes);
+            g_cap_have = 2 + (int)g;
+        }
     }
     g_gen_made[shown < 3 ? shown : 2]++;
     if (shown)
@@ -710,7 +726,24 @@ static void present_now(const present_job &j)
         int32_t rc = 0;
         (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         if (capture)
-            capture_image(j.real, j.seq, "real", j.gens, j.target);
+        {
+            if (g_cap_have == 3 && j.seq == g_cap_seq0 + 1)
+            {
+                memcpy(g_cal_frame[3], j.real, (size_t)g_buf_bytes);
+                g_cap_have = 4;
+            }
+            /* this real frame may be the j-1 of the next block - only out of a block that had its two generated
+             * frames itself: the block after a real-only one shows its real frame three times (seen in two captured
+             * sets: both generated frames equal to real j), which says nothing about the picture in normal running */
+            else if (j.gens == 2 && shown == 2)
+            {
+                memcpy(g_cal_frame[0], j.real, (size_t)g_buf_bytes);
+                g_cap_seq0 = j.seq;
+                g_cap_have = 1;
+            }
+            else
+                g_cap_have = 0;
+        }
         g_last_real_rc = rc;
         g_real_flips++;
         if (rc != 0)
@@ -725,8 +758,22 @@ static void present_now(const present_job &j)
     g_present_last_ns = TSC_NS(t0, tsc());
     g_copyout_ns += g_present_last_ns;
     g_present_jobs++;
-    if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
+    if (capture && g_cap_have == 4)
+    {
+        /* the set is complete: now the slow part, with nothing left to disturb */
+        capture_image(g_cal_frame[0], g_cap_seq0, "real", 0, j.target);
+        capture_image(g_cal_frame[1], j.seq, "gen1of3", j.gens, j.target);
+        capture_image(g_cal_frame[2], j.seq, "gen2of3", j.gens, j.target);
+        capture_image(g_cal_frame[3], j.seq, "real", j.gens, j.target);
+        g_cap_have = 0;
+        __atomic_store_n(&g_capture_left, 0, __ATOMIC_RELEASE);
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture done (%llu images)\n", (unsigned long long)g_capture_index);
+    }
+    else if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
+    {
+        g_cap_have = 0;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture gave up (no block with two generated frames in %d)\n", CAPTURE_TRIES);
+    }
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
 }
 

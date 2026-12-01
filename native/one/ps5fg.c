@@ -284,6 +284,7 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 #include "locks.inc" /* the lock files, with the owner's start time (shared with the auto-launcher) */
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
+#include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or once) */
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif
@@ -507,7 +508,7 @@ static int switch_is_normal(const char *sw) {
                                        "nohudmask", "lsfg-hdr", "stats", "nosuspend", "patches", "loader.txt",
                                        "auto.txt", "auto.pid", "autoarm", "armed.pid", "events.txt", "sensors.txt",
                                        "m2inj.txt"};
-    static const char *const START[] = {"flow", "patch-", "xml-"};
+    static const char *const START[] = {"flow", "patch-", "xml-", "profile-"};
     for (size_t i = 0; i < sizeof(SAME) / sizeof(SAME[0]); i++)
         if (!strcmp(sw, SAME[i]))
             return 1;
@@ -546,6 +547,10 @@ int main(void) {
     (void)unlink(LOG_PATH);
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
+    {
+        int64_t mib = 0;
+        fg_profiles(gp_model(&mib), kernel_get_fw_version()); /* before the switches are read and reported */
+    }
     report_switches();
 #if ONE_TESTER
     if (!tester_dll_ok()) {
