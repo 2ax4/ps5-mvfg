@@ -487,12 +487,12 @@ static void poll_live_switches(void)
 #if G6_MVVIEW
     mvview_poll();
 #endif
+#if G6_FSR3
+    fsr3_poll(); /* first: mvfg_poll follows its answer in the same poll (FSR3 off -> MOTION at once, never LSFG between) */
+#endif
 #if G6_MVFG
     mvfg_poll();
     post_rcas_poll();
-#endif
-#if G6_FSR3
-    fsr3_poll();
 #endif
     padhook_poll();
 }

@@ -29,4 +29,5 @@ check FSR3 fsr3_spv.h fsr3/gen_fsr3_spv_h.sh \
     fsr3/fi_of_clear.comp fsr3/fi_of_scatter.comp fsr3/fi_of_resolve.comp \
     fsr3/fi_mv_prep.comp fsr3/fi_mv_scatter_keys.comp fsr3/fi_mv_scatter_write.comp \
     fsr3/fi_mv_down4.comp fsr3/fi_resolve.comp
+check POST post_spv.h gen_post_spv_h.sh post_rcas.comp
 exit $fail

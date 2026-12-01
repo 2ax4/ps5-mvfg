@@ -201,6 +201,47 @@ extern "C" void lsfg_heap_stats(int *tries, int *chunks, int32_t *alloc_rc, int3
     heap_unlock();
 }
 
+/* 2026-12-01: when the kernel gives this heap no 64 MiB chunk (13.00 under the backport shim: "kernel chunk tries N,
+ * chunks held 0"), every driver shader compile asked for its 32 MiB stack in vain and ran on the calling thread's own
+ * stack (ps5vk_pipeline.c's last fallback, whose handler catches no stack overflow). Deep enough for LSFG's and
+ * MOTION's shaders; FSR3's largest resolve took the game down inside the compiler. module_start probes for a kernel
+ * chunk before it hands the device-memory pool to the driver, and on a no gives the heap the pool's last 64 MiB
+ * (CPU-cached type 12, CPU read/write) - the compile stacks then come from here, freed and reused per compile. */
+extern "C" bool lsfg_heap_probe(void)
+{
+    heap_lock();
+    bool ok = g_nchunks > 0;
+    if (!ok && g_nchunks < LSFG_MAX_CHUNKS) {
+        int64_t phys = -1;
+        g_kernel_tries++;
+        g_kernel_alloc_rc = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), LSFG_CHUNK, LSFG_PAGE,
+                                                          LSFG_DIRECT_TYPE, &phys);
+        void *addr = nullptr;
+        if (g_kernel_alloc_rc == 0)
+            g_kernel_map_rc = sceKernelMapDirectMemory(&addr, LSFG_CHUNK, LSFG_DIRECT_PROT, 0, phys, LSFG_PAGE);
+        if (g_kernel_alloc_rc == 0 && g_kernel_map_rc == 0 && addr) {
+            chunk *ch = &g_chunks[g_nchunks++];
+            ch->base = (uint8_t *)addr;
+            ch->size = LSFG_CHUNK;
+            ch->used = 0;
+            ok = true;
+        }
+    }
+    heap_unlock();
+    return ok;
+}
+extern "C" void lsfg_heap_add_chunk(void *base, size_t size)
+{
+    heap_lock();
+    if (base && size && g_nchunks < LSFG_MAX_CHUNKS) {
+        chunk *ch = &g_chunks[g_nchunks++];
+        ch->base = (uint8_t *)base;
+        ch->size = size;
+        ch->used = 0;
+    }
+    heap_unlock();
+}
+
 /* free a direct block for reuse; false = not ours (a system-heap pointer) */
 static bool direct_free(void *p)
 {

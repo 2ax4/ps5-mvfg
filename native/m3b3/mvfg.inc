@@ -466,6 +466,9 @@ static void mvfg_check_reg_format(void)
     mvfg_log_reg(block ? "format changed" : "format matches");
 }
 
+#if G6_FSR3
+static bool fsr3_active(void); /* fsr3.inc (included after this file): FSR3 selected and running */
+#endif
 static void mvfg_poll(void)
 {
     struct stat st;
@@ -551,7 +554,9 @@ static void mvfg_poll(void)
      * MOTION, which is now the default anyway. */
     const bool mvfg_flag = stat("/data/ps5-fg-lsfg", &st) != 0;
 #if G6_FSR3
-    const bool fsr3_flag = stat("/data/ps5-fg-fsr3", &st) == 0;
+    /* MOTION is off only while FSR3 actually runs: selected but not built (yet), or failed to build, MOTION stays on -
+     * falling through to LSFG instead brought back its green frames in HDR (fsr3.inc polls first, fsr3_active) */
+    const bool fsr3_on = fsr3_active();
 #endif
     const bool lsfg_hdr = stat("/data/ps5-fg-lsfg-hdr", &st) == 0; /* opt-in */
     if (lsfg_hdr != g_fg_lsfg_hdr)
@@ -562,7 +567,7 @@ static void mvfg_poll(void)
                       : "off (HDR selects mvfg by itself)");
     }
 #if G6_FSR3
-    const bool want = !fsr3_flag && g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
+    const bool want = !fsr3_on && g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
 #else
     const bool want = g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
 #endif
@@ -591,8 +596,8 @@ static void mvfg_poll(void)
         g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
 #if G6_FSR3
     flog("/data/ps5-worker.txt", "live: %s\n",
-         want        ? "MOTION-VECTOR frame generation (mvfg)"
-         : fsr3_flag ? "mvfg off (FSR3 selected)"
+         want      ? "MOTION-VECTOR frame generation (mvfg)"
+         : fsr3_on ? "mvfg off (FSR3 on)"
                      : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #else
     flog("/data/ps5-worker.txt", "live: %s\n",

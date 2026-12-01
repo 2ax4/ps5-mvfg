@@ -237,6 +237,10 @@ static bool g_loop_ready = false;
 /* the frame worker's stack ((b3) in module_start): static, page aligned, in the module's own image */
 alignas(0x4000) static uint8_t g_worker_stack[8u * 1024u * 1024u];
 extern "C" void lsfg_heap_stats(int *tries, int *chunks, int32_t *alloc_rc, int32_t *map_rc, int *records);
+extern "C" bool lsfg_heap_probe(void);                        /* heap.cpp: one kernel chunk now, or false */
+extern "C" void lsfg_heap_add_chunk(void *base, size_t size); /* heap.cpp: a chunk the module hands over */
+#define HEAP_FROM_POOL (64ull << 20) /* the pool's last 64 MiB for the heap, when the kernel gives it no chunk */
+static uint64_t g_heap_from_pool = 0;
 static volatile bool g_stopped = false;
 /* an error stop (device lost, AGC refused, a flip failed): the toggle never re-arms after one */
 static volatile bool g_fatal = false;
@@ -1502,7 +1506,19 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * allocates device memory. Our injected thread can't map much direct memory late (EAGAIN); the
      * driver bump-allocates from this pool instead. (ps5vk_ps5_set_pool declared at file scope.) */
     if (sh && sh->pool_base && sh->pool_bytes)
-        ps5vk_ps5_set_pool((void *)(uintptr_t)sh->pool_base, sh->pool_bytes);
+    {
+        /* 2026-12-01: no 64 MiB kernel chunk for the heap (13.00 under the backport shim) -> the pool's last 64 MiB
+         * become the heap's, before the driver gets the pool: the driver's 32 MiB shader-compiler stacks come from
+         * there instead of the calling thread's stack (heap.cpp, lsfg_heap_probe). Elsewhere nothing changes. */
+        uint64_t pool_bytes = sh->pool_bytes;
+        if (!lsfg_heap_probe() && pool_bytes >= 8 * HEAP_FROM_POOL)
+        {
+            pool_bytes -= HEAP_FROM_POOL;
+            lsfg_heap_add_chunk((void *)(uintptr_t)(sh->pool_base + pool_bytes), (size_t)HEAP_FROM_POOL);
+            g_heap_from_pool = HEAP_FROM_POOL;
+        }
+        ps5vk_ps5_set_pool((void *)(uintptr_t)sh->pool_base, pool_bytes);
+    }
 
     /* diagnostic: dump what the module reads from the shared struct; also reset the
      * driver's fd-level [dbg] marker file (the driver appends to it) for this run */
@@ -2126,8 +2142,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         int h_tries = -1, h_chunks = -1, h_records = -1;
         int32_t h_alloc_rc = 0, h_map_rc = 0;
         lsfg_heap_stats(&h_tries, &h_chunks, &h_alloc_rc, &h_map_rc, &h_records);
-        flog(WORKER_LOG, "heap: kernel chunk tries %d, chunks held %d, last alloc rc 0x%08x map rc 0x%08x, blocks %d\n",
-             h_tries, h_chunks, (unsigned)h_alloc_rc, (unsigned)h_map_rc, h_records);
+        flog(WORKER_LOG, "heap: kernel chunk tries %d, chunks held %d, last alloc rc 0x%08x map rc 0x%08x, blocks %d%s\n",
+             h_tries, h_chunks, (unsigned)h_alloc_rc, (unsigned)h_map_rc, h_records,
+             g_heap_from_pool ? " (one chunk is the pool's last 64 MiB: the kernel had none for the heap)" : "");
         pthread_attr_t attr;
         pthread_t th = {};
         int rc_set = -99, rc_create = -99;
@@ -2154,14 +2171,14 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_MVFG
         mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg */
 #endif
-#if G6_FSR3
-        fsr3_init(device, allocator); /* AMD FidelityFX FSR 3.1 (fsr3.inc), /data/ps5-fg-fsr3 or menu FSR3 */
-#endif
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
 #endif
+#if G6_FSR3
+        fsr3_defer(device, allocator); /* FSR 3.1 (fsr3.inc): built on the worker when first selected, not here */
+#endif
 #if G6_MVFG
-        post_rcas_init(device, allocator); /* HUD-safe FidelityFX RCAS + color (post_rcas.inc), optional on OOM */
+        post_rcas_defer(device, allocator); /* RCAS + color (post_rcas.inc): built when first switched on */
 #endif
     }
     /* (c) install the per-flip hook. The GOT currently holds the loader payload's one-shot

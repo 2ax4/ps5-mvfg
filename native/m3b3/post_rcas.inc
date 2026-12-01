@@ -344,6 +344,16 @@ static int post_rcas_ring_slot(const void *frame_mapped)
     return -1;
 }
 
+/* built the first time RCAS or Color is switched on, not at start-up (2026-12-01): its three 4K images (~96 MiB) were
+ * taken for every player with both off - a base PS5 has ~914 MiB free with the GPU memory patch. Once a session. */
+static VkDevice g_post_dev = VK_NULL_HANDLE;
+static VmaAllocator g_post_alloc = VK_NULL_HANDLE;
+static bool g_post_tried = false;
+static void post_rcas_defer(VkDevice device, VmaAllocator allocator)
+{
+    g_post_dev = device;
+    g_post_alloc = allocator;
+}
 static void post_rcas_poll(void)
 {
     struct stat st;
@@ -353,6 +363,12 @@ static void post_rcas_poll(void)
     const int color = stat("/data/ps5-fg-color-cinema", &st) == 0 ? 3
                     : stat("/data/ps5-fg-color-vivid",  &st) == 0 ? 2
                     : stat("/data/ps5-fg-color-subtle", &st) == 0 ? 1 : 0;
+    if ((rcas || color) && !g_post_tried && g_post_dev != VK_NULL_HANDLE)
+    {
+        g_post_tried = true;
+        flog("/data/ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
+        post_rcas_init(g_post_dev, g_post_alloc);
+    }
     if (rcas != g_post_rcas || color != g_post_color)
     {
         static const char *const kRcasNames[4] = {"OFF", "LOW", "MED", "HIGH"};

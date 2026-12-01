@@ -601,31 +601,63 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
          fi_sets ? "READY (Phase 2 Fast Tiled FI+OF, barrier-batched)" : (sets ? "READY (Phase 1 OF-only)" : "not available"));
 }
 
+/* FSR3 is built the first time it is selected, not at start-up (2026-12-01, the owner's Pro 13.00): its 17 pipelines
+ * and ~24 MB were made for every player, MOTION and LSFG included, and its largest resolve took the game down inside
+ * the shader compiler there. module_start only leaves the device and allocator here (fsr3_defer); fsr3_poll builds it
+ * on the frame worker when /data/ps5-fg-fsr3 first appears (frame generation pauses for those ~2 s), once a session.
+ * Until it is ready - or when it could not be built - MOTION stays on (fsr3_active, mvfg_poll). */
+static VkDevice g_fsr3_dev = VK_NULL_HANDLE;
+static VmaAllocator g_fsr3_alloc = VK_NULL_HANDLE;
+static bool g_fsr3_tried = false;
+static void fsr3_defer(VkDevice device, VmaAllocator allocator)
+{
+    g_fsr3_dev = device;
+    g_fsr3_alloc = allocator;
+}
+/* FSR3 selected and running (mvfg_poll: MOTION off only then) */
+static bool fsr3_active(void)
+{
+    return g_fsr3_on && g_fsr3_ready;
+}
 static void fsr3_poll(void)
 {
     struct stat st;
-    const bool noof = stat("/data/ps5-fg-fsr3-noof", &st) == 0;
-    if (noof != g_fsr3_noof)
+    const bool flag = stat("/data/ps5-fg-fsr3", &st) == 0;
+    if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE)
     {
-        g_fsr3_noof = noof;
-        flog("/data/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
-             noof ? "OFF (FI resolve only)" : "ON");
+        g_fsr3_tried = true;
+        flog("/data/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
+                                     "meanwhile)\n");
+        fsr3_init(g_fsr3_dev, g_fsr3_alloc);
+        if (!g_fsr3_ready)
+            flog("/data/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
     }
-    const bool allb = stat("/data/ps5-fg-fsr3-allbarriers", &st) == 0;
-    if (allb != g_fsr3_allbarriers)
+    /* the diagnostic switches only while FSR3 can run: three stat() calls less per poll for everyone else */
+    if (g_fsr3_ready && flag)
     {
-        g_fsr3_allbarriers = allb;
-        flog("/data/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
-             allb ? "OFF (barrier after every dispatch)" : "ON (grouped dispatches)");
+        const bool noof = stat("/data/ps5-fg-fsr3-noof", &st) == 0;
+        if (noof != g_fsr3_noof)
+        {
+            g_fsr3_noof = noof;
+            flog("/data/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
+                 noof ? "OFF (FI resolve only)" : "ON");
+        }
+        const bool allb = stat("/data/ps5-fg-fsr3-allbarriers", &st) == 0;
+        if (allb != g_fsr3_allbarriers)
+        {
+            g_fsr3_allbarriers = allb;
+            flog("/data/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
+                 allb ? "OFF (barrier after every dispatch)" : "ON (grouped dispatches)");
+        }
+        const bool dbg = stat("/data/ps5-fg-fsr3-dbg", &st) == 0;
+        if (dbg != g_fsr3_dbg)
+        {
+            g_fsr3_dbg = dbg;
+            flog("/data/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
+                 dbg ? "ON (generated pixels tinted by resolve branch)" : "off");
+        }
     }
-    const bool dbg = stat("/data/ps5-fg-fsr3-dbg", &st) == 0;
-    if (dbg != g_fsr3_dbg)
-    {
-        g_fsr3_dbg = dbg;
-        flog("/data/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
-             dbg ? "ON (generated pixels tinted by resolve branch)" : "off");
-    }
-    const bool want = g_fsr3_ready && stat("/data/ps5-fg-fsr3", &st) == 0;
+    const bool want = g_fsr3_ready && flag;
     if (want == g_fsr3_on)
         return;
     g_fsr3_on = want;

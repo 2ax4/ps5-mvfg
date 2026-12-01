@@ -79,11 +79,24 @@ bool on_compass(ivec2 q)
     return q.x >= 1320 && q.x < 2520 && q.y >= 30 && q.y < 170;
 }
 
-bool in_up_box(ivec2 q, bool money_up, bool bars_up, bool popup_up)
+// the boxes of mvfg.comp (BOX_MONEY / BARS / POPUP / PHONE / NOTIF) and fi_resolve.comp's in_up_box: keep in step
+bool in_up_box(ivec2 q, bool money_up, bool bars_up, bool popup_up, bool phone_up, bool notif_up)
 {
-    return (money_up && q.x >= 3465 && q.x < 3795 && q.y >= 40   && q.y < 285)  ||
+    return (money_up && q.x >= 3330 && q.x < 3840 && q.y >= 40   && q.y < 345)  ||
            (bars_up  && q.x >= 60   && q.x < 540  && q.y >= 45   && q.y < 215)  ||
-           (popup_up && q.x >= 60   && q.x < 675  && q.y >= 1515 && q.y < 1755);
+           (popup_up && q.x >= 60   && q.x < 675  && q.y >= 1515 && q.y < 1755) ||
+           (phone_up && q.x >= 2990 && q.x < 3780 && q.y >= 1560 && q.y < 2112) ||
+           (notif_up && q.x >= 3150 && q.x < 3800 && q.y >= 760  && q.y < 1060);
+}
+
+// mvfg.comp pass 7's votes + hold counters, read as fi_resolve.comp's element_up does: one packed slot per element,
+// tags.tag[4 + e] = horizontal | vertical << 16, hold counters 6 bits each in tags.tag[15]
+bool element_up(uint e, bool fresh)
+{
+    uint v = tags.tag[4u + e];
+    uint nv = v & 0xffffu, nh = v >> 16;
+    bool votes = (e == 1u) ? (nv >= 4u && nh >= 1u) : (nv >= 6u && nh >= 3u);
+    return fresh && (votes || ((tags.tag[15] >> (6u * e)) & 63u) != 0u);
 }
 
 bool skip_rcas_hud(ivec2 o, float alpha_raw)
@@ -111,10 +124,8 @@ bool skip_rcas_hud(ivec2 o, float alpha_raw)
 
     if (hudFresh && hudExtra)
     {
-        bool money_up = tags.tag[4] >= 6u && tags.tag[5] >= 3u;
-        bool bars_up  = tags.tag[6] >= 6u && tags.tag[7] >= 3u;
-        bool popup_up = tags.tag[8] >= 6u && tags.tag[9] >= 3u;
-        if (in_up_box(o, money_up, bars_up, popup_up))
+        if (in_up_box(o, element_up(0u, true), element_up(1u, true), element_up(2u, true), element_up(3u, true),
+                      element_up(4u, true)))
             return true;
     }
     return false;
