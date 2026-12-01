@@ -273,8 +273,8 @@ layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[16]; } tags
 #endif
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
-/* r8: the largest channel, and the per-channel difference of two colours - functions because the resolve writes them
- * out dozens of times and has to stay within what the console's shader compiler takes */
+/* the largest channel, and the per-channel difference of two colours - functions because the resolve writes them out
+ * dozens of times and has to stay within what the console's shader compiler takes */
 float mx3(vec3 v) { return max(v.r, max(v.g, v.b)); }
 vec3 ad3(vec4 a, vec4 b) { return abs(a.rgb - b.rgb); }
 /* a frame's depth (its ring slot) at a render texel */
@@ -299,20 +299,6 @@ vec4 px(vec4 b)
     return vec4(float(w & 1023u), float((w >> 10) & 1023u), float((w >> 20) & 1023u), float(w >> 30) * 4.0) * 0.25;
 }
 vec4 fetch(sampler2D s, ivec2 q) { return px(texelFetch(s, q, 0)); }
-/* q is HUD in both real frames: the compass bar while it is up, or inside the extra HUD areas and the same in A and B
- * (the HUD stays put while the world moves). Same areas and threshold as the resolve's rule. */
-bool on_hud(ivec2 q, ivec2 osz, bool compass_up)
-{
-    q = clamp(q, ivec2(0), osz - 1);
-    /* the compass bar while pass 7 sees it (the minimap has its own panel test in the resolve) */
-    if (compass_up && q.x >= 1320 && q.x < 2520 && q.y >= 30 && q.y < 170)
-        return true;
-    /* build 15: the areas tested per pixel here (the same in A and B within 24 -> HUD) are gone. On a soft, blurred
-     * background nearly every pixel passed, so the world beside the money and the bars lost its samples and came
-     * out as unwarped patches with speckles (owner 2026-11-30, daylight captures). The elements' boxes (pass 7:
-     * while they are up) are exact and enough - offline on those captures: the world clean, the HUD whole. */
-    return false;
-}
 #if MVFG_HDR_STILL_EDGE
 /* build 26: is q on a piece of UI - any UI, known to this file or not? Its own pixel is the same in A and B, and among
  * it and eight taps around it (4 and 12 px left, right, up, down) that are also the same in A and B, two clearly
@@ -661,6 +647,11 @@ void main()
     const vec2 lim = vec2(osz);
     const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
     const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
+    /* r9: the two vehicle rules (the motion check below, the off-screen rule further down) stay away from where the HUD
+     * is drawn: the top 300 rows (bars, compass, money) and the minimap's corner with its rim. With them there, still
+     * HUD pixels came out wrong - automatic pan test, 11.60, 152-200 px/frame, three sets each: 1009-2523 wrong still
+     * pixels at the minimap with the rules, 50-76 without; and a vehicle is not up there. */
+    const bool nearhud = p.y < 300 || (p.x < 850 && p.y > 1600);
     bool visA = inA;
     const uint prev = pc.seq - 1u;
     if (visA && (tags.tag[slot_of(prev)] & ~CUT) == prev)
@@ -692,7 +683,7 @@ void main()
          * (frame j-1's own motion there) must move like the point: otherwise it is another object and the point is
          * hidden. Offline on two driving sets: error around the car 6.87 -> 5.62 and 9.39 -> 9.09. */
 #if MVFG_R5_MOTION
-        if (visA)
+        if (visA && !nearhud)
         {
             const ivec2 rc = clamp(ra, ivec2(0), ivec2(RW - 1u, RH - 1u));
             const vec2 mA = unpackHalf2x16(snap.px[slot_of(prev) * RN + uint(rc.y) * RW + uint(rc.x)].x);
@@ -719,14 +710,13 @@ void main()
      * frame's is used; with both covered, the nearer real frame. The minimap is the panel test above. */
     bool hudBoth = false;
     /* the compass strip, with 8-bit buffers and the HUD rules on */
+    const bool strip = !hdr() && (pc.hud_mask & 1u) != 0u && p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
     bool rejA = false, rejB = false; /* a sample thrown out for being UI (any of the rules below) */
     if ((pc.hud_mask & 4u) != 0u && length(m) > 2.0)
     {
-        /* r8: the compass rectangle is a source again, and so are its pixel rule and the 110 px rule around the
-         * minimap below (r3 took the three out for the pass's size; at 200 px/frame the icons on the minimap's rim
-         * then came out in pieces - automatic pan test, valid interpolated sets, 11.60) */
-        const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up) || on_hud(ivec2(qA), osz, compass_up));
-        const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up) || on_hud(ivec2(qB), osz, compass_up));
+        /* (the compass rectangle is no longer a source here: in its strip a marked sample is thrown out below) */
+        const bool hA = inA && in_up_box(ivec2(qA), money_up, bars_up, popup_up);
+        const bool hB = inB && in_up_box(ivec2(qB), money_up, bars_up, popup_up);
         visA = visA && !hA;
         visB = visB && !hB;
         hudBoth = hA && hB;
@@ -752,7 +742,8 @@ void main()
         /* in the compass strip a marked sample is thrown out even when it is not still: its letters and icons slide
          * along the bar, and the compass check (dark ring, grey fill) misses the bar against a bright sky - the
          * icons came out in pieces there (real frames, 11.60) */
-        const bool sA = differ && inA && ui_at(frameA, frameB, qA, osz), sB = differ && inB && ui_at(frameB, frameA, qB, osz);
+        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || (strip && cA.a > 200.0)),
+                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || (strip && cB.a > 200.0));
         if (sA || sB)
         {
             visA = visA && !sA;
@@ -789,7 +780,7 @@ void main()
      * to warp from: the nearer real frame, which shows road there. Offline on two driving sets the error on those
      * pixels falls 18.1 -> 10.0 and 7.2 -> 6.3. */
 #if MVFG_R6_EDGE
-    if (!visA && !visB && !(inA && inB))
+    if (!visA && !visB && !(inA && inB) && !nearhud)
         hudBoth = true;
 #endif
     if (!visA && !visB && inA && inB && tags.tag[slot_of(prev)] == prev)
@@ -815,7 +806,7 @@ void main()
     vec4 o = cA * wA + cB * (1.0 - wA);
     /* the HUD: the same at the same place in A and B while the scene moves under it -> keep it in place */
     const vec4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
-    const vec4 nr = pc.t < 0.5 ? a0 : b0; /* the nearer real frame at this pixel (r8: once, not at every use) */
+    const vec4 nr = pc.t < 0.5 ? a0 : b0; /* the nearer real frame at this pixel (once, not at every use) */
     if (hudBoth)
         o = nr; /* both samples were HUD: the world here is unknown, show the nearer real frame */
     const vec3 dd = ad3(a0, b0);
@@ -870,7 +861,7 @@ void main()
          * The scene between the letters is interpolated. Offline on a day and a night pan (330 and 112 px/frame):
          * text, bars, icons and the popup whole, no rectangle. */
         /* build 25: the compass box the same way (a post behind it was cut off at the box's edge) */
-        else if ((compass && compass_up) || ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up)))
+        else if ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up))
         {
             const vec4 n0 = nr;
             const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
@@ -902,15 +893,8 @@ void main()
             if (mx3(en) > 40.0 || mx3(dwr) > 40.0)
                 o = n0;
         }
-        /* build 24: further out (to 110 px) a world pixel can still get a blip through one of its warped samples in
-         * a fast pan (a sliver of the anchor 45 px beside the panel, real frames at 150 px/frame): where the two
-         * samples disagree there, the nearer real frame */
-        else if (map_up && on_minimap(c, 110.0))
-        {
-            const vec3 dwr = ad3(cA, cB);
-            if (mx3(dwr) > 40.0)
-                o = nr;
-        }
+        /* (build 24's rule for the strip out to 110 px is gone: with the game's UI mark a warped sample on a blip is
+         * thrown out before it gets here) */
         /* build 15: the per-pixel hold in the fixed areas (unchanged within 24 -> the nearer real frame) is gone with
          * on_hud's areas: on soft backgrounds it held the world (the blurred patches around the HUD). */
     }
@@ -918,8 +902,10 @@ void main()
      * minimap and its strip keep their own rules: its map moves under the 255) */
     /* the compass strip: whatever carries the mark in the nearer real frame is shown from it (letters, icons, the
      * marker - and a bright sky behind them, which looks the same held) */
-    if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= 220.0 && b0.a >= 220.0 && du < 64.0 &&
-        !(map_up && on_minimap(c, 110.0)))
+    if (strip && (pc.t < 0.5 ? a0.a : b0.a) >= 220.0)
+        o = nr;
+    else if (!hdr() && (pc.hud_mask & 1u) != 0u && length(m) > 2.0 && a0.a >= 220.0 && b0.a >= 220.0 && du < 64.0 &&
+        !(map_up && on_minimap(c, 34.0)))
     {
         /* Not where the mark is only an overexposed sky or wall and something crosses it between the two frames: both
          * warped samples then show that thing, agree, and neither is UI - the world's answer stands. Held, the pixel
