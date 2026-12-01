@@ -891,7 +891,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         if (has_hud)
         {
             fpc.half_ = 1u;
-            fsr3_fg_dispatch(cmd, 7, g_fg_set_resolve[r][0][target & 1u], fpc, 1u, 1u, true);
+            fsr3_fg_dispatch(cmd, 7, g_fg_set_resolve[r][0][target & 1u], fpc, FG_HUD_GROUPS * 8u, 8u, true);
         }
 
         /* Group 3: MV scatter winners (720p) + OF luma L1->L2 */

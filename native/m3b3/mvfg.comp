@@ -402,6 +402,8 @@ const ivec4 BOX_PHONE = ivec4(2990, 1560, 3780, 2112);
  * at 3270..3790 x 800..990). Offline: 52..56 / 25..28 votes with one up, at most 0 / 3 in nine pairs without. */
 const ivec4 BOX_NOTIF = ivec4(3150, 760, 3800, 1060);
 const uint HUD_ELEMENTS = 5u;
+/* pass 7 half_ 1's work groups: the same number as mvfg.inc's FG_HUD_GROUPS (its dispatch) */
+const uint FG_HUD_GROUPS = 128u;
 /* votes needed per element (pass 7, tags.tag[4 + e]: horizontal-neighbour still edges in the low 16 bits, vertical
  * ones in the high 16 - one slot per element, so five fit in tags 4..8). The
  * status bars are a thin horizontal health bar in this game: only 4..11 / 1..2 votes with it up (offline, four pairs,
@@ -426,9 +428,14 @@ bool in_up_box(ivec2 q, bool money, bool bars, bool popup, bool phone, bool noti
 #if PASS == 7
 void main()
 {
-    /* build 21: two dispatches of one work group. half_ 1 (the second): its 64 invocations share the money / bars /
-     * popup check below and add their votes to tags.tag[4..9]; half_ 0 (the first): one invocation, the minimap and
-     * the compass as before, and it zeroes those votes. */
+    /* build 21: two dispatches. half_ 1 (the second): the money / bars / popup / phone / notification check below,
+     * which adds its votes to tags.tag[4..8]; half_ 0 (the first): one invocation, the minimap and the compass as
+     * before, and it zeroes those votes.
+     * 2026-12-02: half_ 1 runs FG_HUD_GROUPS work groups (mvfg.inc), one grid point per invocation. It was one group
+     * whose 64 invocations took the points in turn ("idx & 63 == my index"): a group runs as one wave, so a single
+     * lane worked on each point and the whole grid ran one point after another - ~2.2k points in v0.5.1, ~7.3k since
+     * #128. On a Pro 13.00 at 40 -> 120 (owner's spot, three alternating rounds) the game's real frame rate was 35.3
+     * with the check and 40.0 without it. The votes are sums: the totals do not depend on who adds them. */
     if (pc.half_ == 1u)
     {
         if ((pc.hud_mask & 4u) == 0u)
@@ -441,43 +448,52 @@ void main()
          * both directions (a pan along a wire or a roof line gives still edges in one direction only). Offline on
          * seven real pairs: 0 and 0 with the HUD hidden, at least 21 and 8 with the element up. */
         const ivec4 BOXES[5] = ivec4[5](ivec4(3495, 48, 3785, 205), BOX_BARS, BOX_POPUP, BOX_PHONE, BOX_NOTIF);
-        const uint li = gl_LocalInvocationIndex;
-        uint idx = 0u;
+        /* each box's grid: x from b.x + 4 while below b.z - 8 in steps of 12, y from b.y + 4 while below b.w - 8 in
+         * steps of 10, numbered row by row and box after box; this invocation takes point i, i + stride, ... (one
+         * point each with FG_HUD_GROUPS groups and today's boxes, more if the boxes ever outgrow it) */
+        /* NOT gl_NumWorkGroups: with it the first block hung the GPU on the Pro 13.00 (TEST 4 dev build, 2026-12-02:
+         * the worker log stopped at the first block with generated frames, then the game crashed) - the driver does
+         * not seem to hand the shader the group count, and a stride of 0 never ends the loop. The dispatch is
+         * FG_HUD_GROUPS x 1 groups of 8 x 8 (mvfg.inc): a constant stride, so a mismatch could only skip points. */
+        const uint stride = FG_HUD_GROUPS * 64u;
+        uint i = gl_GlobalInvocationID.y * (FG_HUD_GROUPS * 8u) + gl_GlobalInvocationID.x;
+        uint base = 0u;
         for (int e = 0; e < 5; ++e)
         {
             const ivec4 b = BOXES[e];
-            uint nv = 0u, nh = 0u;
-            for (int y = b.y + 4; y < b.w - 8; y += 10)
-                for (int x = b.x + 4; x < b.z - 8; x += 12)
+            const uint nx = uint(max((b.z - b.x - 12 + 11) / 12, 0)), ny = uint(max((b.w - b.y - 12 + 9) / 10, 0));
+            for (; i < base + nx * ny; i += stride)
+            {
+                const uint j = i - base;
+                const int x = b.x + 4 + 12 * int(j % nx), y = b.y + 4 + 10 * int(j / nx);
+                const vec3 a0 = fetch(frameA, ivec2(x, y)).rgb, b0 = fetch(frameB, ivec2(x, y)).rgb;
+                vec3 d = abs(a0 - b0);
+                /* 2026-12-01: or the same edge under a screen-wide tint (a damage flash moves every pixel's value
+                 * but not the edge between two of them): the point within 40, the edge's step within 10 */
+                const float d0 = max(d.r, max(d.g, d.b));
+                if (d0 >= 40.0)
+                    continue;
+                uint nv = 0u, nh = 0u;
+                for (int k = 0; k < 2; ++k)
                 {
-                    if ((idx++ & 63u) != li)
-                        continue;
-                    const vec3 a0 = fetch(frameA, ivec2(x, y)).rgb, b0 = fetch(frameB, ivec2(x, y)).rgb;
-                    vec3 d = abs(a0 - b0);
-                    /* 2026-12-01: or the same edge under a screen-wide tint (a damage flash moves every pixel's value
-                     * but not the edge between two of them): the point within 40, the edge's step within 10 */
-                    const float d0 = max(d.r, max(d.g, d.b));
-                    if (d0 >= 40.0)
-                        continue;
-                    for (int k = 0; k < 2; ++k)
+                    const ivec2 q = ivec2(x, y) + (k == 0 ? ivec2(4, 0) : ivec2(0, 4));
+                    const vec3 a1 = fetch(frameA, q).rgb, b1 = fetch(frameB, q).rgb;
+                    d = abs(a1 - b1);
+                    const vec3 c = abs(b0 - b1), s = abs((a0 - a1) - (b0 - b1));
+                    const bool still = d0 < 8.0 && max(d.r, max(d.g, d.b)) < 8.0;
+                    const bool tinted = max(s.r, max(s.g, s.b)) < 10.0;
+                    if ((still || tinted) && max(c.r, max(c.g, c.b)) > 40.0)
                     {
-                        const ivec2 q = ivec2(x, y) + (k == 0 ? ivec2(4, 0) : ivec2(0, 4));
-                        const vec3 a1 = fetch(frameA, q).rgb, b1 = fetch(frameB, q).rgb;
-                        d = abs(a1 - b1);
-                        const vec3 c = abs(b0 - b1), s = abs((a0 - a1) - (b0 - b1));
-                        const bool still = d0 < 8.0 && max(d.r, max(d.g, d.b)) < 8.0;
-                        const bool tinted = max(s.r, max(s.g, s.b)) < 10.0;
-                        if ((still || tinted) && max(c.r, max(c.g, c.b)) > 40.0)
-                        {
-                            if (k == 0)
-                                nv++;
-                            else
-                                nh++;
-                        }
+                        if (k == 0)
+                            nv++;
+                        else
+                            nh++;
                     }
                 }
-            if (nv != 0u || nh != 0u) /* packed: horizontal in the low 16 bits, vertical in the high (<= ~2k each) */
-                atomicAdd(tags.tag[4 + e], nv | (nh << 16));
+                if (nv != 0u || nh != 0u) /* packed: horizontal in the low 16 bits, vertical in the high (<= ~4k each) */
+                    atomicAdd(tags.tag[4 + e], nv | (nh << 16));
+            }
+            base += nx * ny;
         }
         return;
     }

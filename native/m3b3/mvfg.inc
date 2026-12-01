@@ -27,6 +27,10 @@
  * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
 #define FG_LEVELS 9
 #define FG_PASSES 8
+/* pass 7 half_ 1 (the HUD elements' votes): work groups of 64, one grid point per invocation (mvfg.comp, which has the
+ * same number as its own FG_HUD_GROUPS: keep the two equal) - the boxes
+ * hold 7233 points today (114 groups); more points than invocations are still all taken, a few per invocation */
+#define FG_HUD_GROUPS 128u
 
 struct fg_push
 {
@@ -686,11 +690,11 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     if (pc.hud_mask & 1u)
     {
         /* twice: half_ 0 - one invocation: the votes' reset and, unless the boxes are always on (bit 4), the minimap /
-         * compass check; half_ 1 - the money / bars / popup votes, shared by the group's 64 invocations */
+         * compass check; half_ 1 - the HUD elements' votes, one grid point per invocation (FG_HUD_GROUPS groups) */
         pc.half_ = 0;
         fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, 1, 1);
         pc.half_ = 1;
-        fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, 1, 1);
+        fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, FG_HUD_GROUPS * 8u, 8u);
     }
     if (g_fg_test_noresolve)
         pc.hud_mask |= 8u;
