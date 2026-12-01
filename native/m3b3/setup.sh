@@ -118,7 +118,8 @@ if [ "$G6_FSR3" = 1 ]; then
     "$M3/fsr3/of_luma.comp" "$M3/fsr3/of_downsample.comp" "$M3/fsr3/of_scd.comp" "$M3/fsr3/of_scd_finalize.comp" \
     "$M3/fsr3/of_search.comp" "$M3/fsr3/of_filter.comp" "$M3/fsr3/of_scale.comp" "$M3/fsr3/of_warp.comp" \
     "$M3/fsr3/fi_of_clear.comp" "$M3/fsr3/fi_of_scatter.comp" "$M3/fsr3/fi_of_resolve.comp" \
-    "$M3/fsr3/fi_resolve.comp")
+    "$M3/fsr3/fi_mv_prep.comp" "$M3/fsr3/fi_mv_scatter_keys.comp" "$M3/fsr3/fi_mv_scatter_write.comp" \
+    "$M3/fsr3/fi_mv_down4.comp" "$M3/fsr3/fi_resolve.comp")
   fsr3_have=$(sed -n 's/^#define FSR3_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/fsr3_spv.h")
   if [ "$fsr3_have" != "$fsr3_want" ]; then
     echo "FAIL: fsr3_spv.h is stale (built from ${fsr3_have:-unknown}, the tree has $fsr3_want): run native/m3b3/fsr3/gen_fsr3_spv_h.sh" >&2

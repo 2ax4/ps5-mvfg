@@ -66,3 +66,5 @@ __pycache__/
 
 # local-only working files (never publish)
 /tester-diag-package/
+
+/fsr3_v4_session_handoff.md

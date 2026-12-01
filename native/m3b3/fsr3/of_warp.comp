@@ -107,7 +107,7 @@ void main()
 
     if (copyMode || extCut || first || sc)
     {
-        vec4 raw = pc.t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0);
+        vec4 raw = (copyMode || first || pc.t >= 0.5) ? texelFetch(frameB, o, 0) : texelFetch(frameA, o, 0);
         imageStore(outImg, o, raw);
         return;
     }

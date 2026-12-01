@@ -9,7 +9,7 @@ trap 'rm -rf "$work_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Pass 11 = fi_resolve.comp (-DHW_HDR=1: lean HW 2_10_10_10 / SDR), Pass 12 = fi_resolve.comp (-DHW_HDR=0: SW HDR fallback)
+# Pass 15 = fi_resolve.comp (-DHW_HDR=1: lean HW 2_10_10_10 / SDR), Pass 16 = fi_resolve.comp (-DHW_HDR=0: SW HDR fallback)
 PASSES=(
   of_luma.comp
   of_downsample.comp
@@ -22,6 +22,10 @@ PASSES=(
   fi_of_clear.comp
   fi_of_scatter.comp
   fi_of_resolve.comp
+  fi_mv_prep.comp
+  fi_mv_scatter_keys.comp
+  fi_mv_scatter_write.comp
+  fi_mv_down4.comp
   fi_resolve.comp
   fi_resolve.comp
 )
@@ -31,9 +35,10 @@ for i in "${!PASSES[@]}"; do
   out="$work_dir/fsr3_$i.spv"
   log="$work_dir/fsr3_$i.log"
   extra=()
-  if [ "$i" = 11 ]; then extra=(-DHW_HDR=1); fi
-  if [ "$i" = 12 ]; then extra=(-DHW_HDR=0); fi
-  glslangValidator -V --target-env vulkan1.1 "${extra[@]}" -o "$out" "$src" > "$log" || { cat "$log"; exit 1; }
+  if [ "$i" = 15 ]; then extra=(-DHW_HDR=1); fi
+  if [ "$i" = 16 ]; then extra=(-DHW_HDR=0); fi
+  glslangValidator -V --target-env vulkan1.1 "${extra[@]}" -o "$out.raw" "$src" > "$log" || { cat "$log"; exit 1; }
+  spirv-opt -Os --strip-debug --target-env=vulkan1.1 "$out.raw" -o "$out"
   spirv-val --target-env vulkan1.1 "$out"
 done
 
@@ -45,7 +50,7 @@ work_dir = Path(sys.argv[1])
 src_dir = Path(sys.argv[2])
 passes = sys.argv[3:]
 
-# Hash unique source files in canonical order (matches setup.sh)
+# Hash unique source files in canonical order (matches setup.sh & check_spv_headers.sh)
 seen = []
 for name in passes:
     if name not in seen:
@@ -65,7 +70,7 @@ with out_path.open("w") as f:
         b = (work_dir / f"fsr3_{i}.spv").read_bytes()
         w = struct.unpack("<%dI" % (len(b) // 4), b)
         sizes.append(len(w))
-        tag = " (HW_HDR=1)" if i == 11 else (" (HW_HDR=0)" if i == 12 else "")
+        tag = " (HW_HDR=1)" if i == 15 else (" (HW_HDR=0)" if i == 16 else "")
         f.write(f"/* pass {i}: {name}{tag} ({len(w)} words) */\n")
         f.write(f"static const uint32_t g_fsr3_spv{i}[] = {{\n")
         for j in range(0, len(w), 8):

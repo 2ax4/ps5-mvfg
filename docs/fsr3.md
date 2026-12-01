@@ -61,9 +61,11 @@ Audited from `driver/ps5vk_*.c` and verified on hardware via `/data/ps5-isa-all.
 | `of_filter.comp` | 5 | 3×3 L2 geometric vector median filter |
 | `of_scale.comp` | 6 | `ScaleOpticalFlowAdvanced` (`4×4×4` = 64-thread WG, `1,024 B` LDS) |
 | `of_warp.comp` | 7 | Phase 1 standalone RGB-only bidirectional warp fallback (`* 8.0` for 480×270) |
-| `fi_of_clear.comp` / `fi_of_scatter.comp` / `fi_of_resolve.comp` | 8, 9, 10 | Phase 2 forward-projected `OpticalFlowVectorField` (`60×34`, 3×3 directional coherence + priority `atomicMax`) |
-| `fi_resolve.comp` | 11 (`HW_HDR=1`), 12 (`HW_HDR=0`) | Phase 2 single-pass 4K resolve: exact `mvfg` Pass 7 HUD boxes, inline Frame A ground-truth depth visibility + 4-neighbor halo rejection, Frame B `!hole && inB`, depth-gated OF fusion (`zP > 10 m`), anti-double-image resolve, and continuous-surface under-car shadow anti-flicker |
-| `gen_fsr3_spv_h.sh` | — | Compiles all 13 passes with `glslangValidator -V --target-env vulkan1.1` + `spirv-val --target-env vulkan1.1` → `native/m3b3/fsr3_spv.h` + `FSR3_SRC_HASH` |
+| `fi_of_clear.comp` / `fi_of_scatter.comp` / `fi_of_resolve.comp` | 8, 9, 10 | Phase 2 dual-frame forward-projected `OpticalFlowVectorField` (`60×34` × 2 gens, 3×3 directional coherence + priority `atomicMax`) |
+| `fi_mv_prep.comp` / `fi_mv_scatter_keys.comp` / `fi_mv_scatter_write.comp` | 11, 12, 13 | Phase 2 `1280×720` hardware-tiled `RGBA16F` dual-depth (`z_near`, `z_far` in `log2` nearness) + exact nearest-occluder MV snapshot & scatter |
+| `fi_mv_down4.comp` | 14 | 4-level LDS Single-Pass Pyramid Downsampler (`8×8` WG, `1,344 B` LDS; collapses 16 pyramid-down dispatches into 4) |
+| `fi_resolve.comp` | 15 (`HW_HDR=1`), 16 (`HW_HDR=0`) | Phase 2 single-pass 4K resolve: 100% hardware-tiled 2D reads (zero linear SSBO gathers), Frame A & Frame B dual-depth visibility, pole/branch preservation over uniform sky, foliage sky-gap de-dilation, 2D X+Y HUD/horizon separation, silhouette-safe OF fusion, and continuous-surface shadow anti-flicker |
+| `gen_fsr3_spv_h.sh` | — | Compiles all 17 passes with `glslangValidator -V --target-env vulkan1.1` + `spirv-val --target-env vulkan1.1` → `native/m3b3/fsr3_spv.h` + `FSR3_SRC_HASH` |
 
 *(Note: `fi_disocclusion.comp` was initially prototyped as a separate 1440p pass and later folded inline into `fi_resolve.comp` to remove a dispatch barrier and eliminate bilinear border bleed.)*
 
@@ -78,7 +80,7 @@ Audited from `driver/ps5vk_*.c` and verified on hardware via `/data/ps5-isa-all.
 - `native/m3b3/menu_draw.h` & `native/m3b3/menu.inc` — extends the **Generator** menu row to 3 live modes under `G6_FSR3`: `MOTION` (`0`), `LSFG` (`1`), `FSR3` (`2`).
 
 ### Actual Base PS5 Memory Footprint
-By sharing `mvfg`'s `2560×1440` MV/depth ring and 9-level pyramid and running 3-level 1-dir Optical Flow at `480×270 → 120×68` (`60×34` blocks), `fsr3` adds only **~2 MiB total extra VRAM** (vs the 140–180 MiB original estimate), leaving huge headroom inside Base PS5's ~914 MiB budget (`SF_POOL_BYTES=0`).
+By sharing `mvfg`'s `g_fg_lvl[h][1..9]`, `g_fg_keys`, and `g_fg_tags` while adding a 3-slot `1280×720` hardware-tiled `RGBA16F` dual-depth ring (`~22 MiB`) and running 3-level 1-dir Optical Flow at `480×270 → 120×68` (`~2 MiB`), `fsr3` adds only **~24 MiB total extra VRAM** (vs the 140–180 MiB original estimate), leaving >500 MiB headroom inside Base PS5's ~914 MiB budget (`SF_POOL_BYTES=0`).
 
 ---
 
@@ -106,8 +108,18 @@ Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
 | **FSR3 Phase 2 (`ef043f42`, HW `2_10_10_10`, OF OFF via `/data/ps5-fg-fsr3-noof`)** | Heavy city driving (840 frames) | `27.9 fps` | Game GPU-heavy | `25.7 ms` | — | `0 / 0` |
 | **FSR3 Phase 2 (`c4d836d2`, HW `2_10_10_10`, OF ON + shadow fix)** | Mixed driving & running (4,650 frames / ~2.8 min) | `27.6 fps` (`9329` vo_flips) | `limited 26.4%` (`15.8 ms` idle when limited) | `22.2 ms` | `2453` | `0 / 0` |
 
+**2026-12-01 generator A/B, Phase 2 v4, city driving, 13.42 HDR 30 → 60** (one-second samples of `/data/ps5-lsfg-run.txt` and PS5Upload's displayed-fps counter; ~90 s each on different roads, so differences of about 1 fps are within the noise):
+
+| Generator | Real fps | Shown fps (lowest 1-s sample) | GPU wait per real frame | At the 30 fps cap |
+|---|---|---|---|---|
+| FSR3, OF on | `27.3` | `54.6` (`50.7`) | `27.1 ms` | `3%` |
+| FSR3, OF off (`/data/ps5-fg-fsr3-noof`) | `27.8` | `55.5` (`50.4`) | `25.2 ms` | `8%` |
+| MOTION (`mvfg`) | `27.0` | `54.1` (`49.9`) | `26.7 ms` | `10%` |
+| LSFG (`lsfg-hdr`) | `28.5` | `57.0` (`52.6`) | `24.1 ms` | `20%` |
+
 ### Performance Takeaways
 - **Optical Flow cost is negligible (~0.4–0.5 ms):** Live A/B toggling `/data/ps5-fg-fsr3-noof` during heavy city driving showed only a `0.4 fps` difference (`27.5` vs `27.9 fps`), confirming the 3-level 1-dir `480×270` LDS-parallel Optical Flow pipeline is essentially free on RDNA 2.
+- **Driving is game-bound on base PS5:** all three generators land within ~1.5 real fps of each other while driving; the game itself renders ~27 fps in the city, so shown fps sits in the low-to-mid 50s whichever generator runs. Shader work in FSR3 cannot reach a locked 60 there.
 - **Zero stability regressions:** Every FSR3 build ran with `build_fails 0`, `marker_timeouts 0`, `guard_timeouts 0`, and `raw views 4/5 (ready)` (`now fsr3 2_10_10_10`).
 
 ---
@@ -120,6 +132,8 @@ Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
 | **Phase 2 v1** | Ghosting improved, still noticeable on silhouettes and HUD | Separate `fi_disocclusion` pass read with bilinear `> 0.5` bled disocclusion borders; approximate HUD box coordinates didn't match `PPSA38500`. | Folded disocclusion inline into `fi_resolve.comp` with exact Frame A depth + 4-neighbor halo rejection; matched exact `mvfg.comp` Pass 7 HUD box coordinates (`BOX_MONEY`, `BOX_BARS`, `BOX_POPUP`, `on_minimap`, `on_compass`). |
 | **Phase 2 v2** | Much less ghosting overall (better quality than LSFG), but car body ghosted while driving fast + lower FPS & input lag | `dilCurr` depth check (`zB <= zP * 0.95`) falsely rejected slanted car hoods/bumpers (`3–6 m`); coarse `64×64` road OF bled onto glossy car paint reflections; SW `2:10:10:10` unpack cost extra GPU time. | Switched Frame B visibility to exact `!hole && inB`; **depth-gated Optical Flow** (`zP > 10 m` + matching depth at both OF endpoints + strict `ofDiff < 14 && ofDiff < dw * 0.35`); enabled PS5 **hardware `2_10_10_10_UNORM` (format 50)** + dual-compiled `HW_HDR=1` resolve shader. |
 | **Phase 2 v3 (`ef043f42`)** | Car body ghosting fixed, fast-turn ghosting small/manageable, low input lag — **but shadows under/behind the car flickered heavily at 30 Hz when driving** | On the road under/behind the car (`zP ≈ 3–10 m`), the car's dark shadow stays stationary on screen (`du` small) while road `mGame` is huge (`80–200 px/frame`). `qA` hit the car (`visA = false`) and `qB` landed on **bright sunlit road**, so `!visA && visB` and `!visA && !visB` output bright `cB` inside the black shadow; on the shadow edge (`visA && visB`), HDR PQ shadow contrast (`dw ≈ 20–44`) fell below the old `dw > 44` check. | **`c4d836d2` (`fi_resolve.comp`):** Added continuous-surface shadow check (`same_surface_at_o`: `zA0 ≈ zP ≈ zB0`) on single-frame/disoccluded branches to hold `mix(pxA0, pxB0, t)` instead of flashing sunlit road (genuine camera-pan disocclusions have `zA0 ≠ zP` and stay untouched); lowered `visA && visB` stationary-shadow check to `dw > 18` with `du < 0.40 * dw`, preferring the warped sample matching `u0`; tightened anti-double-image threshold from `36` to `32`. |
+| **Phase 2 v4 (120 Hz Pacing & Tree/Pole/Horizon Fix)** | Worse 40→120 Hz pacing/perf vs LSFG + ghosting/strobing on trees, poles, and horizon | 58 serialized dispatches (`CS_PARTIAL_FLUSH` + `GLV_INV\|GL1_INV` after each), 29.5M 1440p atomics, 9–13 uncoalesced linear SSBO gathers/px in 4K resolve, and `fsr3_record` returning `true` (flashing stale `frameA`) on `first` frames; `du < 3 && m2 > 4` + ungated `du < 0.40*dw` erased moving poles/branches over sky; 1D `still_edge` fired on horizons; `visB` lacked depth verification on foliage cutouts. | Moved to `1280×720` hardware-tiled dual-depth (`z_near, z_far`) + 4-level LDS SPD + selective barrier batching (58 → 14 GPU barriers, 4× fewer atomics, 0 linear SSBO gathers, back-to-back cache-hot 4K resolves; `/data/ps5-fg-fsr3-allbarriers` A/B); returned `false` cleanly on `first`/`!mv_snapshot`; removed moving-pole erasure, added `sameSurfO` gating, dual-depth `visA`/`visB` + foliage splat de-dilation, 2D X+Y `still_edge_2d`, sky-cliff (`>150 m`) compatibility, smooth `[20..44]` blend ramp, and silhouette-safe OF gating. |
+| **Phase 2 v5 (`v0.5-fsr3-fix2`, HUD + car-rear, 2026-12-01)** | Ghosting on the phone notification (bottom right), the mid-right notifications ("Engine damaged"), the health bar, the money / wanted stars / weapon HUD, and a copy of the player car's plate and bumper on the road while driving | No box for the phone and mid-right notifications; the thin health bar never reached pass 7's 6 / 3 votes (4..11 / 1..2), and a damage flash removed every still edge; the money box predates the wanted stars and the `$0` line; any sample landing anywhere in a box was rejected, freezing scenery behind the HUD; at the bottom rows (screen-exit holes) `qA` lands on the screen-stationary bumper and the last-resort branch re-accepted it (the velocity check only ran when the depth test had already passed). | New `BOX_PHONE` and `BOX_NOTIF` with offline-checked votes; per-element thresholds (bars 4 / 1) and a tint-tolerant vote; a 60-block hold so an element stays up through a flash; votes packed one slot per element (`tags.tag[4 + e]`, hold counters in `tags.tag[15]`); `BOX_MONEY` widened to `3330..3840 x 40..345`; samples rejected only on still HUD pixels (whole box for the frosted phone panel) and in-box pixels held only when still *and* unexplained by the world's motion; velocity check run independently of the depth test and never overridden; `/data/ps5-fg-fsr3-dbg` branch tint; the frame capture no longer tears. |
 
 ---
 
@@ -129,4 +143,5 @@ Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
 - **Live runtime controls:**
   - In-game menu (**`L1 + R1 + click touchpad`**): switch **Generator** live between `MOTION`, `LSFG`, and `FSR3` (`/data/ps5-fg-fsr3`).
   - Live Optical Flow A/B toggle: creating `/data/ps5-fg-fsr3-noof` disables OF fusion on the fly without restarting the game.
+  - Live debug view: creating `/data/ps5-fg-fsr3-dbg` tints every generated pixel by the `fi_resolve.comp` branch that produced it (green blend, cyan shadow hold, blue OF, yellow ramp / snap, orange / purple one frame, red / dark red neither, magenta / pink / violet held, sky blue HUD; holes striped darker). Combine with `/data/ps5-fg-capture` (3 frames, generated + real) to see which branch made an artifact.
 - **Key logs:** `/data/ps5-fg-loader.txt`, `/data/ps5-worker.txt`, `/data/ps5-lsfg-run.txt`, `/data/ps5-lsfg-dbg.txt`, `/data/ps5-isa-all.txt`.

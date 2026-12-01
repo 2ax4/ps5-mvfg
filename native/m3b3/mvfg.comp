@@ -392,13 +392,36 @@ const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
  * it up, any pan speed). A box over a still background reads up too - harmless, the real frame shows nothing different
  * there. Hysteresis like the minimap's: up at >= 6, down at <= 2, else the last answer. */
 const uint HUD_MONEY = 4u, HUD_BARS = 8u, HUD_POPUP = 16u, HUD_SHIFT = 5u, HUD_SEQ = 0x07ffffffu;
-const ivec4 BOX_MONEY = ivec4(3465, 40, 3795, 285) /* build 15: three lines */, BOX_BARS = ivec4(60, 45, 540, 215),
+const ivec4 BOX_MONEY = ivec4(3330, 40, 3840, 345) /* build 15: three lines; 2026-12-01: + the wanted stars (from x ~3350) and the "$0" line (to y ~330), base PS5 capture 1370..1372; to the screen edge (a seam at x 3800, capture 3575..3577) */, BOX_BARS = ivec4(60, 45, 540, 215),
             BOX_POPUP = ivec4(60, 1515, 675, 1755); /* x0, y0, x1, y1 (exclusive) */
+/* 2026-12-01 (base PS5 13.42 HDR captures, PPSA38500): the phone / text-message notification, bottom right. Its
+ * frosted panel measured 3000..3767 x 1759..2103 with three lines of text; the box reaches higher for longer
+ * messages (the panel grows upwards from its bottom edge). Offline: 165..205 votes with it up, 0 in six pairs without. */
+const ivec4 BOX_PHONE = ivec4(2990, 1560, 3780, 2112);
+/* 2026-12-01: the mid-right status notifications ("Engine damaged" + icon, capture 13762..13764: text and icons
+ * at 3270..3790 x 800..990). Offline: 52..56 / 25..28 votes with one up, at most 0 / 3 in nine pairs without. */
+const ivec4 BOX_NOTIF = ivec4(3150, 760, 3800, 1060);
+const uint HUD_ELEMENTS = 5u;
+/* votes needed per element (pass 7, tags.tag[4 + e]: horizontal-neighbour still edges in the low 16 bits, vertical
+ * ones in the high 16 - one slot per element, so five fit in tags 4..8). The
+ * status bars are a thin horizontal health bar in this game: only 4..11 / 1..2 votes with it up (offline, four pairs,
+ * 0 / 0 without), so their own lower threshold. */
+bool votes_up(uint e, uint nv, uint nh) { return e == 1u ? (nv >= 4u && nh >= 1u) : (nv >= 6u && nh >= 3u); }
+/* the elements stay up for HUD_HOLD blocks after their last vote (tags.tag[15], six bits each, kept by pass 7
+ * half_ 0): a damage flash or a pulsing bar changes every pixel for a few frames and no still edge votes - the bars
+ * were warped with the world then (capture 17532..17534) */
+const uint HUD_HOLD = 60u;
+bool element_up(uint e, bool fresh)
+{
+    const uint v = tags.tag[4u + e];
+    return fresh && (votes_up(e, v & 0xffffu, v >> 16) || ((tags.tag[15] >> (6u * e)) & 63u) != 0u);
+}
 bool in_box(ivec2 q, ivec4 b) { return q.x >= b.x && q.x < b.z && q.y >= b.y && q.y < b.w; }
 /* q is inside the box of an element that is up (pass 7) */
-bool in_up_box(ivec2 q, bool money, bool bars, bool popup)
+bool in_up_box(ivec2 q, bool money, bool bars, bool popup, bool phone, bool notif)
 {
-    return (money && in_box(q, BOX_MONEY)) || (bars && in_box(q, BOX_BARS)) || (popup && in_box(q, BOX_POPUP));
+    return (money && in_box(q, BOX_MONEY)) || (bars && in_box(q, BOX_BARS)) || (popup && in_box(q, BOX_POPUP)) ||
+           (phone && in_box(q, BOX_PHONE)) || (notif && in_box(q, BOX_NOTIF));
 }
 #if PASS == 7
 void main()
@@ -417,10 +440,10 @@ void main()
          * a still edge. The scene has none while the camera moves; the HUD's text, bars and icons have many, in
          * both directions (a pan along a wire or a roof line gives still edges in one direction only). Offline on
          * seven real pairs: 0 and 0 with the HUD hidden, at least 21 and 8 with the element up. */
-        const ivec4 BOXES[3] = ivec4[3](ivec4(3495, 48, 3785, 205), BOX_BARS, BOX_POPUP);
+        const ivec4 BOXES[5] = ivec4[5](ivec4(3495, 48, 3785, 205), BOX_BARS, BOX_POPUP, BOX_PHONE, BOX_NOTIF);
         const uint li = gl_LocalInvocationIndex;
         uint idx = 0u;
-        for (int e = 0; e < 3; ++e)
+        for (int e = 0; e < 5; ++e)
         {
             const ivec4 b = BOXES[e];
             uint nv = 0u, nh = 0u;
@@ -431,15 +454,20 @@ void main()
                         continue;
                     const vec3 a0 = fetch(frameA, ivec2(x, y)).rgb, b0 = fetch(frameB, ivec2(x, y)).rgb;
                     vec3 d = abs(a0 - b0);
-                    if (max(d.r, max(d.g, d.b)) >= 8.0)
+                    /* 2026-12-01: or the same edge under a screen-wide tint (a damage flash moves every pixel's value
+                     * but not the edge between two of them): the point within 40, the edge's step within 10 */
+                    const float d0 = max(d.r, max(d.g, d.b));
+                    if (d0 >= 40.0)
                         continue;
                     for (int k = 0; k < 2; ++k)
                     {
                         const ivec2 q = ivec2(x, y) + (k == 0 ? ivec2(4, 0) : ivec2(0, 4));
                         const vec3 a1 = fetch(frameA, q).rgb, b1 = fetch(frameB, q).rgb;
                         d = abs(a1 - b1);
-                        const vec3 c = abs(b0 - b1);
-                        if (max(d.r, max(d.g, d.b)) < 8.0 && max(c.r, max(c.g, c.b)) > 40.0)
+                        const vec3 c = abs(b0 - b1), s = abs((a0 - a1) - (b0 - b1));
+                        const bool still = d0 < 8.0 && max(d.r, max(d.g, d.b)) < 8.0;
+                        const bool tinted = max(s.r, max(s.g, s.b)) < 10.0;
+                        if ((still || tinted) && max(c.r, max(c.g, c.b)) > 40.0)
                         {
                             if (k == 0)
                                 nv++;
@@ -448,16 +476,25 @@ void main()
                         }
                     }
                 }
-            if (nv != 0u)
-                atomicAdd(tags.tag[4 + 2 * e], nv);
-            if (nh != 0u)
-                atomicAdd(tags.tag[5 + 2 * e], nh);
+            if (nv != 0u || nh != 0u) /* packed: horizontal in the low 16 bits, vertical in the high (<= ~2k each) */
+                atomicAdd(tags.tag[4 + e], nv | (nh << 16));
         }
         return;
     }
     if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u)
         return;
-    for (int i = 4; i < 10; ++i)
+    /* 2026-12-01: the hold counters (tags.tag[15], a byte per element) from the last block's votes, before they go */
+    {
+        uint hold = 0u;
+        for (uint e = 0u; e < HUD_ELEMENTS; ++e)
+        {
+            const uint c = (tags.tag[15] >> (6u * e)) & 63u, v = tags.tag[4u + e];
+            const uint n = votes_up(e, v & 0xffffu, v >> 16) ? HUD_HOLD : (c > 0u ? c - 1u : 0u);
+            hold |= n << (6u * e);
+        }
+        tags.tag[15] = hold;
+    }
+    for (int i = 4; i < 12; ++i) /* 4..8 the packed votes; 9..11 cleared too (the old layout's) */
         tags.tag[i] = 0u;
     /* the boxes always on (bit 4, the default): no minimap / compass check - both count as up */
     if ((pc.hud_mask & 16u) != 0u)
@@ -503,8 +540,8 @@ void main()
     const bool map_up = always || (fresh && (hud & HUD_MAP) != 0u);
     const bool compass_up = always || (fresh && (hud & HUD_COMPASS) != 0u);
     /* an element is up with enough still edges in its box, in both directions (pass 7's votes) */
-    const bool money_up = fresh && tags.tag[4] >= 6u && tags.tag[5] >= 3u, bars_up = fresh && tags.tag[6] >= 6u && tags.tag[7] >= 3u,
-               popup_up = fresh && tags.tag[8] >= 6u && tags.tag[9] >= 3u;
+    const bool money_up = element_up(0u, fresh), bars_up = element_up(1u, fresh), popup_up = element_up(2u, fresh),
+               phone_up = element_up(3u, fresh), notif_up = element_up(4u, fresh);
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     const ivec2 osz = imageSize(outImg);
     if (p.x >= osz.x || p.y >= osz.y)
@@ -592,8 +629,8 @@ void main()
     bool hudBoth = false;
     if ((pc.hud_mask & 4u) != 0u && length(m) > 2.0)
     {
-        const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up) || on_hud(ivec2(qA), osz, compass_up));
-        const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up) || on_hud(ivec2(qB), osz, compass_up));
+        const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qA), osz, compass_up));
+        const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qB), osz, compass_up));
         visA = visA && !hA;
         visB = visB && !hB;
         hudBoth = hA && hB;
@@ -695,7 +732,7 @@ void main()
          * The scene between the letters is interpolated. Offline on a day and a night pan (330 and 112 px/frame):
          * text, bars, icons and the popup whole, no rectangle. */
         /* build 25: the compass box the same way (a post behind it was cut off at the box's edge) */
-        else if ((compass && compass_up) || ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up)))
+        else if ((compass && compass_up) || ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up, phone_up, notif_up)))
         {
             const vec4 n0 = pc.t < 0.5 ? a0 : b0;
             const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);

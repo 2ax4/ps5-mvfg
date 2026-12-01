@@ -1035,11 +1035,15 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         (void)wait_label(f.label);
     const uint64_t w0 = tsc();
     bool waited = false;
+    /* 2026-12-01: while the frame capture writes (~300 ms an image on the present thread), the worker must not refill
+     * the ring image or let a chain overwrite the output image being saved: torn captures otherwise (a real frame
+     * from two frames, seen at 25478). The game stalls for the capture either way; wait for it (up to 4 s). */
+    const bool capturing = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
     while ((int64_t)(__atomic_load_n(&g_present_started, __ATOMIC_ACQUIRE) - (seq - 2)) < 0 ||
            (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - (seq - 3)) < 0)
     {
         waited = true;
-        if (TSC_NS(w0, tsc()) > 500000000ull)
+        if (TSC_NS(w0, tsc()) > (capturing ? 4000000000ull : 500000000ull))
             break; /* something is stuck: carry on (counted) */
         usleep(100);
     }
@@ -1064,7 +1068,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     {
         const uint64_t o0 = tsc();
         while ((int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - (seq - 2)) < 0 &&
-               TSC_NS(o0, tsc()) < 30000000ull)
+               TSC_NS(o0, tsc()) < (__atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0 ? 4000000000ull : 30000000ull))
             usleep(100);
     }
 #if G6_MVFG
