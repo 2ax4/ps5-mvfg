@@ -8,6 +8,8 @@
  * Commands: a text file /data/ps5-framegen-logs/ps5-fg-pad.txt, read and deleted at the next poll (every 500 ms):
  *   set <rx> <ry> <ms>          hold the right stick at rx, ry (0..255, 128 = centre) for ms milliseconds
  *   sweep <amp> <half_ms> <ms>  rx = 128 + amp, then 128 - amp, switching every half_ms, for ms milliseconds
+ *   vsweep <amp> <half_ms> <ms> the same on ry (the camera tilts down, then up): for vertical pans, which a held
+ *                               tilt cannot give - the camera reaches its limit in under half a second
  *   press <hexmask> <ms>        hold buttons (ScePadData bits: d-pad down 0x40, cross 0x4000) for ms milliseconds
  *   move <lx> <ly> <ms>         hold the left stick
  *   trig <l2> <r2> <ms>         hold the triggers (0..255 each: brake / accelerate in a vehicle)
@@ -18,6 +20,7 @@ static volatile bool g_pad_on = false; /* /data/ps5-fg-testpad existed when the 
 static bool g_pad_tried = false;
 static volatile uint64_t g_pad_until = 0, g_pad_start = 0, g_pad_half = 0; /* tsc */
 static volatile int g_pad_rx = 128, g_pad_ry = 128, g_pad_amp = 0;       /* amp != 0: sweep */
+static volatile int g_pad_vert = 0;                                      /* the sweep is on ry */
 static volatile uint64_t g_pad_btn_until = 0, g_pad_move_until = 0;
 static volatile uint32_t g_pad_btn = 0;
 static volatile int g_pad_lx = 128, g_pad_ly = 128;
@@ -48,12 +51,18 @@ static void pad_apply(uint8_t *d)
     }
     if (until == 0 || now >= until)
         return;
-    int rx = g_pad_rx;
+    int rx = g_pad_rx, ry = g_pad_ry;
     const int amp = g_pad_amp;
     if (amp != 0 && g_pad_half != 0)
-        rx = 128 + ((((now - g_pad_start) / g_pad_half) & 1ull) ? -amp : amp);
+    {
+        const int s = 128 + ((((now - g_pad_start) / g_pad_half) & 1ull) ? -amp : amp);
+        if (g_pad_vert)
+            rx = 128, ry = s;
+        else
+            rx = s;
+    }
     d[6] = (uint8_t)(rx < 0 ? 0 : (rx > 255 ? 255 : rx));
-    d[7] = (uint8_t)g_pad_ry;
+    d[7] = (uint8_t)(ry < 0 ? 0 : (ry > 255 ? 255 : ry));
     g_pad_applied++;
 }
 static void padhook_poll(void)
@@ -87,9 +96,11 @@ static void padhook_poll(void)
         g_pad_rx = a, g_pad_ry = b, g_pad_amp = 0;
         g_pad_until = now + (uint64_t)(c > 60000 ? 60000 : c) * ms;
     }
-    else if (sscanf(buf, "sweep %d %d %d", &a, &b, &c) == 3 && a > 0 && a <= 127 && b >= 50 && c > 0)
+    else if ((sscanf(buf, "sweep %d %d %d", &a, &b, &c) == 3 || sscanf(buf, "vsweep %d %d %d", &a, &b, &c) == 3) && a > 0 &&
+             a <= 127 && b >= 50 && c > 0)
     {
         g_pad_until = 0;
+        g_pad_vert = buf[0] == 'v' ? 1 : 0;
         g_pad_ry = 128, g_pad_amp = a, g_pad_half = (uint64_t)b * ms, g_pad_start = now;
         g_pad_until = now + (uint64_t)(c > 60000 ? 60000 : c) * ms;
     }
