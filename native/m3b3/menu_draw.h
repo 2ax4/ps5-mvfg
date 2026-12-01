@@ -83,7 +83,7 @@ static const md_item MD_PITEMS[PI_COUNT] = {
     {"◷", "Frame rate", 4, {"OFF", "UNLOCKED", "40 LOCK", "FULL"},
      "UNLOCKED lifts the 30 cap. 40 LOCK needs 120 Hz output\n(a 120 Hz screen). Applies at the next launch."},
     {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
-     "FORCED asks for 120 Hz output (needs a 120 Hz screen):\nright away and at every launch."},
+     "FORCED asks for 120 Hz output (a 120 Hz screen), at once\nand at every launch; Frame rate OFF then gets 40 LOCK."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
     {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},

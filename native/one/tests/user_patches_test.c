@@ -331,6 +331,10 @@ static void test_apply(const char *repo_xml) {
         switch_on(on[i]);
     up_load();
     CHECK(up_want == 9, "switched on and usable: %d (9 expected)", up_want);
+    /* 0.6: a switched-on frame-rate entry ("60 FPS" writes the game's frame step) keeps "40 LOCK" from going on by
+     * itself with 120 Hz FORCED (patches.inc) */
+    CHECK(up_wants_site(0x0afab4a0u, 4) == 1, "the frame step is written by a switched-on entry");
+    CHECK(up_wants_site(0x0afab4a4u, 4) == 0, "nothing switched on writes just past the frame step");
 
     g_mem = mmap(NULL, VA_EBOOT_END, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     CHECK(g_mem != MAP_FAILED, "mmap");

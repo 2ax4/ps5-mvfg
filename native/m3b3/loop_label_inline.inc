@@ -4,7 +4,8 @@
  *  - before arming, module_start times the display's vblank on the game's handle (measure_refresh):
  *    ~120 Hz -> 2 generated per real (t = 1/3, 2/3) at a 40 fps base; ~60 Hz -> 1 (t = 1/2) at 30 fps.
  *    The hook's limiter period is (gens + 1) vblanks, so each real frame and each generated one is on
- *    screen for exactly one vblank: gen 1/3, gen 2/3, real (or gen 1/2, real).
+ *    screen for exactly one vblank: gen 1/3, gen 2/3, real (or gen 1/2, real). Never shorter than the frame the
+ *    game is timed for (game_fps_read, 2026-12-01): as shipped that is 30 fps, and faster it ran too fast.
  *  - the SetFlip hook keeps the limiter + display back-pressure (VideoOut holding > gens + 1 of our flips)
  *    and replaces the game's flip with a colour flush + a "frame N rendered" label in its own DCB.
  *  - THE GATE (gens 2): the hook holds the game's NEXT frame (its DCB is submitted after the hook returns)
@@ -16,7 +17,7 @@
  *  - presentation: our 4 registered buffers in rotation; before writing one, wait until VideoOut shows
  *    neither it nor a queued flip of it (the per-buffer guard: its last flip must be older than the one on
  *    screen). 3 flips per frame need that; the paced loop's two fixed pairs only fit 2.
- *  - pause/stop restore the game's own flip rate (gens: 1 = 30 at 60 Hz, 2 = 40 at 120 Hz), not a fixed 1. */
+ *  - pause/stop restore the game's own flip rate (the period's vblanks - 1: 1 = 30 at 60 Hz, 2 = 40 at 120 Hz). */
 
 #include <sys/stat.h>
 
@@ -246,28 +247,104 @@ static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
     const double den = (double)n * sxx - sx * sx;
     return rc == 0 && den > 0 ? (uint64_t)(((double)n * sxy - sx * sy) / den + 0.5) : 0;
 }
+/* ---- the frame rate the game is timed for (the game-speed fix, 2026-12-01) ----
+ * As shipped, the game moves its world on by a fixed step per frame: it is timed for 30 fps (its own flip rate holds
+ * it there). Our limiter took over that pacing at refresh / (generated + 1) - 40 fps at 120 Hz, and up to the refresh
+ * with frame generation OFF - so with no frame-rate patch the game ran fast (Peynirli's report; reproduced on the
+ * owner's Pro 13.00 at 120 Hz with no lock: "seems faster" at 40, "clearly fast" with frame generation OFF). Every
+ * frame-rate patch (the built-in UNLOCKED / 40 LOCK / FULL, the PS Patch System's 60 FPS / 40 FPS) rewrites the
+ * game's 1/30 s step (a variable in its data, at 0x0afab4a0) and takes out the code that forces it, and the game then
+ * measures its frame time: any rate is the right speed, and only a lock (40) is kept. That variable is read here at
+ * bring-up, so it holds whoever applied the patch - the game's code itself cannot be read from inside the game (its
+ * text is execute-only). The real-frame period is then never shorter than the game's frame: frame generation OFF
+ * keeps the game's pace. */
+#define GT_STEP ((const volatile uint32_t *)(uintptr_t)0x0afab4a0ull) /* the game's frame step (data, RW segment) */
+#define GT_STEP_STOCK 0x3d088889u   /* 1/30 s: as shipped */
+#define GT_STEP_PATCHED 0x39aec33eu /* what every frame-rate patch writes there (game_patches.h, the XML's) */
+static uint32_t g_game_fps = 0; /* the game's frame rate to keep; 0 = free (no cap of ours) */
+static const char *g_game_fps_why = "not read yet";
+static uint32_t g_game_step = 0;
+static bool data_flag(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+static void game_fps_read(void)
+{
+    g_game_step = *GT_STEP;
+    if (g_game_step == GT_STEP_STOCK)
+        g_game_fps = 30, g_game_fps_why = "no frame-rate patch: the game steps its world per frame, timed for 30 fps";
+    else if (g_game_step != GT_STEP_PATCHED)
+        g_game_fps = 0, g_game_fps_why = "its frame step holds a value this build does not know - no cap of ours";
+    else if (data_flag("/data/ps5-fg-patch-fps-40"))
+        g_game_fps = 40, g_game_fps_why = "40 LOCK: the game measures its frame time, kept at 40";
+    else if (data_flag("/data/ps5-fg-patch-120hz") && !data_flag("/data/ps5-fg-patch-fps-unlock") &&
+             !data_flag("/data/ps5-fg-patch-fps-full"))
+        g_game_fps = 40, g_game_fps_why = "120 Hz FORCED: 40 LOCK (the launcher's own, on by itself, or a frame-rate "
+                                          "patch of your XML) - the game measures its frame time, kept at 40";
+    else
+        g_game_fps = 0, g_game_fps_why = "a frame-rate patch (UNLOCKED / FULL / the PS Patch System's): the game "
+                                         "measures its frame time - any rate is its speed";
+}
+/* how many vblanks one game frame needs (0 = no need): a 2 % margin keeps 40 fps at 119.88 Hz three vblanks */
+static uint64_t game_vblanks(uint64_t vb)
+{
+    if (!g_game_fps || !vb)
+        return 0;
+    const double need = (double)g_tsc_hz / (double)g_game_fps / (double)vb - 0.02;
+    uint64_t k = need > 0.0 ? (uint64_t)need : 0;
+    if ((double)k < need)
+        k++;
+    return k;
+}
+/* the limiter's period for a generated count: (gens + 1) vblanks - each frame on screen for one - and never shorter
+ * than the game's frame */
+static uint64_t period_for(uint32_t gens, uint64_t vb)
+{
+    const uint64_t k = game_vblanks(vb);
+    return vb * (k > gens + 1 ? k : (uint64_t)gens + 1);
+}
 static void measure_refresh(int32_t handle)
 {
     int32_t rc = 0;
     const uint64_t vb = fit_vblank(handle, 240, &rc);
     g_refresh_rc = rc;
     const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
+    game_fps_read();
     uint32_t gens = 1;
     if (rc == 0 && hz > 20.0 && hz < 300.0)
     {
         gens = hz >= 100.0 ? 2u : 1u;
+        /* the game's frame decides it when known: 30 fps at 60 Hz -> 1, 40 at 120 Hz -> 2, 60 at 60 Hz -> 0 */
+        const uint64_t k = game_vblanks(vb);
+        if (k)
+            gens = k - 1 < 2 ? (uint32_t)(k - 1) : 2u;
         g_vblank_ticks = vb;
-        g_period_ticks = vb * (gens + 1);
     }
     /* the owner can force one generated frame at 120 Hz (e.g. 60 fps base): the file's existence */
     {
         struct stat st;
         if (stat("/data/ps5-fg-x2", &st) == 0)
-            gens = 1, g_period_ticks = g_vblank_ticks * 2;
+            gens = 1;
     }
+    g_period_ticks = period_for(gens, g_vblank_ticks);
     g_gens = gens;
     g_gens_auto = gens;
-    g_game_flip_rate = (int32_t)gens; /* the game's own rate for this base: interval gens + 1 */
+    /* the game's own rate for this period when we stop (interval = vblanks per real frame; VideoOut's rates go to 2) */
+    {
+        const uint64_t iv = g_vblank_ticks ? g_period_ticks / g_vblank_ticks : 2;
+        g_game_flip_rate = (int32_t)(iv > 3 ? 2 : iv ? iv - 1 : 0);
+    }
+    if (g_game_fps)
+        flog("/data/ps5-worker.txt", "game frame rate: %u fps (step %08x) - %s\n", g_game_fps, g_game_step,
+             g_game_fps_why);
+    else
+        flog("/data/ps5-worker.txt", "game frame rate: free (step %08x) - %s\n", g_game_step, g_game_fps_why);
+    if (g_game_fps && game_vblanks(g_vblank_ticks) > (uint64_t)gens + 1)
+        flog("/data/ps5-worker.txt",
+             "game frame rate: %u fps does not fill %.2f Hz with %u generated per real frame - the game is kept at %u "
+             "(its right speed) and some frames stay on screen longer; Frame rate -> 40 LOCK gives an even 40 -> 120\n",
+             g_game_fps, hz, gens, g_game_fps);
     flog("/data/ps5-worker.txt",
          "refresh: handle %d wait rc 0x%08x vblank %.3f ms (%.2f Hz) -> %u generated per real frame, base %.2f fps, "
          "limiter %llu ticks, restore flip rate %d\n",
@@ -299,7 +376,8 @@ static const char *fg_off_reason(void)
 
 /* the live switches, read with the toggle (twice a second): how many generated frames per real one
  * (gens0 = none: the game's own cost alone; gens1 = one), and the gate. A changed count retimes the
- * limiter to (gens + 1) vblanks; going from none back to some restarts LSFG's history (Reset), so it
+ * limiter to (gens + 1) vblanks, never shorter than the game's frame (so OFF keeps the game's own pace, not the
+ * refresh); going from none back to some restarts LSFG's history (Reset), so it
  * never interpolates across the frames it skipped. */
 static void poll_live_switches(void)
 {
@@ -313,7 +391,7 @@ static void poll_live_switches(void)
     if (want != g_gens)
     {
         const uint32_t was = g_gens;
-        g_period_ticks = g_vblank_ticks * (want + 1);
+        g_period_ticks = period_for(want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
         g_gens = want;
         g_gens_changes++;
         if (was == 0 && g_backend)
@@ -1227,7 +1305,7 @@ static void refresh_track(void)
         return;
     const uint64_t nv = (cur * 3 + vb) / 4; /* a quarter of the way: steady against one noisy reading */
     g_vblank_ticks = nv;
-    g_period_ticks = nv * ((uint64_t)g_gens + 1);
+    g_period_ticks = period_for(g_gens, nv);
     if (logged < 12)
     {
         logged++;

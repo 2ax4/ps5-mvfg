@@ -14,6 +14,7 @@
 #include "game_patches.h"
 
 #define GP_BASE 0x400000u /* the XML's addresses are the eboot's at its usual base */
+#define GP_STEP_SITE 0x0afab4a0u /* the game's 1/30 s frame step (data): every frame-rate patch rewrites it */
 
 /* A base PS5 cannot start the game with frame generation unless "GPU memory -1 GiB" is on: the game's one 6236 MiB GPU
  * block no longer fits after our display buffers (a tester's 11.20 log: 6126 MiB left, rc 0x80020023, crash). So on a
@@ -178,6 +179,21 @@ int one_patch_game(int pid) {
         }
         n += want[i];
     }
+    /* 120 Hz FORCED (the menu) with no frame-rate patch: as shipped the game moves its world on by a fixed step per
+     * frame, timed for 30 fps, and frame generation's 40 -> 120 would run it a third too fast (Peynirli's report,
+     * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the
+     * player's own XML is switched on (every one writes the game's frame step at GP_STEP_SITE). The module keeps the
+     * game at the rate it is timed for either way (loop_label_inline.inc, game_fps_read). */
+    if (!fps && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
+        for (int i = 0; i < GP_COUNT; i++)
+            if (strcmp(GP_PATCHES[i].id, "fps-40") == 0 && !want[i]) {
+                want[i] = 1;
+                n++;
+                if (!said)
+                    out("game patches: 120 Hz output is FORCED and no frame-rate patch is on: \"%s\" switched on "
+                        "automatically - as shipped the game is timed for 30 fps and runs fast at 40 (the menu's Frame "
+                        "rate picks another)\n", GP_PATCHES[i].name);
+            }
     if (!said) {
         out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
             model == GP_MODEL_BASE ? "base PS5" : model == GP_MODEL_PRO ? "PS5 Pro" : "not known (nothing automatic)");

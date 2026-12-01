@@ -250,6 +250,23 @@ static struct {
 
 /* the switched-on entries, with the game stopped, after the built-in patches (gp_want: the ones applied or kept at
  * this launch, whose sites a player's line may not change) */
+/* does a switched-on entry write anywhere in [addr, addr + len) (XML addresses)? Read-only, before anything is applied
+ * (patches.inc: a frame-rate entry of the player's own keeps "40 LOCK" from going on by itself) */
+static int up_wants_site(uint32_t addr, uint32_t len) {
+    static struct xp_line l;
+    for (int k = 0; k < up_n; k++) {
+        const struct up_ent *u = &up_ents[k];
+        if (u->state != UP_WANT)
+            continue;
+        size_t pos = u->e.body;
+        char lwhy[XP_WHY_MAX];
+        while (xp_next_line(up_files[u->file].buf, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+            if (up_overlaps(l.addr, l.len, addr, len))
+                return 1;
+    }
+    return 0;
+}
+
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
     if (!up_want)
         return;
