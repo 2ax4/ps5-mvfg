@@ -26,7 +26,7 @@
  * the generated frame showed A and B unwarped, blended - a band of double image (real frames, 11.60, 219 px/frame:
  * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
 #define FG_LEVELS 9
-#define FG_PASSES 8
+#define FG_PASSES 9
 
 struct fg_push
 {
@@ -123,6 +123,7 @@ static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
 static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
 static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
+static VkDescriptorSet g_fg_set_hole[2]; /* pass 8, per generated frame */
 static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
@@ -264,12 +265,12 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
-                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST};
+                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST}, t8[] = {ST, SB, SB, SB};
     const uint64_t c0 = tsc();
     const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
-                    fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7);
-    flog(L, "mvfg: 8 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
+                    fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t8, 4);
+    flog(L, "mvfg: 9 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
 
@@ -375,6 +376,17 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
             w.commit(device);
             sets = sets && g_fg_set_down[h][l] && g_fg_set_up[h][l];
         }
+    for (int h = 0; h < 2; h++)
+    {
+        g_fg_set_hole[h] = alloc_set(8);
+        w.begin(g_fg_set_hole[h]);
+        w.image(ST, g_fg_lvl[h][0]);
+        w.buffer(g_fg_keys, keys_bytes);
+        w.buffer(g_fg_snap, snap_bytes);
+        w.buffer(g_fg_tags, 64);
+        w.commit(device);
+        sets = sets && g_fg_set_hole[h];
+    }
     for (int r = 0; r < 3; r++)
         for (int g = 0; g < 2; g++)
             for (int target = 0; target < 2; target++)
@@ -663,6 +675,10 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
         for (int l = FG_LEVELS - 1; l >= 0; l--)
             fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+        /* pass 8: a hole A does not show with its filled motion takes the background's (mvfg.comp) */
+        pc.t = h == 0 ? pc.t0 : pc.t1;
+        pc.half_ = h;
+        fg_dispatch(cmd, 8, g_fg_set_hole[h], pc, FG_RW, FG_RH);
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if (pc.hud_mask & 1u)

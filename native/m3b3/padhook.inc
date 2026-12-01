@@ -10,6 +10,7 @@
  *   sweep <amp> <half_ms> <ms>  rx = 128 + amp, then 128 - amp, switching every half_ms, for ms milliseconds
  *   press <hexmask> <ms>        hold buttons (ScePadData bits: d-pad down 0x40, cross 0x4000) for ms milliseconds
  *   move <lx> <ly> <ms>         hold the left stick
+ *   trig <l2> <r2> <ms>         hold the triggers (0..255 each: brake / accelerate in a vehicle)
  *   stop                        end the active commands
  * Every command ends by itself (at most 60 s), so a lost connection never leaves the camera turning.
  * /data/ps5-worker.txt says what was found and each command taken. */
@@ -20,6 +21,8 @@ static volatile int g_pad_rx = 128, g_pad_ry = 128, g_pad_amp = 0;       /* amp 
 static volatile uint64_t g_pad_btn_until = 0, g_pad_move_until = 0;
 static volatile uint32_t g_pad_btn = 0;
 static volatile int g_pad_lx = 128, g_pad_ly = 128;
+static volatile uint64_t g_pad_trig_until = 0;
+static volatile int g_pad_l2 = 0, g_pad_r2 = 0;
 static uint64_t g_pad_applied = 0;
 
 static void pad_apply(uint8_t *d)
@@ -34,6 +37,15 @@ static void pad_apply(uint8_t *d)
     }
     if (g_pad_move_until != 0 && now < g_pad_move_until)
         d[4] = (uint8_t)g_pad_lx, d[5] = (uint8_t)g_pad_ly;
+    if (g_pad_trig_until != 0 && now < g_pad_trig_until)
+    {
+        /* the analog values (ScePadData.analogButtons: l2, r2) and their digital bits (L2 0x100, R2 0x200) */
+        uint32_t b;
+        memcpy(&b, d, 4);
+        d[8] = (uint8_t)g_pad_l2, d[9] = (uint8_t)g_pad_r2;
+        b |= (g_pad_l2 > 0 ? 0x100u : 0u) | (g_pad_r2 > 0 ? 0x200u : 0u);
+        memcpy(d, &b, 4);
+    }
     if (until == 0 || now >= until)
         return;
     int rx = g_pad_rx;
@@ -93,8 +105,14 @@ static void padhook_poll(void)
         g_pad_lx = a, g_pad_ly = b;
         g_pad_move_until = now + (uint64_t)(c > 60000 ? 60000 : c) * ms;
     }
+    else if (sscanf(buf, "trig %d %d %d", &a, &b, &c) == 3 && a >= 0 && a <= 255 && b >= 0 && b <= 255 && c > 0)
+    {
+        g_pad_trig_until = 0;
+        g_pad_l2 = a, g_pad_r2 = b;
+        g_pad_trig_until = now + (uint64_t)(c > 60000 ? 60000 : c) * ms;
+    }
     else
-        g_pad_until = 0, g_pad_btn_until = 0, g_pad_move_until = 0; /* "stop", or anything not understood */
+        g_pad_until = 0, g_pad_btn_until = 0, g_pad_move_until = 0, g_pad_trig_until = 0; /* "stop", or anything not understood */
     flog("/data/ps5-worker.txt", "pad: command \"%.40s\" -> %s (overridden %llu)\n", buf,
-         (g_pad_until || g_pad_btn_until || g_pad_move_until) ? "active" : "stopped", (unsigned long long)g_pad_applied);
+         (g_pad_until || g_pad_btn_until || g_pad_move_until || g_pad_trig_until) ? "active" : "stopped", (unsigned long long)g_pad_applied);
 }
