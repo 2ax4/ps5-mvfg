@@ -599,7 +599,13 @@ void main()
                 inside += (fetch(frameA, q).a >= UI_A && fetch(frameB, q).a >= UI_A) ? 1u : 0u;
             }
     }
-    const bool map = inside >= 12u && (n >= 13u && (around >= 6u || steps >= 13u) ? true : (n <= 5u ? false : was_up));
+    /* r13: with 8-bit buffers the mark alone decides. The rim tests (n, steps, around) look for the panel's edge against
+     * the scene and miss it on bright ground: in daylight captures the minimap was not seen at all, so none of its
+     * rules ran and the icons on its rim were warped with the ground (automatic pan test, 11.60, r9-r12: 519-1839
+     * wrong still pixels there in daylight). Twelve of the sixteen points inside the panel marked in both frames is
+     * something only the panel does there. */
+    const bool map = !hdr() ? inside >= 12u
+                            : (n >= 13u && (around >= 6u || steps >= 13u) ? true : (n <= 5u ? false : was_up));
     const bool compass = compass_in(frameA) || compass_in(frameB);
     uint bits = (map ? HUD_MAP : 0u) | (compass ? HUD_COMPASS : 0u);
     tags.tag[3] = (pc.seq << HUD_SHIFT) | bits;
@@ -612,7 +618,13 @@ void main()
      * minimap was warped */
     const uint hud = tags.tag[3];
     const bool always = (pc.hud_mask & 17u) == 17u;
-    const bool fresh = (pc.hud_mask & 1u) != 0u && (hud >> HUD_SHIFT) == (pc.seq & HUD_SEQ);
+    /* r14: this block's answer or the block before's. Pass 7 writes the tag and the resolves read it in the same
+     * command buffer, and the first resolve often still read the previous block's: it then counted as "no answer",
+     * the minimap as not up, and none of its rules ran for that generated frame - measured on the console, 11.60:
+     * of the marked pixels on the minimap's rim 37-50 % were shown from the nearer real frame in the first generated
+     * frame and up to 100 % in the second, against 100 % in both with the boxes forced always on. What is on screen
+     * does not change from one block to the next, so the previous answer is as good. */
+    const bool fresh = (pc.hud_mask & 1u) != 0u && ((pc.seq - (hud >> HUD_SHIFT)) & HUD_SEQ) <= 1u;
     const bool map_up = always || (fresh && (hud & HUD_MAP) != 0u);
     const bool compass_up = always || (fresh && (hud & HUD_COMPASS) != 0u);
     /* an element is up with enough still edges in its box, in both directions (pass 7's votes) */
