@@ -850,6 +850,9 @@ dyn_done:
         if (s.image_loaded != 1) {
             out("ABORT: the thread did not fully read the image (status %lu: 2=short 3=open-failed 0=timeout)\n",
                 (unsigned long)s.image_loaded);
+            if (s.image_loaded == 3) /* v0.5 testers (base 13.60, 12.40): the plain reason, not just the code */
+                out("  -> the game could not open " IMAGE_PATH ": the game process cannot reach /data on this console. "
+                    "Start ShadowMount+ (or reinstall it from the payload manager), then launch the game again.\n");
             goto restore;
         }
         if (s.image_checksum != sum) {

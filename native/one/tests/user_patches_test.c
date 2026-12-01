@@ -41,11 +41,18 @@ static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
     memcpy(dst, (const void *)addr, n);
     return 0;
 }
+/* as ps5fg.c's wr(): at most 64 bytes a call (its read-back buffer) - v0.5 sent longer lines whole and they failed.
+ * g_fail_va (an offset into the image) makes the next write that covers it fail once: a write error mid-entry. */
+static uintptr_t g_fail_va;
 static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     (void)pid;
     const uintptr_t b = (uintptr_t)g_mem;
-    if (addr < b || addr + n > b + VA_EBOOT_END)
+    if (n > 64 || addr < b || addr + n > b + VA_EBOOT_END)
         return -1;
+    if (g_fail_va && addr <= b + g_fail_va && b + g_fail_va < addr + n) {
+        g_fail_va = 0;
+        return -1;
+    }
     memcpy((void *)addr, src, n);
     return 0;
 }
@@ -262,7 +269,22 @@ static void test_apply(const char *repo_xml) {
     snprintf(blur, sizeof(blur), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"ffff\"/>", GP_PATCHES[nb].lines[0].addr);
     char cave[160];
     snprintf(cave, sizeof(cave), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"cc\"/>", FP_CAVE_VA + GP_BASE + 0x10);
-    char a[4096];
+    /* long lines (v0.5.1): a 200-byte code line plus a jump, and an entry whose 100-byte line fails mid-write */
+    char hex200[401], hex100[201];
+    for (int i = 0; i < 200; i++)
+        snprintf(hex200 + 2 * i, 3, "%02x", (i * 7 + 1) & 0xff);
+    for (int i = 0; i < 100; i++)
+        snprintf(hex100 + 2 * i, 3, "%02x", 0xc0 | (i & 0x3f));
+    char longs[1200];
+    snprintf(longs, sizeof(longs),
+             "<Metadata Name=\"Long\" AppVer=\"01.002.001\"><PatchList>"
+             "<Line Type=\"bytes\" Address=\"0x00800000\" Value=\"%s\"/>"
+             "<Line Type=\"bytes\" Address=\"0x00800400\" Value=\"e9\"/></PatchList></Metadata>\n"
+             "<Metadata Name=\"Fails\" AppVer=\"01.002.001\"><PatchList>"
+             "<Line Type=\"bytes\" Address=\"0x00900000\" Value=\"aa\"/>"
+             "<Line Type=\"bytes\" Address=\"0x00900100\" Value=\"%s\"/></PatchList></Metadata>\n",
+             hex200, hex100);
+    char a[6144];
     snprintf(a, sizeof(a),
              "<Patch><TitleID><ID>PPSA38500</ID></TitleID>\n"
              "<Metadata Name=\"Good\" AppVer=\"01.002.001\" AppElf=\"eboot.bin\"><PatchList>"
@@ -285,8 +307,9 @@ static void test_apply(const char *repo_xml) {
              "<Line Type=\"bytes\" Address=\"0x0afab4a0\" Value=\"3ec3ae39\" /></PatchList></Metadata>\n"
              "<Metadata Name=\"Other elf\" AppVer=\"01.002.001\" AppElf=\"libfoo.prx\"><PatchList>"
              "<Line Type=\"bytes\" Address=\"0x00700000\" Value=\"55\"/></PatchList></Metadata>\n"
+             "%s"
              "</Patch>\n",
-             cave, blur);
+             cave, blur, longs);
     char p[400];
     snprintf(p, sizeof(p), "%s/a.xml", g_ours);
     put(p, a);
@@ -296,17 +319,18 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 9 + 9, "entries %d (9 + 10, the duplicate once)", up_n);
+    CHECK(up_n == 9 + 11, "entries %d (9 + 12, the duplicate once)", up_n);
     CHECK(find("Not ours") == NULL, "another game's entry listed");
     CHECK(find("Old version") && find("Old version")->state == UP_NA, "old version is unavailable");
     CHECK(find("Mask") && find("Mask")->state == UP_NA && strstr(find("Mask")->why, "not supported"), "mask");
     CHECK(find("Other elf") && find("Other elf")->state == UP_NA, "another elf is unavailable");
     CHECK(up_want == 0, "nothing switched on yet");
-    const char *on[] = {"Good", "Cave", "Blur clash", "Overlap good", "Old version", "Mask", "Outside", "Noop", "60 FPS"};
+    const char *on[] = {"Good", "Cave", "Blur clash", "Overlap good", "Old version", "Mask", "Outside", "Noop", "60 FPS",
+                        "Long", "Fails"};
     for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++)
         switch_on(on[i]);
     up_load();
-    CHECK(up_want == 7, "switched on and usable: %d (7 expected)", up_want);
+    CHECK(up_want == 9, "switched on and usable: %d (9 expected)", up_want);
 
     g_mem = mmap(NULL, VA_EBOOT_END, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     CHECK(g_mem != MAP_FAILED, "mmap");
@@ -315,6 +339,7 @@ static void test_apply(const char *repo_xml) {
     const uintptr_t base = (uintptr_t)g_mem;
     int want[GP_COUNT] = {0};
     want[nb] = 1; /* motion blur off is on at this launch */
+    g_fail_va = 0x500100 + 70; /* "Fails": its 100-byte line's second piece cannot be written (once) */
     up_apply(1, base, want);
     struct up_ent *u;
     u = find("Good");
@@ -335,6 +360,19 @@ static void test_apply(const char *repo_xml) {
     CHECK(u->state == UP_APPLIED && g_mem[0x045ec831 - GP_BASE] == 0x90 && g_mem[0x0afab4a0 - GP_BASE] == 0x3e,
           "60 FPS: %d %s", u->state, u->why);
     CHECK(find("Old version")->state == UP_NA && g_mem[0x300000] == 0, "an unavailable entry stays unwritten");
+    /* v0.5.1: a line over 64 bytes goes in (in pieces), and a failed write leaves nothing of its entry behind */
+    u = find("Long");
+    int long_ok = u && u->state == UP_APPLIED && g_mem[0x400400] == 0xe9;
+    for (int i = 0; long_ok && i < 200; i++)
+        long_ok = g_mem[0x400000 + i] == ((i * 7 + 1) & 0xff);
+    CHECK(long_ok, "Long: a 200-byte line written whole (state %d %s)", u ? u->state : -1, u ? u->why : "");
+    u = find("Fails");
+    int clean = g_mem[0x500000] == 0;
+    for (int i = 0; clean && i < 100; i++)
+        clean = g_mem[0x500100 + i] == 0;
+    CHECK(u && u->state == UP_SKIPPED && strstr(u->why, "nothing of it was kept") && clean,
+          "Fails: rolled back (state %d, %s, memory clean %d)", u ? u->state : -1, u ? u->why : "", clean);
+    CHECK(g_fail_va == 0, "the injected write failure was hit");
 
     up_write_list();
     size_t ll = 0;

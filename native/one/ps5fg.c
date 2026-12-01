@@ -497,9 +497,24 @@ static void sensors_finish(void) {
         pthread_join(g_sensors_th, NULL);
 }
 #endif
-/* the live switches in /data that are not the normal settings (mvfg, flow*, nosuspend): diagnostics that change what
- * frame generation does (nohudextra, nohudmask, hidegens, off, gens0/1, ...). A forgotten one cost several test rounds
- * (an 11.60 session's HUD rules were off for days), so they are listed at every start. */
+/* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
+ * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
+ * rules were off for days), so they are listed at every start. Not listed (v0.5.1): what the in-game menu writes - the
+ * players' own settings - and the files the launcher and the payload keep there. */
+static int switch_is_normal(const char *sw) {
+    static const char *const SAME[] = {"mvfg", "lsfg", "gens0", "gens1", "huddetect", "hudalways", "nostale", "nocut",
+                                       "nohudmask", "lsfg-hdr", "stats", "nosuspend", "patches", "loader.txt",
+                                       "auto.txt", "auto.pid", "autoarm", "armed.pid", "events.txt", "sensors.txt",
+                                       "m2inj.txt"};
+    static const char *const START[] = {"flow", "patch-", "xml-"};
+    for (size_t i = 0; i < sizeof(SAME) / sizeof(SAME[0]); i++)
+        if (!strcmp(sw, SAME[i]))
+            return 1;
+    for (size_t i = 0; i < sizeof(START) / sizeof(START[0]); i++)
+        if (!strncmp(sw, START[i], strlen(START[i])))
+            return 1;
+    return 0;
+}
 static void report_switches(void) {
     DIR *d = opendir("/data");
     if (!d)
@@ -512,7 +527,7 @@ static void report_switches(void) {
         if (strncmp(name, "ps5-fg-", 7) != 0)
             continue;
         const char *sw = name + 7;
-        if (!strcmp(sw, "mvfg") || !strncmp(sw, "flow", 4) || !strcmp(sw, "nosuspend") || !strcmp(sw, "loader.txt"))
+        if (switch_is_normal(sw))
             continue;
         const int k = snprintf(list + n, sizeof(list) - n, " %s", sw);
         if (k > 0 && (size_t)k < sizeof(list) - n)

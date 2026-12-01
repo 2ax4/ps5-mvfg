@@ -228,6 +228,26 @@ static void up_hex(char *s, size_t cap, const uint8_t *b, uint32_t n) {
         strcat(s, "..");
 }
 
+/* a line into the game: in pieces of at most 64 bytes (wr() reads each piece back into a 64-byte buffer and refuses
+ * anything longer - v0.5 sent whole lines, so every line over 64 bytes failed), then the whole range read back */
+#define UP_PIECE 64u
+static int up_write(pid_t pid, uintptr_t at, const uint8_t *src, uint32_t n) {
+    static uint8_t back[XP_LINE_MAX];
+    for (uint32_t off = 0; off < n; off += UP_PIECE)
+        if (wr(pid, at + off, src + off, n - off < UP_PIECE ? n - off : UP_PIECE) != 0)
+            return -1;
+    return n <= sizeof(back) && rd(pid, at, back, n) == 0 && memcmp(back, src, n) == 0 ? 0 : -1;
+}
+
+/* what one entry overwrote, so that a failed write puts all of it back (v0.5 left a half-applied entry in place: the
+ * jump into a code cave written, the cave's code not - and the game crashed) */
+#define UP_UNDO_BYTES (64u * 1024u)
+#define UP_UNDO_LINES 256u
+static uint8_t up_undo_bytes[UP_UNDO_BYTES];
+static struct {
+    uint32_t va, len, off;
+} up_undo[UP_UNDO_LINES];
+
 /* the switched-on entries, with the game stopped, after the built-in patches (gp_want: the ones applied or kept at
  * this launch, whose sites a player's line may not change) */
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
@@ -256,6 +276,7 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
         /* pass 1: every line checked, nothing written */
         size_t pos = u->e.body;
         int line = 0, noop = 0;
+        uint32_t undo_need = 0; /* bytes the lines that change something will overwrite */
         char lwhy[XP_WHY_MAX] = "";
         u->why[0] = 0;
         for (int r; !u->why[0] && (r = xp_next_line(b, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy))) != XP_LINE_NONE;
@@ -277,6 +298,12 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
             noop += same;
             if (same)
                 continue; /* the bytes already there: changes nothing, whoever owns them */
+            undo_need += l.len;
+            if (undo_need > UP_UNDO_BYTES || line - noop >= (int)UP_UNDO_LINES) {
+                snprintf(u->why, sizeof(u->why), "too large to apply safely (over %u bytes or %u lines)", UP_UNDO_BYTES,
+                         UP_UNDO_LINES);
+                break;
+            }
             for (size_t s = 0; s < sizeof(UP_KEEP) / sizeof(UP_KEEP[0]) && !u->why[0]; s++)
                 if (up_overlaps(va, l.len, UP_KEEP[s].va, UP_KEEP[s].len))
                     snprintf(u->why, sizeof(u->why), "line %d (%#x) would change %s", line + 1, l.addr, UP_KEEP[s].what);
@@ -303,33 +330,56 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
             out("your patch \"%s\" (%d line%s): already in place\n", u->e.name, line, line == 1 ? "" : "s");
             continue;
         }
-        /* pass 2: the writes, each read back */
+        /* pass 2: the writes, each read back; what a line overwrites is kept first, so a failure puts everything back */
         pos = u->e.body;
-        int ok = 0, n = 0;
+        int n = 0, failed = 0;
+        uint32_t nundo = 0, undo_off = 0;
         out("your patch \"%s\" (%s, %d line%s):\n", u->e.name, up_files[u->file].name, line, line == 1 ? "" : "s");
-        while (xp_next_line(b, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK) {
+        while (!failed && xp_next_line(b, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK) {
             const uint32_t va = l.addr - GP_BASE;
             char was[24], now[24];
             n++;
-            if (rd(pid, base + va, cur, l.len) != 0)
-                continue;
+            if (rd(pid, base + va, cur, l.len) != 0) {
+                failed = n;
+                out("  %#010x +%u: cannot be read any more\n", l.addr, l.len);
+                break;
+            }
+            if (memcmp(cur, l.bytes, l.len) == 0)
+                continue; /* already these bytes */
             up_hex(was, sizeof(was), cur, l.len);
             up_hex(now, sizeof(now), l.bytes, l.len);
-            const int w = memcmp(cur, l.bytes, l.len) == 0 ||
-                          (wr(pid, base + va, l.bytes, l.len) == 0 && rd(pid, base + va, cur, l.len) == 0 &&
-                           memcmp(cur, l.bytes, l.len) == 0);
-            ok += w;
-            out("  %#010x +%u: %s -> %s%s\n", l.addr, l.len, was, now, w ? "" : "  WRITE FAILED");
-            if (w && ndone < UP_MAX_RANGES) {
-                done[ndone].va = va, done[ndone].len = l.len, done[ndone].ent = k;
-                ndone++;
+            if (nundo >= UP_UNDO_LINES || undo_off + l.len > UP_UNDO_BYTES) { /* pass 1 sized it; never expected */
+                failed = n;
+                out("  %#010x +%u: no room to keep its old bytes - not written\n", l.addr, l.len);
+                break;
             }
+            memcpy(up_undo_bytes + undo_off, cur, l.len);
+            up_undo[nundo].va = va, up_undo[nundo].len = l.len, up_undo[nundo].off = undo_off;
+            nundo++, undo_off += l.len;
+            const int w = up_write(pid, base + va, l.bytes, l.len) == 0;
+            out("  %#010x +%u: %s -> %s%s\n", l.addr, l.len, was, now, w ? "" : "  WRITE FAILED");
+            if (!w)
+                failed = n;
         }
-        u->state = ok == n ? UP_APPLIED : UP_SKIPPED;
-        if (ok != n)
-            snprintf(u->why, sizeof(u->why), "%d of %d lines written (partly applied)", ok, n);
-        applied += ok == n;
-        out("  -> %s\n", ok == n ? "applied" : u->why);
+        if (failed) {
+            /* back to what the game had, newest first (the failed line too: some of its pieces may be in) */
+            int back_ok = 1;
+            for (uint32_t i = nundo; i-- > 0;)
+                back_ok &= up_write(pid, base + up_undo[i].va, up_undo_bytes + up_undo[i].off, up_undo[i].len) == 0;
+            u->state = UP_SKIPPED;
+            snprintf(u->why, sizeof(u->why), back_ok ? "line %d could not be written - nothing of it was kept"
+                                                     : "line %d could not be written, and putting it back FAILED",
+                     failed);
+            out("  -> %s%s\n", u->why, back_ok ? "" : " - close the game now, it may crash");
+            continue;
+        }
+        for (uint32_t i = 0; i < nundo && ndone < UP_MAX_RANGES; i++) {
+            done[ndone].va = up_undo[i].va, done[ndone].len = up_undo[i].len, done[ndone].ent = k;
+            ndone++;
+        }
+        u->state = UP_APPLIED;
+        applied++;
+        out("  -> applied\n");
     }
     out("your patches: %d applied\n", applied);
 }
