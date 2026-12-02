@@ -783,10 +783,16 @@ void main()
      * HUD pixels came out wrong - automatic pan test, 11.60, 152-200 px/frame, three sets each: 1009-2523 wrong still
      * pixels at the minimap with the rules, 50-76 without; and a vehicle is not up there. */
     const bool nearhud = p.y < 300 || (p.x < 850 && p.y > 1600);
-    const bool lite = (pc.hud_mask & 128u) != 0u; /* bit 7: a cost switch (mvfg.inc) - none of our per-pixel extras */
+    /* cost switches (mvfg.inc). Bit 7, "floor": the two warped samples blended and nothing else - what the pass costs
+     * at the least. Bit 8: no depth / motion visibility test on A. */
+    if ((pc.hud_mask & 128u) != 0u)
+    {
+        imageStore(outImg, p, bytes(mix(cA, cB, pc.t).rgb, cB.a));
+        return;
+    }
     bool visA = inA;
     const uint prev = pc.seq - 1u;
-    if (visA && (tags.tag[slot_of(prev)] & ~CUT) == prev)
+    if (visA && (pc.hud_mask & 256u) == 0u && (tags.tag[slot_of(prev)] & ~CUT) == prev)
     {
         /* is the point hidden in A by something nearer? (frame j-1's depth, snapshotted two blocks ago) */
         const ivec2 ra = ivec2(qA / S);
@@ -815,7 +821,7 @@ void main()
          * (frame j-1's own motion there) must move like the point: otherwise it is another object and the point is
          * hidden. Offline on two driving sets: error around the car 6.87 -> 5.62 and 9.39 -> 9.09. */
 #if MVFG_R5_MOTION
-        if (visA && !nearhud && !lite)
+        if (visA && !nearhud)
         {
             const ivec2 rc = clamp(ra, ivec2(0), ivec2(RW - 1u, RH - 1u));
             const vec2 mA = unpackHalf2x16(snap.px[slot_of(prev) * RN + uint(rc.y) * RW + uint(rc.x)].x);
@@ -961,7 +967,7 @@ void main()
     /* all(bvec) and not a chain of &&: each && costs the pass about twenty words in branches, and it is at the size
      * the console's shader compiler takes. (A's depth is read without asking whether its snapshot is this block's:
      * after a camera cut that is one frame of the old rule.) */
-    const bool passing = !lite && all(bvec3(!hole, v.z > 1.25 * depth_at(pc.seq, r), v.z > 1.25 * depth_at(prev, r)));
+    const bool passing = all(bvec3(!hole, v.z > 1.25 * depth_at(pc.seq, r), v.z > 1.25 * depth_at(prev, r)));
     if (du < 3.0 && length(m) > 2.0 && !passing)
         o = (a0 + b0) * 0.5;
     /* overlays the game's vectors do not describe (the minimap's moving map, owner 2026-11-28; HUD markers): where
@@ -1066,7 +1072,7 @@ void main()
          * came out in dashes, real frames at 136 px/frame). What tells the crossing thing from UI is that neither
          * sample carries the mark: both are world. Under a letterbox bar or beside a panel one of the two is marked. */
         const bool world_crosses = all(bvec4(inA, inB, !rejA, !rejB)) && max(cA.a, cB.a) < 200.0;
-        if (lite || !world_crosses || ui_edge_px(p, osz))
+        if (!world_crosses || ui_edge_px(p, osz))
             o = nr;
     }
     imageStore(outImg, p, bytes(o.rgb, b0.a));

@@ -107,9 +107,9 @@ static volatile bool g_fg_on = false;
 static volatile bool g_fg_test_noresolve = false;
 /* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
  * additions can be left out live, to measure what it costs. /data/ps5-fg-test-nop8: no pass 8 (the hole motion
- * check); -nofill: pass 5 without the fill from the hole's border (hud_mask bit 6); -lite: the resolve without the
- * motion check on A, the thin-object test and the 16-tap UI test (bit 7). */
-static volatile bool g_fg_test_nop8 = false, g_fg_test_nofill = false, g_fg_test_lite = false;
+ * check); -nofill: pass 5 without the fill from the hole's border (hud_mask bit 6); -floor: the resolve is the two
+ * warped samples blended and nothing else (bit 7); -novis: no depth / motion visibility test on A (bit 8). */
+static volatile bool g_fg_test_nop8 = false, g_fg_test_nofill = false, g_fg_test_lite = false, g_fg_test_novis = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 /* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
@@ -607,10 +607,11 @@ static void mvfg_poll(void)
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
         g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
         {
-            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill"), c = sw_on("/data/ps5-fg-test-lite");
+            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill"), c = sw_on("/data/ps5-fg-test-floor");
+            g_fg_test_novis = sw_on("/data/ps5-fg-test-novis");
             if (a != g_fg_test_nop8 || b != g_fg_test_nofill || c != g_fg_test_lite)
                 flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: cost switches - pass 8 %s, border fill %s, resolve %s\n", a ? "OFF" : "on",
-                     b ? "OFF" : "on", c ? "LITE" : "full");
+                     b ? "OFF" : "on", c ? "FLOOR" : "full");
             g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
         }
     }
@@ -681,7 +682,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
      * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
-                  (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u);
+                  (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) | (g_fg_test_novis ? 256u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
