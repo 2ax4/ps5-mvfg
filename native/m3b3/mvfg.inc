@@ -42,6 +42,7 @@ struct fg_push
     uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
     uint32_t rw, rh; /* the render size the pass works at (mvfg.comp); pyramid passes: the finer level's */
     float s;         /* FG_OW / rw */
+    float vib, con;  /* pass 9's restore (v0.9): the colour grade of the sharpening pass (post_rcas.inc), or 0 */
 };
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/ps5-fg-nohudmask turns it off */
@@ -1300,12 +1301,15 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
 
 /* the hybrid's two halves (mvfg.comp pass 9), on the resolve sets of frame count % 3 = r: restore = false saves LSFG's
  * UI pixels of each generated frame (right after LSFG's Record), true puts them back over FSR3's (after fsr3_record) */
-static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t gens, uint32_t target, bool restore)
+static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t gens, uint32_t target, bool restore,
+                        float vib = 0.0f, float con = 0.0f)
 {
     if (gens < 1 || gens > 2)
         return;
     fg_push pc = {};
     pc.seq = (uint32_t)seq;
+    pc.vib = vib; /* v0.9: FSR3 built its frames from the sharpened, graded pictures - LSFG's UI pixels get the grade */
+    pc.con = con;
     for (uint32_t g = 0; g < gens; g++)
     {
         pc.half_ = (restore ? 2u : 0u) + g;

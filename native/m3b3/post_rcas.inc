@@ -443,7 +443,13 @@ static int post_rcas_once(VkCommandBuffer cmd, uint64_t seq, int ring_idx, bool 
     const bool mv = gen_mvfg && g_fg_post_sets;
     if (!post_wanted(ring_idx) || g_fg_hdr || g_lh_installed || FG_PROF(10) || (!fs && !mv))
         return -1;
-    const uint64_t count = g_backend->Count(); /* the count the generator's record is about to give this frame */
+    /* the count the generator's record is about to give this frame - in the hybrid, the count LSFG's Record has just
+     * given it (FSR3 then uses that one, g_hybrid_noadv) */
+#if G6_FSR3
+    const uint64_t count = g_backend->Count() - (g_hybrid_noadv ? 1u : 0u);
+#else
+    const uint64_t count = g_backend->Count();
+#endif
     if ((int)(count % 3) != ring_idx)
         return -1;
     /* the HUD's state for the sharpening (skip_rcas_hud): the HUD check of this block has not run yet at this point

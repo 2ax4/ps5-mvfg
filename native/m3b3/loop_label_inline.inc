@@ -1409,12 +1409,13 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                 hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, false);
         }
         /* the sharpening pass, once (post_rcas.inc): the real frame's dispatch before the generator's, which then
-         * builds its frames from the sharpened pictures. FSR3 without the hybrid, or MOTION. */
+         * builds its frames from the sharpened pictures. FSR3 (v0.9: the hybrid too - its restore below grades
+         * LSFG's UI pixels the same way; the sharpening leaves UI pixels alone anyway), or MOTION. */
         {
             const chain_slot &ps = g_slots[(seq - 1) % 3];
             const bool prev_ran = ps.seq == seq - 1 && __atomic_load_n(&ps.state, __ATOMIC_ACQUIRE) == SLOT_CALLED;
             const bool gen_fsr3 = g_fsr3_on && g_fsr3_ready;
-            post_slot = post_rcas_once(cmd, seq, ring_idx, gen_fsr3 && !hybrid,
+            post_slot = post_rcas_once(cmd, seq, ring_idx, gen_fsr3,
                                        !gen_fsr3 && g_fg_on && g_fg_ready && !g_fg_copy, prev_ran);
         }
         const bool has_gens = (g_fsr3_on && g_fsr3_ready)
@@ -1424,7 +1425,18 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                                          : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
                                                     : (g_backend->Record(cmd, gens, target) && lh_ok)));
         if (hybrid && hy_lsfg && g_hybrid_noadv && has_gens)
-            hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, true);
+        {
+            /* FSR3 read the sharpened pictures (post_slot from post_rcas_once): the UI pixels put back get the same
+             * colour grade; otherwise the old path grades every frame afterwards, these pixels with it */
+            float vib = 0.0f, con = 0.0f;
+            if (post_slot >= 0)
+            {
+                const post_push pp = post_constants(seq);
+                vib = pp.vibrance;
+                con = pp.contrast;
+            }
+            hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, true, vib, con);
+        }
         g_hybrid_noadv = false;
         /* LSFG generated (or tried): the game's motion snapshot, and the Guard on its frames (mvfg.inc) */
         if (!(g_fsr3_on && g_fsr3_ready) && !(g_fg_ready && g_fg_copy) && !g_fg_on)
