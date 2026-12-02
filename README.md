@@ -177,6 +177,13 @@ the rows match, CUSTOM when they match none, STOCK at the shipped defaults. Text
 (`third_party/dejavu-fonts/LICENSE`). To see the menu on a PC with the console's own drawing code:
 `python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
 
+**MOTION and FSR3 at the render size** (always on): each frame they take the render size from the game's motion
+texture (2560x1440, 1920x1080 or 1280x720; the motion scale to 4K becomes 1.5, 2 or 3), and after a change they show
+real frames until their history holds the new size only. Motion vectors that are NaN or infinite are replaced by the
+game's own no-motion value (-10000, -10000, what it writes for the sky); every other vector is used as the game wrote
+it. `ps5-worker.txt` logs per 300 frames how many were replaced and how many finite ones were longer than the render
+is wide (`mvfg: motion vectors ...`, `fsr3: ...`). LSFG uses no motion vectors.
+
 **Stats overlay** (the menu's **Game patches** > **Overlay**): small text in the top-left corner - real and total fps (our
 own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan
 duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the

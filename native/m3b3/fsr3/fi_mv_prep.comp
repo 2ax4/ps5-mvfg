@@ -1,6 +1,7 @@
 #version 450
-// Phase 2 Pass 11: Snapshot live 2560x1440 motion + depth (frame seq+1) into hardware-tiled 1280x720 RGBA16F
-// dual-depth history image (mv4K.x, mv4K.y, nearness_near, nearness_far), tag slot, and clear 720p scatter targets.
+// Phase 2 Pass 11: Snapshot live motion + depth (frame seq+1; the render size is pc.rw x pc.rh: 2560x1440, 1920x1080
+// or 1280x720) into hardware-tiled 1280x720 RGBA16F dual-depth history image (mv4K.x, mv4K.y, nearness_near,
+// nearness_far), tag slot, and clear 720p scatter targets.
 //
 // Storing BOTH nearness_near (nearest occluder in the 2x2 1440p / 3x3 4K cell) AND nearness_far (farthest background
 // in the cell) as 17.0 - log2(1.0 + z_metres) gives <0.5% depth precision from 5 cm to 100 km in FP16, preserves
@@ -9,8 +10,6 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 const uint MW = 1280u, MH = 720u, MN = MW * MH;
-const uint RW = 2560u, RH = 1440u;
-const float S_4K = 1.5;
 const float NEAR = 0.05;
 const float MAX_EZ = 17.0;
 const uint STALE = 0x80000000u;
@@ -26,15 +25,25 @@ layout(push_constant) uniform PC
     uint w;          // 1280
     uint h;          // 720
     uint seq;        // frame sequence j (snapshots j+1)
+    uint rw;         // the render size of the game motion and depth (mvfg.inc fg_render_size)
+    uint rh;
 } pc;
 
-layout(set = 0, binding = 0) uniform texture2D motion_tex; // 2560x1440 R16G16_SFLOAT
-layout(set = 0, binding = 1) uniform texture2D depth_tex;  // 2560x1440 R32_SFLOAT (reversed-Z)
+layout(set = 0, binding = 0) uniform texture2D motion_tex; // render size, R16G16_SFLOAT
+layout(set = 0, binding = 1) uniform texture2D depth_tex;  // render size, R32_SFLOAT (reversed-Z)
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dmOut;  // 1280x720 g_fsr3_dm[(seq+1)%3]
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl1a;  // 1280x720 g_fg_lvl[0][1]
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl1b;  // 1280x720 g_fg_lvl[1][1]
 layout(std430, set = 0, binding = 5) writeonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 6) buffer Tags { uint tag[16]; } tags;
+
+/* as mvfg.comp pass 0 does for MOTION: NaN / Inf become the game's own no-motion value (-10000, -10000), counted in
+ * tags.tag[10]; finite vectors stay as the game wrote them (as on main), the ones longer than the render is wide only
+ * counted, in tags.tag[11] (shared with MOTION: one generator runs at a time; tags 12..14 are this pass's frame
+ * tags, below) */
+const vec2 NO_MOTION = vec2(-10000.0);
+shared uint s_bad, s_long;
+bool bad_float(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
 
 float depth_to_nearness(float d)
 {
@@ -42,13 +51,31 @@ float depth_to_nearness(float d)
     return MAX_EZ - log2(1.0 + z); // in [0.39, 17.0]: strictly positive, larger = nearer!
 }
 
+void prep(uvec2 o);
+
 void main()
 {
     uvec2 o = gl_GlobalInvocationID.xy;
-    if (o.x >= MW || o.y >= MH)
-        return;
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        s_bad = 0u;
+        s_long = 0u;
+    }
+    barrier();
+    if (o.x < MW && o.y < MH)
+        prep(o);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && s_bad != 0u)
+        atomicAdd(tags.tag[10], s_bad);
+    if (gl_LocalInvocationIndex == 0u && s_long != 0u)
+        atomicAdd(tags.tag[11], s_long);
+}
 
-    ivec2 b = ivec2(o * 2u);
+void prep(uvec2 o)
+{
+    /* each 720p texel covers rw / 1280 render texels a side (2 at 1440p, 1.5 at 1080p, 1 at 720p): 2x2 taps inside */
+    const float k = float(pc.rw) / float(MW);
+    const ivec2 hi = ivec2(pc.rw, pc.rh) - 1;
     float bestNear = -1.0;
     float worstNear = 1e9;
     vec2 bestMv = vec2(0.0);
@@ -57,10 +84,17 @@ void main()
     {
         for (int dx = 0; dx < 2; ++dx)
         {
-            ivec2 q = b + ivec2(dx, dy);
+            ivec2 q = min(ivec2((vec2(o) + vec2(dx, dy) * 0.5 + 0.25) * k), hi);
             float d = texelFetch(depth_tex, q, 0).x;
             float n = depth_to_nearness(d);
             vec2 mv = texelFetch(motion_tex, q, 0).xy;
+            if (bad_float(mv.x) || bad_float(mv.y))
+            {
+                mv = NO_MOTION;
+                atomicAdd(s_bad, 1u);
+            }
+            else if (dot(mv, mv) > float(pc.rw) * float(pc.rw))
+                atomicAdd(s_long, 1u);
             if (n > bestNear)
             {
                 bestNear = n;
@@ -70,7 +104,7 @@ void main()
         }
     }
 
-    imageStore(dmOut, ivec2(o), vec4(bestMv * S_4K, bestNear, worstNear));
+    imageStore(dmOut, ivec2(o), vec4(bestMv * (3840.0 / float(pc.rw)), bestNear, worstNear)); // render px -> 4K px
 
     if ((pc.flags & 512u) != 0u)
     {

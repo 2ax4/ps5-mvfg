@@ -38,6 +38,7 @@ typedef uint64_t (*mv_fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, u
 
 /* written by the hook (the game's render thread), read by the worker: a sequence lock (odd while writing) */
 static uint64_t g_mv_orig = 0;
+static bool g_mv_pssr = false; /* the hooked apply is PSSR's (/data/ps5-fg-keep-pssr on a Pro), not the fallback's */
 static volatile uint64_t g_mv_seq = 0;
 static volatile uint64_t g_mv_calls = 0;
 static uint32_t g_mv_words[3][8]; /* motion, depth, colour */
@@ -94,6 +95,14 @@ static inline bool mv_plausible(uint64_t p)
 static inline uint64_t mv_ld(uint64_t p, uint64_t off)
 {
     return mv_plausible(p) ? *(const volatile uint64_t *)(uintptr_t)(p + off) : 0;
+}
+
+/* an image descriptor's size from its dwords 1 and 2 (GFX10 image resource: WIDTH_LO dword1[31:30], WIDTH_HI
+ * dword2[11:0], HEIGHT dword2[27:14], each stored minus 1) */
+static inline void mv_desc_size(uint32_t d1, uint32_t d2, uint32_t *w, uint32_t *h)
+{
+    *w = ((d1 >> 30) | ((d2 & 0xfffu) << 2)) + 1u;
+    *h = ((d2 >> 14) & 0x3fffu) + 1u;
 }
 
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
@@ -204,6 +213,7 @@ static bool mv_install_hook(void)
         return false;
     }
     *(volatile uint64_t *)(uintptr_t)slot = (uint64_t)(uintptr_t)&mv_apply_hook;
+    g_mv_pssr = is_pssr;
     const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
     flog("/data/ps5-worker.txt", "mvview: %s apply hooked (slot now %#llx; RELRO back rc %d)\n",
          is_pssr ? "PSSR" : "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
