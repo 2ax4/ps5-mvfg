@@ -53,6 +53,8 @@ int m3b3c_main(void);
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
 #define LOG_PATH "/data/ps5-fg-loader.txt"
+#define LOG_PREV "/data/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
+                                                   * loaded leaves its code-area lines there) */
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
  * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
@@ -549,7 +551,7 @@ static void report_switches(void) {
 int main(void) {
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
-    (void)unlink(LOG_PATH);
+    (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
     report_switches();

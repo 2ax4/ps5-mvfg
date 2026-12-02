@@ -41,6 +41,7 @@
 #define AUTO_LOCK "/data/ps5-fg-auto.pid"
 #define AUTOARM_FLAG "/data/ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
 #define LOADER_LOG "/data/ps5-fg-loader.txt"  /* the payload's report */
+#define LOADER_PREV "/data/ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
 #define RUN_LOG "/data/ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
 #define GUARD "/data/ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
 #define AUTO_STOP "/data/ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
@@ -340,7 +341,10 @@ int main(void) {
         if (armed > 0 && armed != getpid()) {
             logf_("cycle %u: a payload is already armed (pid %d) - waiting for the game launch\n", cycle, (int)armed);
         } else {
-            (void)unlink(LOADER_LOG); /* the payload writes a new report; never read the last session's */
+            /* the payload writes a new report; never read the last session's - but keep it: a game that crashed before
+             * frame generation loaded has only those lines (where our code went, what was refused) */
+            if (rename(LOADER_LOG, LOADER_PREV) == 0)
+                logf_("cycle %u: the last session's loader report is kept as %s\n", cycle, LOADER_PREV);
             touch(AUTOARM_FLAG);
             const int rc = send_payload();
             if (rc != 0) {
@@ -394,7 +398,8 @@ int main(void) {
         }
         logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
               healthy ? (off ? "ran, generation switched off" : "ran")
-                      : loaded ? "loaded but never ran properly - the next launch runs without it" : "not loaded");
+              : loaded ? "loaded but never ran properly - the next launch runs without it"
+                       : "not loaded - its loader report stays as " LOADER_PREV " after the next arming");
         nap(2);
     }
     return 0;
