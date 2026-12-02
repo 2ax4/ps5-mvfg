@@ -6,16 +6,43 @@
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+// 2026-12-02, pc.mode 1 = the UI-motion capture (uimocap.inc): a thread per two texels of the game's UI layer
+// (3840x2160 RGBA8 on ui_tex), each as alpha + the luma of its premultiplied colour (two bytes), and the motion vectors
+// and depth at every 2nd texel (1280x720) on the first threads. Mode 0 is the calibration, as it was.
 layout(set = 0, binding = 0) uniform texture2D motion_tex;
 layout(set = 0, binding = 1) uniform texture2D depth_tex;
 layout(std430, set = 0, binding = 2) writeonly buffer Out { uvec2 px[]; } outb;
+layout(set = 0, binding = 3) uniform texture2D ui_tex;
+layout(std430, set = 0, binding = 4) writeonly buffer UiOut { uint px[]; } uib;
+layout(push_constant) uniform PC { uint mode; } pc;
 
 const uint W = 2560u;
 const uint H = 1440u;
 
+uint ui_pair(ivec2 q)
+{
+    const vec4 a = texelFetch(ui_tex, q, 0), b = texelFetch(ui_tex, q + ivec2(1, 0), 0);
+    const vec3 k = vec3(0.2126, 0.7152, 0.0722);
+    const uvec4 v = uvec4(round(clamp(vec4(a.a, dot(a.rgb, k), b.a, dot(b.rgb, k)), 0.0, 1.0) * 255.0));
+    return v.x | (v.y << 8) | (v.z << 16) | (v.w << 24);
+}
+
 void main()
 {
     const uvec2 o = gl_GlobalInvocationID.xy;
+    if (pc.mode == 1u)
+    {
+        if (o.x >= 1920u || o.y >= 2160u)
+            return;
+        uib.px[o.y * 1920u + o.x] = ui_pair(ivec2(o.x * 2u, o.y));
+        if (o.x < 1280u && o.y < 720u)
+        {
+            const ivec2 s = ivec2(o * 2u);
+            outb.px[o.y * 1280u + o.x] =
+                uvec2(packHalf2x16(texelFetch(motion_tex, s, 0).xy), floatBitsToUint(texelFetch(depth_tex, s, 0).x));
+        }
+        return;
+    }
     if (o.x >= W || o.y >= H)
         return;
     const ivec2 s = ivec2(o);

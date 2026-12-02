@@ -40,6 +40,8 @@ static uint64_t g_cal_seq[CAL_N], g_cal_frame_seq[CAL_N];
 static uint32_t g_cal_words[CAL_N][2][8];
 static volatile bool g_cal_have[CAL_N], g_cal_ran[CAL_N];
 static uint64_t g_cal_attempts = 0;
+#define UIMO_N 3                                 /* uimocap.inc (its sets come from this pool) */
+static VkDescriptorSet g_uimo_sets[UIMO_N] = {};
 
 /* every published frame: its number, the apply hook's call count then, and that frame's inputs (the flip hook) */
 struct cal_flip
@@ -74,22 +76,25 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
     smi.pCode = g_mvcalib_spv;
     VkShaderModule module = VK_NULL_HANDLE;
     VkResult r = vkCreateShaderModule(device, &smi, nullptr, &module);
-    VkDescriptorSetLayoutBinding b[3] = {};
-    for (uint32_t i = 0; i < 3; i++)
+    VkDescriptorSetLayoutBinding b[5] = {}; /* motion, depth, out; the UI layer, its copy (uimocap.inc) */
+    for (uint32_t i = 0; i < 5; i++)
     {
         b[i].binding = i;
-        b[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        b[i].descriptorType = i == 2 || i == 4 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 3;
+    lci.bindingCount = 5;
     lci.pBindings = b;
     if (r == VK_SUCCESS)
         r = vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_cal_layout);
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pci.setLayoutCount = 1;
     pci.pSetLayouts = &g_cal_layout;
+    const VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 4}; /* mode: 0 calibration, 1 UI motion */
+    pci.pushConstantRangeCount = 1;
+    pci.pPushConstantRanges = &pcr;
     if (r == VK_SUCCESS)
         r = vkCreatePipelineLayout(device, &pci, nullptr, &g_cal_playout);
     if (r == VK_SUCCESS)
@@ -104,10 +109,10 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
     }
     if (r == VK_SUCCESS)
     {
-        VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * CAL_N},
-                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CAL_N}};
+        VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * (CAL_N + UIMO_N)},
+                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * (CAL_N + UIMO_N)}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = CAL_N;
+        ci.maxSets = CAL_N + UIMO_N;
         ci.poolSizeCount = 2;
         ci.pPoolSizes = ps;
         VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -121,6 +126,9 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
         ai.pSetLayouts = layouts;
         if (r == VK_SUCCESS)
             r = vkAllocateDescriptorSets(device, &ai, g_cal_sets);
+        ai.descriptorSetCount = UIMO_N; /* the UI-motion capture's (uimocap.inc) */
+        if (r == VK_SUCCESS)
+            r = vkAllocateDescriptorSets(device, &ai, g_uimo_sets);
     }
     if (r != VK_SUCCESS)
         g_cal_pipeline = VK_NULL_HANDLE;
@@ -179,7 +187,14 @@ static bool cal_alloc(void)
                 w[2].descriptorCount = 1;
                 w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 w[2].pBufferInfo = &dbi;
+                /* bindings 3 and 4 are the UI-motion capture's (mode 1): valid stand-ins here, never read */
+                VkDescriptorImageInfo ui_ii = {VK_NULL_HANDLE, g_mv_views[2], VK_IMAGE_LAYOUT_GENERAL};
+                VkWriteDescriptorSet w2[2] = {w[0], w[2]};
+                w2[0].dstBinding = 3;
+                w2[0].pImageInfo = &ui_ii;
+                w2[1].dstBinding = 4;
                 vkUpdateDescriptorSets(g_cal_device, 3, w, 0, nullptr);
+                vkUpdateDescriptorSets(g_cal_device, 2, w2, 0, nullptr);
             }
             else
                 g_cal_frame[i] = info.pMappedData;
@@ -245,6 +260,8 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_playout, 0, 1, &g_cal_sets[c], 0, nullptr);
+    const uint32_t mode = 0u;
+    vkCmdPushConstants(cmd, g_cal_playout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &mode);
     vkCmdDispatch(cmd, CAL_W / 8u, CAL_H / 8u, 1);
     g_cal_seq[c] = seq;
     memcpy(g_cal_words[c][0], words[0], sizeof(words[0]));
@@ -380,3 +397,5 @@ static void cal_save(void)
          (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     __atomic_store_n(&g_cal_state, CAL_OFF, __ATOMIC_RELEASE);
 }
+
+#include "uimocap.inc" /* the UI-motion capture (/data/ps5-ui-motion): its pipeline and pool are these */
