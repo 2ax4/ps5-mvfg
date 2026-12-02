@@ -3,7 +3,7 @@
  * needed for them either.
  *   Where:   /data/user/patches/xml_prospero/PPSA38500.xml (the PS Patch System's own file, so patches people already
  *            have show up) and every *.xml in /data/ps5-fg-patches/.
- *   Menu:    this payload lists every entry it found in /data/ps5-fg-xml-list.txt; the in-game menu's
+ *   Menu:    this payload lists every entry it found in /data/ps5-framegen-logs/ps5-fg-xml-list.txt; the in-game menu's
  *            "Overlay & patches" > "Your XML patches" page shows that list and switches an entry on with
  *            /data/ps5-fg-xml-<id> (applied at the next launch). The id is a hash of the entry's name and lines, so
  *            an edited entry is a new one and starts switched off.
@@ -28,7 +28,7 @@
 #define UP_DIR "/data/ps5-fg-patches"
 #endif
 #ifndef UP_LIST
-#define UP_LIST "/data/ps5-fg-xml-list.txt"
+#define UP_LIST "/data/ps5-framegen-logs/ps5-fg-xml-list.txt"
 #endif
 #ifndef UP_FLAG_PREFIX
 #define UP_FLAG_PREFIX "/data/ps5-fg-xml-" /* + the entry's id: switched on (the menu writes it) */

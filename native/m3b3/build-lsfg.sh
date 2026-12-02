@@ -54,6 +54,12 @@ echo "=== pie link ==="
 mkdir -p "$O/driver"
 cp "$VK/lib/libps5vk.ps5.a" "$O/driver/libps5vk.ps5.a"
 "$OBJCOPY" --redefine-sym vkGetInstanceProcAddr=ps5vk_driver_vkGetInstanceProcAddr "$O/driver/libps5vk.ps5.a"
+# the prebuilt driver's logs (/data/ps5-*.txt) go to /data/ps5-framegen-logs with everything else: its open and
+# fopen become the module's wrappers (lsfg_test.cpp: ps5fg_log_open / ps5fg_log_fopen), which pass other paths through
+cp "$VK/lib/libpsbc_driver.ps5.a" "$O/driver/libpsbc_driver.ps5.a"
+for a in "$O/driver/libps5vk.ps5.a" "$O/driver/libpsbc_driver.ps5.a"; do
+  "$OBJCOPY" --redefine-sym open=ps5fg_log_open --redefine-sym fopen=ps5fg_log_fopen "$a"
+done
 
 # STUB_DIR: the import stubs (default the SDK's); EXTRA_LIBS: more inputs for the pie link (e.g. libps5platform.a
 # when the tooling's app_crt calls ps5_fp_ieee). Both for building against an SDK without the AGC stubs.
@@ -73,7 +79,7 @@ STUBS=$(find "$STUB_DIR" -maxdepth 1 -name '*.so' ! -name 'libScePosixForWebKit.
   "$VK/lib/mesa-util/u_thread.o" "$VK/lib/mesa-util/anon_file.o" "$VK/lib/mesa-util/os_file.o" \
   --whole-archive \
   "$O/driver/libps5vk.ps5.a" "$VK/lib/libvk_runtime.ps5.a" \
-  "$VK/lib/libpsbc_driver.ps5.a" "$VK/lib/libpsbc_support.ps5.a" \
+  "$O/driver/libpsbc_driver.ps5.a" "$VK/lib/libpsbc_support.ps5.a" \
   --no-whole-archive \
   --as-needed $STUBS -L "$SDK/target/lib" \
   "$SDK/target/lib/libc++.a" "$SDK/target/lib/libc++abi.a" \

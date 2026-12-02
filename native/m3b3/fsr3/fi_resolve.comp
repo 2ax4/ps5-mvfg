@@ -312,8 +312,8 @@ void main()
 
     uint tCur = tags.tag[12u + slot_of(pc.seq)];
     uint tPrv = tags.tag[12u + slot_of(pc.seq - 1u)];
-    bool mvCorruptCur = (tags.tag[9u + slot_of(pc.seq)] >= 64u);
-    bool mvCorruptPrv = (tags.tag[9u + slot_of(pc.seq - 1u)] >= 64u);
+    bool mvCorruptCur = (tags.tag[24u + slot_of(pc.seq)] >= 64u);
+    bool mvCorruptPrv = (tags.tag[24u + slot_of(pc.seq - 1u)] >= 64u);
     bool copyOrFirst = ((pc.flags & (2u | 16u)) != 0u);
     bool ofDisabled = ((pc.flags & 256u) != 0u);
     bool passthrough = copyOrFirst || (mvCorruptCur && ofDisabled) || ((pc.flags & 8u) != 0u) ||

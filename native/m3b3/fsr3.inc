@@ -54,6 +54,7 @@ struct fsr3_push
     uint32_t w;
     uint32_t h;
     uint32_t seq;
+    uint32_t rw, rh; /* the render size (fi_mv_prep.comp): from the motion texture's descriptor */
 };
 
 static bool g_fsr3_ready = false;
@@ -204,13 +205,13 @@ static bool fsr3_pass(VkDevice device, int pass, const VkDescriptorType *types, 
     ci.layout = g_fsr3_playout[pass];
     const VkResult rc = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_fsr3_pipe[pass]);
     if (rc != VK_SUCCESS)
-        flog("/data/ps5-worker.txt", "fsr3: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
     return rc == VK_SUCCESS;
 }
 
 static void fsr3_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     if (!g_backend)
     {
         flog(L, "fsr3: needs g_backend\n");
@@ -535,7 +536,7 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
             w.image(ST, g_fg_lvl[0][1]);
             w.image(ST, g_fg_lvl[1][1]);
             w.buffer(g_fg_keys, keys720_bytes);
-            w.buffer(g_fg_tags, 64u);
+            w.buffer(g_fg_tags, FG_TAGS_BYTES);
             w.commit(device);
 
             w.begin(g_fsr3_set_mv_skeys[s]);
@@ -644,8 +645,9 @@ static bool fsr3_post_sets(VkDevice device, VkDescriptorPool pool, const VkImage
                     w.image(SI, g_fg_lvl[g][1]);
                     w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
                     w.image(SI, g_fsr3_dm[dms]);
-                    w.buffer(g_fg_tags, 64u);
+                    w.buffer(g_fg_tags, FG_TAGS_BYTES);
                     w.image(ST, out);
+                    w.buffer(g_fg_masks, FG_MASK_BYTES);
                     w.commit(device);
                 }
     g_fsr3_post_sets = ok;
@@ -676,13 +678,13 @@ static void fsr3_poll(void)
     if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE)
     {
         g_fsr3_tried = true;
-        flog("/data/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
                                      "meanwhile)\n");
         lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
         fsr3_init(g_fsr3_dev, g_fsr3_alloc);
         lsfg_heap_scope(-1);
         if (!g_fsr3_ready)
-            flog("/data/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
     }
     /* the diagnostic switches only while FSR3 can run: three stat() calls less per poll for everyone else */
     if (g_fsr3_ready && flag)
@@ -691,21 +693,21 @@ static void fsr3_poll(void)
         if (noof != g_fsr3_noof)
         {
             g_fsr3_noof = noof;
-            flog("/data/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
                  noof ? "OFF (FI resolve only)" : "ON");
         }
         const bool allb = sw_on("/data/ps5-fg-fsr3-allbarriers");
         if (allb != g_fsr3_allbarriers)
         {
             g_fsr3_allbarriers = allb;
-            flog("/data/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
                  allb ? "OFF (barrier after every dispatch)" : "ON (grouped dispatches)");
         }
         const bool dbg = sw_on("/data/ps5-fg-fsr3-dbg");
         if (dbg != g_fsr3_dbg)
         {
             g_fsr3_dbg = dbg;
-            flog("/data/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
                  dbg ? "ON (generated pixels tinted by resolve branch)" : "off");
         }
     }
@@ -717,7 +719,7 @@ static void fsr3_poll(void)
     g_fsr3_last_seq = ~0ull;
     if (!want && g_backend)
         g_backend->Reset();
-    flog("/data/ps5-worker.txt", "live: FSR3 %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 %s\n",
          want ? (g_fsr3_fi_ready
                      ? "ON (Phase 2: AMD FidelityFX FSR 3.1 Fast Tiled FI + OF, barrier-batched)"
                      : "ON (Phase 1: AMD FidelityFX Optical Flow v5, HDR+SDR)")
@@ -800,8 +802,13 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
         ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
         ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
-        uint32_t mv_rw = 2560u, mv_rh = 1440u;
-        mv_render_dims(words, &mv_rw, &mv_rh);
+        uint32_t rw = 0, rh = 0;
+        if (!fg_render_size(words, &rw, &rh)) /* mvfg.inc: outside 256x144..2560x1440 -> real frames */
+        {
+            g_fsr3_last_seq = ~0ull;
+            return false;
+        }
+        fg_bad_count(1, "fsr3");
 
         const bool first = (g_fsr3_last_seq != seq - 1ull) || (count < 1ull);
         g_fsr3_last_seq = seq;
@@ -825,15 +832,16 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         const float t1 = 2.0f / 3.0f;
 
         fsr3_push pc = {};
+        pc.rw = rw;
+        pc.rh = rh;
         pc.num_levels = FSR3_LEVELS;
         pc.seq = (uint32_t)seq;
         pc.flags = (sw_hdr ? 1u : 0u) | (g_fg_hud_mask ? 4u : 0u) | (first ? 16u : 0u) |
                    (g_fg_hud_extra ? 32u : 0u) | (g_fg_hud_always ? 64u : 0u) | (g_fg_hdr ? 128u : 0u) |
                    (!run_of ? 256u : 0u) | (active ? 512u : 0u) | ((stale || cut) ? 8u : 0u) | (cut ? 1024u : 0u) |
                    (g_fsr3_dbg ? 2048u : 0u);
-        /* the exact UI masks (mvfg.inc phase 2): bit 12 = use them (the shader still checks both slots' tags), bit 13 =
-         * the debug tint. The mask pass and its self-check run only in an active block (below): a first / menu / cut
-         * block is too short for the game's UI to be complete when it ends. */
+        /* the exact UI masks (mvfg.inc phase 2): bit 12 = use them (the shader still checks both slots' tags),
+         * bit 13 = the debug tint. The mask pass and its self-check run only in an active block. */
         const bool uim = mvfg_uimask_can();
         if (uim && g_fg_uimask_on)
             pc.flags |= 4096u;
@@ -849,8 +857,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         if (first)
         {
             pc.dir = gens;
-            pc.w = mv_rw;
-            pc.h = mv_rh;
+            pc.w = FSR3_MW;
+            pc.h = FSR3_MH;
             fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !run_of);
             if (run_of)
             {
@@ -876,8 +884,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         {
             const bool prime_luma = !stale && run_of;
             pc.dir = gens;
-            pc.w = mv_rw;
-            pc.h = mv_rh;
+            pc.w = FSR3_MW;
+            pc.h = FSR3_MH;
             fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !prime_luma);
             if (prime_luma)
             {
@@ -913,14 +921,14 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         fpc.t1 = t1;
         fpc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (sw_hdr ? 2u : 0u) |
                        (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
-                       (g_fg_hdr ? 32u : 0u);
+                       (g_fg_hdr ? 2048u : 0u);
         const bool has_hud = (fpc.hud_mask & 1u) != 0u;
         const uint32_t of_gx = (g_fsr3_fw[0] + 7u) / 8u, of_gy = (g_fsr3_fh[0] + 7u) / 8u;
 
         /* Group 1: MV snapshot+clear (720p) + OF luma L0 (270p) + OF keys clear (60x34) + HUD Pass 7 half_ 0 */
         pc.dir = gens;
-        pc.w = mv_rw;
-        pc.h = mv_rh;
+        pc.w = FSR3_MW;
+        pc.h = FSR3_MH;
         fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !run_of && !has_hud);
         if (run_of)
         {
@@ -1006,6 +1014,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         {
             const int l = 8 - step;
             const bool has_of_step = run_of && (step < 5);
+            fpc.rw = g_fg_lvl_w[l]; /* mvfg.comp pass 5: the level's size (FSR3 fills the whole 1280x720 level 1) */
+            fpc.rh = g_fg_lvl_h[l];
             fsr3_fg_dispatch(cmd, 5, g_fg_set_up[0][l], fpc, g_fg_lvl_w[l], g_fg_lvl_h[l], gens == 1u && !has_of_step);
             if (gens > 1u)
                 fsr3_fg_dispatch(cmd, 5, g_fg_set_up[1][l], fpc, g_fg_lvl_w[l], g_fg_lvl_h[l], !has_of_step);
@@ -1055,6 +1065,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         }
 
         /* Group 14: Parallel 4K FSR 3.1 Resolve (g = 0 and g = 1 run back-to-back sharing hot L1/L2 caches!) */
+        if (uim)
+            mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1u], sw_hdr, g_fg_hdr);
         pc.w = FSR3_OW;
         pc.h = FSR3_OH;
         for (uint32_t g = 0; g < gens; g++)
@@ -1064,12 +1076,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
         }
-        /* the UI masks: B's checked, then frame seq+1's taken - last, after the 4K resolves */
         if (uim)
-        {
-            mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1u], sw_hdr, g_fg_hdr);
-            mvfg_uimask_pass(cmd, seq);
-        }
+            mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
         g_fsr3_gen_blocks++;
         return true;
     }

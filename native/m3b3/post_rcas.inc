@@ -64,7 +64,7 @@ static VkImage g_post_img[3] = {};
 static VmaAllocation g_post_img_alloc[3] = {};
 static VkImageView g_post_view[3] = {};
 static void *g_post_mapped[3] = {};
-static int g_post_imgs = 0; /* 3: full v0.8 (~96 MiB, sharpened once); 2: base-PS5 fallback (~64 MiB, 5 dispatches) */
+static int g_post_imgs = 0; /* 3: full (~96 MiB, sharpened once); 2: base-PS5 fallback (~64 MiB, 5 dispatches) */
 /* the frame count whose sharpened picture a slot holds, as recorded (a block that never ran wrote nothing: the next
  * block asks whether it ran) */
 static uint64_t g_post_slot_count[3] = {~0ull, ~0ull, ~0ull};
@@ -114,7 +114,7 @@ static bool post_create_pass(VkDevice device, int pass, const VkDescriptorType *
     ci.layout = g_post_playout[pass];
     const VkResult rc = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_post_pipe[pass]);
     if (rc != VK_SUCCESS)
-        flog("/data/ps5-worker.txt", "post: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
     return rc == VK_SUCCESS;
 }
 
@@ -158,7 +158,7 @@ static bool post_create_image(VkDevice device, VmaAllocator allocator, bool tile
         vkGetImageMemoryRequirements(device, img, &req);
         if (!info.pMappedData || req.alignment < 0x200000ull || req.size < POST_FRAME_BYTES)
         {
-            flog("/data/ps5-worker.txt",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
                  "post: tiled real_post unusable (mapped %p align %llu size %llu)\n",
                  info.pMappedData, (unsigned long long)req.alignment, (unsigned long long)req.size);
             vmaDestroyImage(allocator, img, alloc);
@@ -212,7 +212,7 @@ static void post_cleanup_resources(VkDevice device, VmaAllocator allocator)
 
 static void post_rcas_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     if (!g_backend)
     {
         flog(L, "post: needs g_backend\n");
@@ -272,8 +272,8 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
     }
 
     {
-        /* its own 27 sets, and the generators' resolve sets over the three pictures (MOTION 12, FSR3 36) */
-        VkDescriptorPoolSize ps[4] = {{SI, 160}, {SB, 112}, {ST, 96}, {CS, 144}};
+        /* its own 27 sets, and the generators' resolve sets over the three pictures (MOTION 12, FSR3 36, with UI masks) */
+        VkDescriptorPoolSize ps[4] = {{SI, 160}, {SB, 160}, {ST, 96}, {CS, 144}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 80;
         ci.poolSizeCount = 4;
@@ -425,7 +425,7 @@ static void post_rcas_poll(void)
     if ((rcas || color) && !g_post_tried && g_post_dev != VK_NULL_HANDLE)
     {
         g_post_tried = true;
-        flog("/data/ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
         lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
         post_rcas_init(g_post_dev, g_post_alloc);
         lsfg_heap_scope(-1);
@@ -437,7 +437,7 @@ static void post_rcas_poll(void)
     {
         fsr3_tried = true;
         const bool once = fsr3_post_sets(g_post_dev, g_post_pool, g_post_view);
-        flog("/data/ps5-worker.txt", "post: FSR3 sharpened once: %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: FSR3 sharpened once: %s\n",
              once ? "yes (one dispatch a block)" : "no (its sets failed: five dispatches a block)");
     }
 #endif
@@ -447,7 +447,7 @@ static void post_rcas_poll(void)
         static const char *const kColorNames[4] = {"OFF", "SUBTLE", "VIVID", "CINEMA"};
         g_post_rcas = rcas;
         g_post_color = color;
-        flog("/data/ps5-worker.txt", "live: post RCAS %s, color %s%s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: post RCAS %s, color %s%s\n",
              kRcasNames[rcas], kColorNames[color], g_post_ready ? "" : " (post_rcas unavailable)");
     }
 }
@@ -503,7 +503,13 @@ static int post_rcas_once(VkCommandBuffer cmd, uint64_t seq, int ring_idx, bool 
     const bool mv = gen_mvfg && g_fg_post_sets;
     if (g_post_imgs < 3 || !post_wanted(ring_idx) || g_fg_hdr || g_lh_installed || FG_PROF(10) || (!fs && !mv))
         return -1;
-    const uint64_t count = g_backend->Count(); /* the count the generator's record is about to give this frame */
+    /* the count the generator's record is about to give this frame - in the hybrid, the count LSFG's Record has just
+     * given it (FSR3 then uses that one, g_hybrid_noadv) */
+#if G6_FSR3
+    const uint64_t count = g_backend->Count() - (g_hybrid_noadv ? 1u : 0u);
+#else
+    const uint64_t count = g_backend->Count();
+#endif
     if ((int)(count % 3) != ring_idx)
         return -1;
     /* the HUD's state for the sharpening (skip_rcas_hud): the HUD check of this block has not run yet at this point
@@ -591,7 +597,7 @@ static void post_rcas_counters_append(void)
 {
     static const char *const kRcasNames[4] = {"OFF", "LOW", "MED", "HIGH"};
     static const char *const kColorNames[4] = {"OFF", "SUBTLE", "VIVID", "CINEMA"};
-    flog("/data/ps5-lsfg-run.txt", "post: %s | rcas %s color %s | blocks %llu (sharpened once %llu) dispatches %llu\n",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt", "post: %s | rcas %s color %s | blocks %llu (sharpened once %llu) dispatches %llu\n",
          g_post_ready ? "ready" : "unavailable", kRcasNames[g_post_rcas], kColorNames[g_post_color],
          (unsigned long long)g_post_blocks, (unsigned long long)g_post_once_blocks,
          (unsigned long long)g_post_dispatches);

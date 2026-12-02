@@ -128,7 +128,7 @@ static bool menu_screen_120(void)
  * /data/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, tab-separated); an entry
  * is switched on by /data/ps5-fg-xml-<id> and applied at the next launch. The worker reads the list once
  * (menu_read_switches); the pad hook only moves pointers (mx_build_rows, mx_pad). ---- */
-#define MX_LIST "/data/ps5-fg-xml-list.txt"
+#define MX_LIST "/data/ps5-framegen-logs/ps5-fg-xml-list.txt"
 #define MX_MAX 64
 #define MX_FIT 7 /* entries on one screen; more than that: MX_PER a screen and "More patches" */
 #define MX_PER 6
@@ -273,7 +273,7 @@ static void mx_load(void)
     }
     g_mx_off = 0;
     mx_build_rows();
-    flog("/data/ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
          got >= 0 ? MX_LIST : "nowhere (no list: the payload writes it at launch)");
 }
 /* the pad on page 3 (the game's input thread: memory only) */
@@ -305,7 +305,7 @@ static void mx_pad(int s, uint32_t pressed)
 #define MP_USER_MAX 10
 #define MP_AUTO_VAL -2 /* a player's "key=auto": what AUTO picks on this console */
 #define MP_DIR "/data/ps5-fg-presets"
-#define MP_LIST "/data/ps5-fg-preset-list.txt"
+#define MP_LIST "/data/ps5-framegen-logs/ps5-fg-preset-list.txt"
 struct mp_preset
 {
     char name[16];      /* as the row shows it: capitals, digits, spaces, - . % */
@@ -465,6 +465,28 @@ static const char *mp_make_help(int shown, bool stock)
 }
 /* the Preset row's value and the pages, from the values as they are now (the pad thread on a change; the worker,
  * holding the pad lock, when the output or the presets change) */
+static int menu_out_now(void); /* the output the game runs at (below) */
+static bool menu_out_live(void); /* the Output row can switch (below) */
+static int menu_render_top(void); /* the Render resolution row (below) */
+/* the Upscaler row: OFF / GAME TAA from /data/ps5-fg-upscaler-taa (upscale_live.inc puts its slot-10 hook in or
+ * out); PSSR, when the game runs it (mvview.inc hooked its apply), is shown only */
+static int menu_upscaler_now(void)
+{
+#if G6_MVVIEW
+    if (g_mv_pssr)
+        return UPS_PSSR;
+#endif
+    return g_ival[IT_UPSCALER] == UPS_TAA ? UPS_TAA : UPS_OFF;
+}
+/* OFF picked, but the hook stays in until the next launch (the launch render did not come back) */
+static bool menu_upscaler_stuck(void)
+{
+#if G6_MVVIEW
+    return __atomic_load_n(&g_ul_stuck, __ATOMIC_ACQUIRE);
+#else
+    return false;
+#endif
+}
 static void menu_refresh(void)
 {
     mp_builtins();
@@ -480,6 +502,7 @@ static void menu_refresh(void)
     mp_stock(stock);
     const bool is_stock = shown < 0 && mp_matches(stock);
     g_ival[IT_PRESET] = shown >= 0 ? shown : n;
+    g_ival[IT_UPSCALER] = menu_upscaler_now(); /* PSSR: shows what runs */
     md_state s = {};
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = g_ival[id];
@@ -490,6 +513,11 @@ static void menu_refresh(void)
     s.preset_names[n < MD_MAX_VALS - 1 ? n : MD_MAX_VALS - 1] = is_stock ? "STOCK" : "CUSTOM";
     s.preset_help = mp_make_help(shown, is_stock);
     s.save_help = g_mp_save_help;
+    s.out_now = menu_out_now();
+    s.render_top = menu_render_top();
+    s.render_off = g_ival[IT_UPSCALER] != UPS_TAA;
+    s.out_off = g_ival[IT_UPSCALER] != UPS_TAA || !menu_out_live();
+    s.ups_stuck = menu_upscaler_stuck();
     md_build_pages(s);
     g_menu_change++;
 }
@@ -531,7 +559,7 @@ static bool mp_parse(const char *file, mp_preset &p)
     snprintf(path, sizeof(path), MP_DIR "/%s", file);
     if (menu_read_file(path, buf, sizeof(buf)) < 0)
     {
-        flog("/data/ps5-worker.txt", "presets: %s cannot be opened\n", path);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "presets: %s cannot be opened\n", path);
         return false;
     }
     memset(p.v, -1, sizeof(p.v));
@@ -592,7 +620,7 @@ static bool mp_parse(const char *file, mp_preset &p)
             vi = -1;
         if (id < 0 || vi == -1)
         {
-            flog("/data/ps5-worker.txt", "presets: %s line %d: \"%s=%s\" not known - left out\n", file, line_no, key,
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "presets: %s line %d: \"%s=%s\" not known - left out\n", file, line_no, key,
                  val);
             continue;
         }
@@ -620,7 +648,7 @@ static void mp_load_user(void)
             n++;
     }
     g_mp_n = n;
-    flog("/data/ps5-worker.txt", "presets: %d of yours from %s\n", n - MP_BUILTIN,
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "presets: %d of yours from %s\n", n - MP_BUILTIN,
          got >= 0 ? MP_LIST : "nowhere (no list: the payload writes it at launch)");
 }
 /* "Save as preset" (the worker): the rows a preset sets, to MP_DIR/my-preset-<n>.txt, and into the list at once */
@@ -667,7 +695,7 @@ static void mp_save(void)
     if (!ok)
     {
         snprintf(g_mp_save_help, sizeof(g_mp_save_help), "Could not write %s.\nIs /data writable?", path);
-        flog("/data/ps5-worker.txt", "presets: could not write %s\n", path);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "presets: could not write %s\n", path);
         return;
     }
     snprintf(p.file, sizeof(p.file), "%s", file);
@@ -678,7 +706,69 @@ static void mp_save(void)
     g_mp_n = g_mp_n + 1;
     snprintf(g_mp_save_help, sizeof(g_mp_save_help), "Saved as /data/ps5-fg-presets/%s: the\nPreset row has it as %s.",
              file, p.name);
-    flog("/data/ps5-worker.txt", "presets: saved %s (%s)\n", path, p.name);
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "presets: saved %s (%s)\n", path, p.name);
+}
+
+/* ---- the output the game runs at: the fallback upscaler's post-chain scale (+0x94; 2/3 as shipped = 1440p, 1.0 =
+ * 4K). Our slot-10 hook (upscale_live.inc) sets 1.0 inside the game's reset when GAME TAA and Output 4K are picked.
+ * Read from the upscaler object (data) at every refresh, never from the game's code (execute-only). ---- */
+static int menu_out_now(void)
+{
+#if G6_MVVIEW
+    if (!mv_plausible(MV_OBJ_FALLBACK))
+        return -1;
+    const uint32_t post = *(const volatile uint32_t *)(uintptr_t)(MV_OBJ_FALLBACK + 0x94ull);
+    if (post == 0x3f800000u) /* 1.0 */
+        return OUT_4K;
+    if (post >= 0x3e000000u && post < 0x3f800000u) /* 0.125 .. <1.0: the shipped 2/3 */
+        return OUT_1440;
+    return -1; /* 0 (not sized yet) or anything else: not known yet */
+#else
+    return -1;
+#endif
+}
+/* can the Output row switch (the hook can go in, the game launched at its own 1440p)? */
+static bool menu_out_live(void)
+{
+#if G6_MVVIEW
+    return __atomic_load_n(&g_ul_out_ok, __ATOMIC_ACQUIRE);
+#else
+    return false;
+#endif
+}
+
+/* ---- the Render resolution row (upscale_live.inc): from the render the game launched with down, only when the
+ * slot-10 hook can go in (the fallback upscaler); greyed while the Upscaler is OFF (the switches are kept for GAME
+ * TAA). Its value is the place in the row; the switches say the size. ---- */
+static int menu_render_top(void)
+{
+#if G6_MVVIEW
+    if (!__atomic_load_n(&g_ul_ready, __ATOMIC_ACQUIRE))
+        return -1;
+    const int top = g_ul_boot_rh == 1440u ? 0 : g_ul_boot_rh == 1080u ? 1 : -1; /* another launch render: no row */
+    /* at 4K output the render starts at 1080P (upscale_live.inc: 1440 into 4K is not offered) */
+    return top == 0 && g_ival[IT_UPSCALER] == UPS_TAA && g_ival[IT_OUTPUT] == OUT_4K ? 1 : top;
+#else
+    return -1;
+#endif
+}
+static int g_render_top_read = 0; /* the row's first value when g_ival[IT_RENDER] was read (the Output row moves it) */
+static void menu_render_read(void)
+{
+    const int size = flag_on("render-720") ? 2 : flag_on("render-1080") ? 1 : 0; /* MD_RENDER_VALS */
+    const int top = menu_render_top();
+    g_render_top_read = top;
+    g_ival[IT_RENDER] = top >= 0 && size > top && g_ival[IT_UPSCALER] == UPS_TAA ? size - top : 0; /* OFF: as launched */
+}
+static void menu_render_write(void)
+{
+    const int top = g_render_top_read; /* the value's own row; read again below for an Output change */
+    if (top < 0 || g_ival[IT_UPSCALER] != UPS_TAA) /* no row, or greyed: the switches stay as they are */
+        return;
+    const int size = top + g_ival[IT_RENDER];
+    flag_set("render-1080", size == 1 && top == 0); /* the launch render (1440P) or 4K's first (1080P): no switch */
+    flag_set("render-720", size == 2);
+    menu_render_read();
 }
 
 /* ---- the rows <-> the switches ---- */
@@ -731,6 +821,11 @@ static void menu_read_switches(void)
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
     g_ival[IT_WEATHER] = flag_on("patch-weather") ? 1 : 0;
     g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
+    /* the output: 4K only with GAME TAA and /data/ps5-fg-output-4k (upscale_live.inc switches it through the game's
+     * reset); otherwise the game's own 1440p */
+    g_ival[IT_UPSCALER] = flag_on("upscaler-taa") ? UPS_TAA : UPS_OFF; /* OFF unless picked */
+    g_ival[IT_OUTPUT] = g_ival[IT_UPSCALER] == UPS_TAA && flag_on("output-4k") ? OUT_4K : OUT_1440;
+    menu_render_read();
     mp_load_user();
 }
 /* the worker: the switches from the rows' values (a row showing OTHER / MIXED leaves its switches alone) */
@@ -789,10 +884,18 @@ static void menu_write_switches(void)
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
     flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
-    /* the render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
+    /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
     flag_set("profile-balanced", g_ival[IT_RES] == 1);
     flag_set("profile-fast", g_ival[IT_RES] == 2);
     flag_set("profile-perf", g_ival[IT_RES] == 3);
+    if (g_ival[IT_UPSCALER] != UPS_PSSR) /* live: upscale_live.inc puts its hook in / out */
+        flag_set("upscaler-taa", g_ival[IT_UPSCALER] == UPS_TAA);
+    menu_render_write(); /* live: upscale_live.inc asks for the game's reset (the render as its row was read) */
+    if (g_ival[IT_UPSCALER] == UPS_TAA) /* the output, live; greyed (the switch kept) while OFF */
+    {
+        flag_set("output-4k", g_ival[IT_OUTPUT] == OUT_4K);
+        menu_render_read(); /* the Render row's first value follows the output */
+    }
     /* the players' own XML patches (page 3): applied at the next launch (native/one/user_patches.inc) */
     for (int k = 0; k < g_mx_n; k++)
         if (g_mx[k].usable)
@@ -823,19 +926,19 @@ static bool menu_hz_apply(int32_t handle, bool configure, const char *when)
     g_hz_offered = sup > 0 ? 1 : 0; /* the presets: is this a 120 Hz screen */
     if (!configure)
     {
-        flog("/data/ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x (AUTO: not configured)\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x (AUTO: not configured)\n",
              when, (int)handle, (unsigned)sup);
         return false;
     }
     if (sup <= 0)
     {
-        flog("/data/ps5-worker.txt",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
              "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> not offered (the screen, or ShellCore refuses)\n",
              when, (int)handle, (unsigned)sup);
         return false;
     }
     const int32_t cfg = sceVideoOutConfigureOutput(handle, MENU_OUT_120HZ, nullptr, nullptr, nullptr);
-    flog("/data/ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> ConfigureOutput = %#x%s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> ConfigureOutput = %#x%s\n",
          when, (int)handle, (unsigned)sup, (unsigned)cfg, cfg == 0 ? " (ok)" : "");
     return cfg == 0;
 }
@@ -932,6 +1035,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == 3)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 4)
+            go_to(0, md_row_of(0, IT_UPSCALE));
         else if (page == 2)
             go_to(0, md_row_of(0, IT_PATCHES));
         else if (page == 1)
@@ -953,6 +1058,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(1, 0);
         else if (id == IT_PATCHES && go)
             go_to(2, 0);
+        else if (id == IT_UPSCALE && go)
+            go_to(4, 0);
         else if (id == IT_XML && go)
         {
             g_mx_off = 0;
@@ -964,7 +1071,9 @@ static void menu_input(uint32_t b, uint64_t now)
         return;
     }
     const int d = (pressed & (MB_RIGHT | MB_CROSS)) ? 1 : (pressed & MB_LEFT) ? -1 : 0;
-    if (!d || id < 0 || id >= IT_COUNT)
+    if (!d || id < 0 || id >= IT_COUNT || items[s].nvals < 2 || items[s].greyed) /* nothing to pick now */
+        return;
+    if (id == IT_UPSCALER && g_ival[id] == UPS_PSSR) /* PSSR kept: shown only */
         return;
     const int n = items[s].nvals, cur = g_ival[id];
     const int next = cur < 0 || cur >= n ? (d > 0 ? 0 : n - 1) : (cur + n + d) % n; /* from OTHER / CUSTOM: an end */
@@ -1121,7 +1230,7 @@ static void menu_alloc_vma(VmaAllocator allocator)
     const VkResult r = allocator ? vmaCreateBuffer(allocator, &bci, &aci, &buffer, &alloc, &info) : VK_ERROR_UNKNOWN;
     if (r == VK_SUCCESS && info.pMappedData)
         menu_carve(info.pMappedData);
-    flog("/data/ps5-worker.txt", "menu: %llu KiB from the driver's pool -> %d (mapped %p)\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: %llu KiB from the driver's pool -> %d (mapped %p)\n",
          (unsigned long long)(MENU_MEM_BYTES >> 10), (int)r, info.pMappedData);
 }
 /* the menu thread, only if bring-up had no memory for it: direct memory */
@@ -1217,7 +1326,7 @@ static void stats_cpu_use(const alloc_shared *a, int32_t *rc_out, int32_t *n_out
 /* the readings the auto-launcher writes once a second (native/auto/ps5fg_auto.c): the sensor calls are refused inside
  * the game process (2026-11-30, 13.00: temperatures, clock and power 0x80020002, CPU use 0x8002004e, the fan duty not
  * exported there), and work from a payload process - where PrefBar calls them too */
-#define SENSORS_PATH "/data/ps5-fg-sensors.txt"
+#define SENSORS_PATH "/data/ps5-framegen-logs/ps5-fg-sensors.txt"
 static bool g_ms_inproc_dead = false; /* the in-game calls were all refused: only the launcher's file */
 static bool stats_from_file(md_stats_view &v)
 {
@@ -1313,7 +1422,7 @@ static void stats_sample(md_stats_view &v)
                                        "is writing %s", SENSORS_PATH);
     }
     if (++g_ms_samples == 3 || g_ms_samples % 600 == 0) /* at the start, then every ~10 min */
-        flog("/data/ps5-worker.txt", "stats: cpu %d C %d %% | gpu %d C %d MHz | fan %d %% | power %d W (%s)\n", v.cpu_c,
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "stats: cpu %d C %d %% | gpu %d C %d MHz | fan %d %% | power %d W (%s)\n", v.cpu_c,
              v.cpu_pct, v.gpu_c, v.gpu_mhz, v.fan_pct, v.power_w, why);
 }
 
@@ -1340,7 +1449,7 @@ static void *menu_thread(void *arg)
             const bool first = !g_malloc_failed;
             const bool ok = first && menu_alloc();
             if (first) /* one line, not one per opening */
-                flog("/data/ps5-worker.txt", "menu: picture buffers %s\n",
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: picture buffers %s\n",
                      ok ? "from direct memory" : "NOT allocated (no pool memory at bring-up, no direct memory): menu off");
             if (!ok)
             {
@@ -1379,7 +1488,7 @@ static void *menu_thread(void *arg)
             (void)md_page_items(v.page, &count);
             for (int i = 0; i < count && i < MD_MAX_ITEMS; i++)
             {
-                const int id = v.page < 3 ? g_md_rowid[v.page][i] : -1;
+                const int id = v.page != 3 ? g_md_rowid[v.page][i] : -1;
                 v.vals[i] = v.page == 3 ? mx_row_val(i) : id >= 0 && id < IT_COUNT ? g_ival[id] : 0;
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
@@ -1393,7 +1502,7 @@ static void *menu_thread(void *arg)
             const uint64_t t2 = tsc();
             drawn_change = ch, drawn_stat = st, drawn_hdr = hdr;
             if (g_mrenders++ < 3)
-                flog("/data/ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
                      (unsigned long long)g_mrenders, hdr ? "HDR" : "SDR",
                      (unsigned long long)(TSC_NS(t0, t1) / 1000000ull), (unsigned long long)(TSC_NS(t1, t2) / 1000000ull));
         }
@@ -1489,12 +1598,15 @@ static void menu_install(void)
     const int64_t dms = sceKernelGetDirectMemorySize();
     g_menu_dms_mib = dms >> 20;
     g_menu_model = dms < (INT64_C(8) << 30) ? 0 : dms < (INT64_C(13056) << 20) ? 1 : 2; /* as native/one/patches.inc */
+#if G6_MVVIEW
+    ul_start_native(); /* upscale_live.inc: the Upscaling rows start native each launch (before they are read) */
+#endif
     menu_read_switches();
     g_menu_facts_hdr = menu_hdr_now(), g_menu_facts_120 = menu_screen_120();
     mpad_lock();
     menu_refresh();
     mpad_unlock();
-    flog("/data/ps5-worker.txt", "menu: presets for a %s (direct memory %lld MiB), 120 Hz screen %s - shows %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: presets for a %s (direct memory %lld MiB), 120 Hz screen %s - shows %s\n",
          g_menu_model == 2 ? "PS5 Pro" : g_menu_model == 1 ? "base PS5" : "console not known",
          (long long)g_menu_dms_mib, g_hz_offered > 0 ? "yes" : g_hz_offered == 0 ? "no" : "not asked yet",
          g_ival[IT_PRESET] < g_mp_n ? g_mp[g_ival[IT_PRESET]].name : "CUSTOM / STOCK");
@@ -1529,7 +1641,7 @@ static void menu_install(void)
             pthread_attr_destroy(&attr);
         }
     }
-    flog("/data/ps5-worker.txt",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "menu: %s (scePadReadState %#llx, menu thread %d) - hold L1 + R1 and click the touchpad to open it\n",
          g_menu_hook_rc == 0   ? "ready"
          : g_menu_hook_rc == 1 ? "NOT hooked: the pad slot is not a library address"
@@ -1544,7 +1656,7 @@ static void menu_poll(void)
     if (!g_menu_pad_logged && g_menu_install_t && TSC_NS(g_menu_install_t, tsc()) > 20000000000ull)
     {
         g_menu_pad_logged = true; /* one line after 20 s: is the game reading the pad through us? */
-        flog("/data/ps5-worker.txt", "menu: %llu pad reads in the first 20 s\n", (unsigned long long)g_menu_pad_calls);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: %llu pad reads in the first 20 s\n", (unsigned long long)g_menu_pad_calls);
     }
     if (open != g_menu_was_open)
     {
@@ -1553,7 +1665,7 @@ static void menu_poll(void)
         for (int i = 0, n = 0; i < g_mnpads && n < (int)sizeof(pads) - 40; i++)
             n += snprintf(pads + n, sizeof(pads) - (size_t)n, " %#x:%llu", (unsigned)g_mpads[i].handle,
                           (unsigned long long)g_mpads[i].reads);
-        flog("/data/ps5-worker.txt",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
              "menu: %s (opens %llu, pad reads %llu, masked %llu, pictures %llu, frames %llu; handle:reads%s)\n",
              open ? "opened" : "closed", (unsigned long long)g_menu_opens, (unsigned long long)g_menu_pad_calls,
              (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends, pads);
@@ -1566,7 +1678,7 @@ static void menu_poll(void)
         if (g_hz_applied && menu_hz_apply(g_hz_handle, true, "menu"))
             g_hz_remeasure_t = tsc() + NS_TO_TSC(2000000000ull);
         else if (!g_hz_applied)
-            flog("/data/ps5-worker.txt", "120 Hz output: AUTO - the output stays as it is until the next launch\n");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "120 Hz output: AUTO - the output stays as it is until the next launch\n");
     }
     if (g_hz_remeasure_t && tsc() >= g_hz_remeasure_t)
     {
@@ -1577,12 +1689,25 @@ static void menu_poll(void)
         if (hz < 100.0)
             measure_refresh(g_hz_handle); /* logs "refresh: ..." */
         else
-            flog("/data/ps5-worker.txt", "refresh: already %.2f Hz - kept, not measured again\n", hz);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "refresh: already %.2f Hz - kept, not measured again\n", hz);
     }
-    /* the presets follow the output (HDR on / off, the screen's 120 Hz found), and a preset saved */
+    /* the presets follow the output (HDR on / off, the screen's 120 Hz found), and a preset saved; the Render
+     * resolution row appears once its hook is in (the upscaler is hooked after the worker started) */
     const bool hdr = menu_hdr_now(), s120 = menu_screen_120();
     const uint32_t save = g_mp_save_req;
-    if (hdr != g_menu_facts_hdr || s120 != g_menu_facts_120 || save != g_mp_save_done)
+    static int render_top_seen = -1, upscaler_seen = -1, stuck_seen = 0, out_seen = -2;
+    const int render_top = menu_render_top(), upscaler = menu_upscaler_now(), stuck = menu_upscaler_stuck() ? 1 : 0;
+    const int out = menu_out_now() + (menu_out_live() ? 8 : 0); /* the live output, as it switches */
+    const bool render_row =
+        render_top != render_top_seen || upscaler != upscaler_seen || stuck != stuck_seen || out != out_seen;
+    if (render_row)
+    {
+        render_top_seen = render_top, upscaler_seen = upscaler, stuck_seen = stuck, out_seen = out;
+        mpad_lock();
+        menu_render_read();
+        mpad_unlock();
+    }
+    if (render_row || hdr != g_menu_facts_hdr || s120 != g_menu_facts_120 || save != g_mp_save_done)
     {
         if (save != g_mp_save_done)
             g_mp_save_done = save, mp_save();
@@ -1597,7 +1722,7 @@ static void menu_poll(void)
     g_menu_values_applied = v;
     menu_write_switches();
     const int pr = g_ival[IT_PRESET];
-    flog("/data/ps5-worker.txt",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
          "guard %d flow %d lsfghdr %d | overlay %d noblur %d skipintro %d weather %d resolution %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],

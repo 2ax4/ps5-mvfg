@@ -1,6 +1,7 @@
 #version 450
-// Phase 2 Pass 11: Snapshot live 2560x1440 motion + depth (frame seq+1) into hardware-tiled 1280x720 RGBA16F
-// dual-depth history image (mv4K.x, mv4K.y, nearness_near, nearness_far), tag slot, and clear 720p scatter targets.
+// Phase 2 Pass 11: Snapshot live motion + depth (frame seq+1; the render size is pc.rw x pc.rh: 2560x1440, 1920x1080
+// or 1280x720) into hardware-tiled 1280x720 RGBA16F dual-depth history image (mv4K.x, mv4K.y, nearness_near,
+// nearness_far), tag slot, and clear 720p scatter targets.
 //
 // Storing BOTH nearness_near (nearest occluder in the 2x2 1440p / 3x3 4K cell) AND nearness_far (farthest background
 // in the cell) as 17.0 - log2(1.0 + z_metres) gives <0.5% depth precision from 5 cm to 100 km in FP16, preserves
@@ -9,11 +10,11 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 const uint MW = 1280u, MH = 720u, MN = MW * MH;
-const uint RW_MAX = 2560u, RH_MAX = 1440u;
 const float NEAR = 0.05;
 const float MAX_EZ = 17.0;
 const uint STALE = 0x80000000u;
 const uint CUT   = 0x40000000u;
+const uint MVC_TAG = 24u; // 24..26: 3-slot MV-corruption counters (mvfg.comp / fi_resolve.comp)
 
 layout(push_constant) uniform PC
 {
@@ -22,18 +23,28 @@ layout(push_constant) uniform PC
     uint num_levels;
     uint dir;        // gens (1 or 2)
     float t;
-    uint w;          // active render width  (640..2560; 0 -> 2560)
-    uint h;          // active render height (360..1440; 0 -> 1440)
+    uint w;          // 1280
+    uint h;          // 720
     uint seq;        // frame sequence j (snapshots j+1)
+    uint rw;         // the render size of the game motion and depth (mvfg.inc fg_render_size)
+    uint rh;
 } pc;
 
-layout(set = 0, binding = 0) uniform texture2D motion_tex; // rw x rh R16G16_SFLOAT
-layout(set = 0, binding = 1) uniform texture2D depth_tex;  // rw x rh R32_SFLOAT (reversed-Z)
+layout(set = 0, binding = 0) uniform texture2D motion_tex; // render size, R16G16_SFLOAT
+layout(set = 0, binding = 1) uniform texture2D depth_tex;  // render size, R32_SFLOAT (reversed-Z)
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dmOut;  // 1280x720 g_fsr3_dm[(seq+1)%3]
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl1a;  // 1280x720 g_fg_lvl[0][1]
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl1b;  // 1280x720 g_fg_lvl[1][1]
 layout(std430, set = 0, binding = 5) writeonly buffer Keys { uint k[]; } keys;
-layout(std430, set = 0, binding = 6) buffer Tags { uint tag[16]; } tags;
+layout(std430, set = 0, binding = 6) buffer Tags { uint tag[256]; } tags;
+
+/* as mvfg.comp pass 0 does for MOTION: NaN / Inf become the game's own no-motion value (-10000, -10000), counted in
+ * tags.tag[10]; finite vectors stay as the game wrote them (as on main), the ones longer than the render is wide only
+ * counted, in tags.tag[11] (shared with MOTION: one generator runs at a time; tags 12..14 are this pass's frame
+ * tags, below) */
+const vec2 NO_MOTION = vec2(-10000.0);
+shared uint s_bad, s_long;
+bool bad_float(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
 
 float depth_to_nearness(float d)
 {
@@ -41,54 +52,69 @@ float depth_to_nearness(float d)
     return MAX_EZ - log2(1.0 + z); // in [0.39, 17.0]: strictly positive, larger = nearer!
 }
 
+void prep(uvec2 o);
+
 void main()
 {
     uvec2 o = gl_GlobalInvocationID.xy;
-    if (o.x >= MW || o.y >= MH)
-        return;
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        s_bad = 0u;
+        s_long = 0u;
+    }
+    barrier();
+    if (o.x < MW && o.y < MH)
+        prep(o);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && s_bad != 0u)
+        atomicAdd(tags.tag[10], s_bad);
+    if (gl_LocalInvocationIndex == 0u && s_long != 0u)
+        atomicAdd(tags.tag[11], s_long);
+}
 
-    uint rw = (pc.w >= 640u && pc.w <= RW_MAX) ? pc.w : RW_MAX;
-    uint rh = (pc.h >= 360u && pc.h <= RH_MAX) ? pc.h : RH_MAX;
-    vec2 s4k = vec2(3840.0 / float(rw), 2160.0 / float(rh));
-
-    uint x0 = (o.x * rw) / MW;
-    uint x1 = min(max(x0 + 1u, ((o.x + 1u) * rw) / MW), rw);
-    uint y0 = (o.y * rh) / MH;
-    uint y1 = min(max(y0 + 1u, ((o.y + 1u) * rh) / MH), rh);
-    uint xhi = x1 - 1u;
-    uint yhi = y1 - 1u;
-
+void prep(uvec2 o)
+{
+    /* each 720p texel covers rw / 1280 render texels a side (2 at 1440p, 1.5 at 1080p, 1 at 720p): 2x2 taps inside */
+    const float k = float(pc.rw) / float(MW);
+    const ivec2 hi = ivec2(pc.rw, pc.rh) - 1;
     float bestNear = -1.0;
     float worstNear = 1e9;
     vec2 bestMv = vec2(0.0);
     bool cellBad = false;
 
-    for (uint dy = 0u; dy < 2u; ++dy)
+    for (int dy = 0; dy < 2; ++dy)
     {
-        uint qy = min(y0 + dy, yhi);
-        for (uint dx = 0u; dx < 2u; ++dx)
+        for (int dx = 0; dx < 2; ++dx)
         {
-            uint qx = min(x0 + dx, xhi);
-            ivec2 q = ivec2(qx, qy);
+            ivec2 q = min(ivec2((vec2(o) + vec2(dx, dy) * 0.5 + 0.25) * k), hi);
             float d = texelFetch(depth_tex, q, 0).x;
-            if (isnan(d) || isinf(d) || d < 0.0 || d > 1.0)
+            if (bad_float(d) || d < 0.0 || d > 1.0)
             {
                 cellBad = true;
                 d = 0.0;
             }
             float n = depth_to_nearness(d);
             vec2 mv = texelFetch(motion_tex, q, 0).xy;
-            /* 2026-12-02 captures: the game writes exactly (-10000, -10000) where nothing moves on its own (the
-             * letterbox bars of its cinematic cameras), and the road under a fast motorbike legitimately moves
-             * 400-700 render px a frame. Neither is an overwritten texture: only NaN / Inf or more than 4000 px
-             * (twice the render width) are - the HUD over motion_tex at 1080p gave 25k-51k such samples a frame,
-             * real frames 0. Large real motion stays; fi_resolve shows the nearer frame past 600 px. */
-            if (mv.x == -10000.0 && mv.y == -10000.0)
-                mv = vec2(0.0);
-            else if (any(isnan(mv)) || any(isinf(mv)) || dot(mv, mv) > 16000000.0)
+            if (bad_float(mv.x) || bad_float(mv.y))
             {
-                cellBad = true;
                 mv = vec2(0.0);
+                atomicAdd(s_bad, 1u);
+                cellBad = true;
+            }
+            else
+            {
+                float m2 = dot(mv, mv);
+                if (m2 > float(pc.rw) * float(pc.rw))
+                    atomicAdd(s_long, 1u);
+                /* (-10000, -10000) is the game's no-motion marker (letterbox bars / sky); > 4000 px is an overwritten
+                 * motion_tex (HUD / transient-heap aliasing -> triggers OF fallback in fi_resolve.comp). */
+                if (mv.x == -10000.0 && mv.y == -10000.0)
+                    mv = vec2(0.0);
+                else if (m2 > 16000000.0)
+                {
+                    cellBad = true;
+                    mv = vec2(0.0);
+                }
             }
             if (n > bestNear)
             {
@@ -99,8 +125,8 @@ void main()
         }
     }
 
-    vec2 mv4k = bestMv * s4k;
-    if (any(isnan(mv4k)) || any(isinf(mv4k)))
+    vec2 mv4k = bestMv * vec2(3840.0 / float(pc.rw), 2160.0 / float(pc.rh)); // render px -> 4K px
+    if (bad_float(mv4k.x) || bad_float(mv4k.y))
     {
         cellBad = true;
         mv4k = vec2(0.0);
@@ -111,8 +137,8 @@ void main()
     uint nextSlot = nextSeq % 3u;
     if (cellBad && ((o.x & 3u) == 0u) && ((o.y & 3u) == 0u))
     {
-        if (tags.tag[9u + nextSlot] < 1024u)
-            atomicAdd(tags.tag[9u + nextSlot], 1u);
+        if (tags.tag[MVC_TAG + nextSlot] < 1024u)
+            atomicAdd(tags.tag[MVC_TAG + nextSlot], 1u);
     }
 
     if ((pc.flags & 512u) != 0u)
@@ -134,6 +160,6 @@ void main()
         if ((pc.flags & 8u) != 0u)
             mark = ((pc.flags & 1024u) != 0u) ? CUT : STALE;
         tags.tag[12u + nextSlot] = nextSeq | mark;
-        tags.tag[9u + clearSlot] = 0u;
+        tags.tag[MVC_TAG + clearSlot] = 0u;
     }
 }

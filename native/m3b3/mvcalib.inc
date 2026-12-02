@@ -13,8 +13,11 @@
 
 #define CAL_N 5
 #define CAL_TRIES 12
-#define CAL_W 2560u
-#define CAL_H 1440u
+/* the game's render size: 1344x756 with PSSR at 35 % (== mvfg.inc's FG_RW / FG_RH; was 2560x1440). Also what the frame
+ * capture's staging costs: 4 motion buffers of this size sit beside its 4 frames - at 2560x1440 they took 118 MiB and
+ * with PSSR live the staging did not fit ("capture NOT armed"). */
+#define CAL_W 1344u
+#define CAL_H 756u
 #define CAL_MV_BYTES ((size_t)CAL_W * CAL_H * 8u)
 #define CAL_FLIPS 16
 
@@ -66,7 +69,7 @@ static void mvview_on_flip(uint64_t n)
 /* the pipeline and sets, at module start (cheap); the buffers come with the first arm */
 static void cal_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     g_cal_device = device;
     g_cal_allocator = allocator;
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -131,7 +134,9 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
 /* the buffers: CAL_N motion/depth slots (GPU-written) + CAL_N final-frame slots (CPU-written), from the pool */
 static bool cal_alloc(void)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    if (g_cal_allocator == VK_NULL_HANDLE || g_cal_device == VK_NULL_HANDLE) /* before cal_init: nothing to allocate with */
+        return false;
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     g_cal_alloc_tried = true;
     const uint64_t t0 = tsc();
     for (int i = 0; i < CAL_N; i++)
@@ -212,13 +217,13 @@ static void cal_poll(void)
             g_cal_alloc_ok = cal_alloc();
         if (g_cal_alloc_ok)
         {
-            int fd = open("/data/ps5-cal-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            int fd = open("/data/ps5-framegen-logs/ps5-cal-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
             g_cal_attempts = 0;
             cal_reset_sequence();
             __atomic_store_n(&g_cal_state, CAL_ARMED, __ATOMIC_RELEASE);
-            flog("/data/ps5-worker.txt", "mvcalib: armed (%d consecutive frames)\n", CAL_N);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: armed (%d consecutive frames)\n", CAL_N);
         }
     }
     g_cal_flag_seen = want;
@@ -232,7 +237,7 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
         return;
     if (c > 0 && seq != g_cal_seq[c - 1] + 1)
     {
-        flog("/data/ps5-worker.txt", "mvcalib: sequence broken at seq %llu (slot %u had %llu) - starting over\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: sequence broken at seq %llu (slot %u had %llu) - starting over\n",
              (unsigned long long)seq, c - 1, (unsigned long long)g_cal_seq[c - 1]);
         cal_reset_sequence();
         c = 0;
@@ -305,13 +310,13 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
     }
     if (empty_mask)
     {
-        flog("/data/ps5-worker.txt", "mvcalib: slots 0x%x came back ALL ZERO although their chains ran\n", empty_mask);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: slots 0x%x came back ALL ZERO although their chains ran\n", empty_mask);
         ok = false;
     }
     g_cal_attempts++;
     if (ok)
     {
-        flog("/data/ps5-worker.txt", "mvcalib: frames %llu..%llu complete (try %llu) - saving\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: frames %llu..%llu complete (try %llu) - saving\n",
              (unsigned long long)g_cal_seq[0], (unsigned long long)g_cal_seq[CAL_N - 1],
              (unsigned long long)g_cal_attempts);
         __atomic_store_n(&g_cal_state, CAL_SAVING, __ATOMIC_RELEASE);
@@ -322,7 +327,7 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
     for (uint32_t i = 0; i < CAL_N && n < (int)sizeof(why) - 24; i++)
         n += snprintf(why + n, sizeof(why) - (size_t)n, " %llu:h%dr%d", (unsigned long long)g_cal_seq[i],
                       (int)g_cal_have[i], (int)g_cal_ran[i]);
-    flog("/data/ps5-worker.txt", "mvcalib: try %llu incomplete (%s) - %s\n", (unsigned long long)g_cal_attempts, why,
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: try %llu incomplete (%s) - %s\n", (unsigned long long)g_cal_attempts, why,
          g_cal_attempts >= CAL_TRIES ? "giving up" : "again");
     cal_reset_sequence();
     __atomic_store_n(&g_cal_state, g_cal_attempts >= CAL_TRIES ? CAL_OFF : CAL_ARMED, __ATOMIC_RELEASE);
@@ -354,9 +359,9 @@ static void cal_save(void)
     {
         ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES); /* the GPU wrote it; its lines were clean */
         char path[96];
-        snprintf(path, sizeof(path), "/data/ps5-cal-mv-%d-%llu.bin", i, (unsigned long long)g_cal_seq[i]);
+        snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-cal-mv-%d-%llu.bin", i, (unsigned long long)g_cal_seq[i]);
         cal_write_file(path, g_cal_mv[i], CAL_MV_BYTES);
-        snprintf(path, sizeof(path), "/data/ps5-cal-frame-%d-%llu.raw", i, (unsigned long long)g_cal_seq[i]);
+        snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-cal-frame-%d-%llu.raw", i, (unsigned long long)g_cal_seq[i]);
         cal_write_file(path, g_cal_frame[i], (size_t)g_buf_bytes);
         char line[1600];
         int n = snprintf(line, sizeof(line), "%d seq %llu ran %d | motion", i, (unsigned long long)g_cal_seq[i],
@@ -374,9 +379,9 @@ static void cal_save(void)
             for (int q = 5; q < 12; q++)
                 n += snprintf(line + n, sizeof(line) - (size_t)n, " %016llx", (unsigned long long)f.in[q]);
         }
-        flog("/data/ps5-cal-index.txt", "%s\n", line);
+        flog("/data/ps5-framegen-logs/ps5-cal-index.txt", "%s\n", line);
     }
-    flog("/data/ps5-worker.txt", "mvcalib: saved %d frames in %llu ms\n", CAL_N,
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: saved %d frames in %llu ms\n", CAL_N,
          (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     __atomic_store_n(&g_cal_state, CAL_OFF, __ATOMIC_RELEASE);
 }

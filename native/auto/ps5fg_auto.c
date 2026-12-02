@@ -10,10 +10,11 @@
  *      payload sees the flag and waits for the launch with no time limit (m2inj), hooks it, and loads the module once
  *      the game is in the world;
  *   3. while the game runs: when the payload reports the module loaded, GUARD is created; when the module's run log
- *      (/data/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
+ *      (/data/ps5-framegen-logs/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
  *      frames, GUARD is removed again;
  *   4. when the game closes, the next cycle starts.
  * One launcher at a time (AUTO_LOCK); one armed payload at a time (the payload's own lock, ps5fg.c ARMED_LOCK). */
+#include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -37,12 +38,12 @@
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define LOG_PATH "/data/ps5-fg-auto.txt"
+#define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-auto.txt"
 #define AUTO_LOCK "/data/ps5-fg-auto.pid"
 #define AUTOARM_FLAG "/data/ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
-#define LOADER_LOG "/data/ps5-fg-loader.txt"  /* the payload's report */
-#define LOADER_PREV "/data/ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
-#define RUN_LOG "/data/ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
+#define LOADER_LOG "/data/ps5-framegen-logs/ps5-fg-loader.txt"  /* the payload's report */
+#define LOADER_PREV "/data/ps5-framegen-logs/ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
+#define RUN_LOG "/data/ps5-framegen-logs/ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
 #define GUARD "/data/ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
 #define AUTO_STOP "/data/ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
 #define ARMED_LOCK "/data/ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
@@ -300,6 +301,7 @@ static void *sensors_thread(void *arg) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
     proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
@@ -369,7 +371,7 @@ int main(void) {
             if (!reported && file_has(LOADER_LOG, "ps5-fg: done")) {
                 reported = 1;
                 logf_("cycle %u: the payload stopped before the launch - see %s\n", cycle, LOADER_LOG);
-                notify("Frame generation could not arm.\nSee /data/ps5-fg-loader.txt.");
+                notify("Frame generation could not arm.\nSee /data/ps5-framegen-logs/ps5-fg-loader.txt.");
             }
             nap(1);
         }

@@ -13,14 +13,12 @@
  *   pass 4,5 pyramid down (farthest valid) and up (holes take the parent), per generated frame
  *   pass 7  (HUD rectangles on) is the minimap / compass up? once per block, for both resolves
  *   pass 6  resolve each generated frame at 4K into LSFG's output image (mvfg.comp has the details).
- * Phase 2 (2026-12-01, the exact UI masks; mvfg.comp's header): pass 8 keeps the game's UI layer (frame j+1's, live
- * when the block runs - uicap run 2) as a 1-bit 4K mask in a 3-slot ring; pass 7 half_ 2 checks B's mask against B's
- * alpha-255 UI mark, and mvfg_after_chain turns the masks on (hud_mask bit 5) only while they agree. SDR only (the
- * mark is 8-bit, and the HDR UI layer is not known), the layer's memory mapped, /data/ps5-fg-nouimask turns it off.
  * The GPU checks the tags itself: a frame whose snapshot never ran is shown as itself, not guessed. */
 
 #include "mvfg_spv.h"
 
+/* the ring and the images: the largest render (2560x1440, a 1440p launch; the game never renders above its launch
+ * size). The live size (the motion texture's own descriptor, each block) is what the passes run at. */
 #define FG_RW 2560u
 #define FG_RH 1440u
 #define FG_OW 3840u
@@ -30,30 +28,34 @@
  * the generated frame showed A and B unwarped, blended - a band of double image (real frames, 11.60, 219 px/frame:
  * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
 #define FG_LEVELS 9
-#define FG_PASSES 11 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore,
-                       * 10 = the UI mask (phase 2, mvfg_uimask_pass) */
+#define FG_PASSES 12 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore, 10 = the hole
+                      * motion check, 11 = the exact UI mask (phase 2, mvfg_uimask_pass) */
 /* pass 7 half_ 1 (the HUD elements' votes): work groups of 64, one grid point per invocation (mvfg.comp, which has the
  * same number as its own FG_HUD_GROUPS: keep the two equal) - the boxes
  * hold 7233 points today (114 groups); more points than invocations are still all taken, a few per invocation */
 #define FG_HUD_GROUPS 128u
-/* phase 2: the UI masks (mvfg.comp: 1 bit a 4K pixel, 3 slots) and the tags buffer (TAGS words) */
+/* phase 2: the UI masks (mvfg.comp: 1 bit a 4K pixel, 3 slots) and the tags buffer (256 words) */
 #define FG_MW (FG_OW / 32u)
 #define FG_MASK_WORDS ((size_t)FG_MW * FG_OH)
 /* two planes (any UI, opaque UI) x 3 slots (~6 MB), then the UI colour at the self-check's 4096 grid points x 3 slots */
 #define FG_MASK_BYTES (FG_MASK_WORDS * 4u * 2u * 3u + 4096u * 4u * 3u)
-#define FG_TAGS_BYTES (256u * 4u) /* mvfg.comp TAGS: 0..15 the generators', 16.. the UI masks' */
-#define FG_TAG_UIM 16   /* 16..18: the mask slots */
+#define FG_TAGS_BYTES (256u * 4u) /* mvfg.comp TAGS: 0..15 upstream, 16.. UI masks & 24..26 MV-corrupt */
+#define FG_TAG_UIM 16             /* 16..18: the mask slots */
 #define FG_TAG_UISIZE 19
 #define FG_TAG_UIRAN 20
 #define FG_TAG_UISTAMP 21
-#define FG_TAG_UISCNT 32 /* 32..63: the self-check's counts */
-#define FG_TAG_UISTAT 64 /* 64..223: its brightness sums, 5 floats per invocation (HDR's check) */
+#define FG_TAG_MVC 24             /* 24..26: 3-slot MV-corruption counters (PASS 0 / fi_mv_prep) */
+#define FG_TAG_UISCNT 32          /* 32..63: the self-check's counts */
+#define FG_TAG_UISTAT 64          /* 64..223: its brightness sums, 5 floats per invocation (HDR's check) */
 
 struct fg_push
 {
     uint32_t seq, ntimes;
     float t0, t1, t;
     uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
+    uint32_t rw, rh; /* the render size the pass works at (mvfg.comp); pyramid passes: the finer level's */
+    float s;         /* FG_OW / rw */
+    float vib, con;  /* pass 9's restore (v0.9): the colour grade of the sharpening pass (post_rcas.inc), or 0 */
 };
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/ps5-fg-nohudmask turns it off */
@@ -67,7 +69,7 @@ static volatile bool g_fg_hud_always = false;
  * /data/ps5-fg-nohudextra exists (live, for A/B). */
 static volatile bool g_fg_hud_extra = true;
 /* the LSFG Guard (2026-12-02, mvfg.comp pass 8): with LSFG generating, the player is taken from the real frame inside
- * her outline (the game's depth and motion). On by default in SDR; /data/ps5-fg-noguard turns it off (live, for A/B) */
+ * her outline (the game's depth and motion). On by default (SDR + HDR for LSFG); /data/ps5-fg-noguard turns it off */
 static volatile bool g_fg_guard_on = true;
 /* the Guard's head fix (mvfg.comp pass 8, hud_mask bit 14: LPZ's per-pixel check on her outline and around her), with
  * LSFG only. On unless /data/ps5-fg-noheadfix (live, for A/B) */
@@ -151,6 +153,15 @@ static volatile uint32_t g_fg_prof = 0;
 #else
 #define FG_PROF(bit) 0u
 #endif
+static volatile bool g_es_on = true; /* the early snapshot (below); /data/ps5-fg-noearlysnap turns it off */
+static volatile bool g_fg_blend2 = false; /* /data/ps5-fg-blend2: both-visible pixels blended from the two real frames (bit 5) */
+static volatile bool g_fg_no_uiover = false; /* /data/ps5-fg-nouiover: without the UI-over-the-generated-world rule (mvfg.comp, bit 9) */
+static uint64_t g_fg_size_skips = 0; /* blocks not generated: the game's render size is not this build's */
+/* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
+ * additions can be left out live, to measure what it costs. /data/ps5-fg-test-nop8: no pass 8 (the hole motion
+ * check); -nofill: pass 5 without the fill from the hole's border (hud_mask bit 6); -floor: the resolve is the two
+ * warped samples blended and nothing else (bit 7); -novis: no depth / motion visibility test on A (bit 8). */
+static volatile bool g_fg_test_nop8 = false, g_fg_test_nofill = false, g_fg_test_lite = false, g_fg_test_novis = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 /* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
@@ -166,6 +177,16 @@ static uint64_t g_fg_reg_change_tsc = 0;    /* when expand_count last changed af
 static volatile bool g_fg_fmt_block = false; /* the game's format differs from ours: do not present ours */
 static uint64_t g_fg_fmt_blocks = 0;        /* times it blocked */
 static uint64_t g_fg_last_seq = ~0ull; /* the last block that recorded a snapshot (seq) */
+/* the live render size: the last one seen, and the size and frame each ring slot was snapshotted with. Generation
+ * waits until slots j and j-1 hold the same size (the blocks right after a change show real frames). */
+static uint32_t g_fg_rw = 0, g_fg_rh = 0, g_fg_slot_w[3] = {}, g_fg_slot_h[3] = {};
+static uint64_t g_fg_slot_seq[3] = {~0ull, ~0ull, ~0ull}, g_fg_size_changes = 0, g_fg_size_holds = 0;
+/* the tags buffer, mapped: tags 9 / 10 count the NaN / Inf motion vectors MOTION's snapshot / FSR3's motion prep
+ * replaced, tag 11 the finite ones longer than the render is wide (left as they are), for whichever generator runs;
+ * its window right after a generator switch may still hold a few of the other one's. Map: next to g_fg_tags. */
+static volatile uint32_t *g_fg_tags_cpu = nullptr;
+static uint32_t g_fg_bad_seen[2] = {}, g_fg_long_seen = 0, g_fg_bad_frames[2] = {};
+static bool g_fg_bad_said[2] = {};
 static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
 static VkPipeline g_fg_pipe[FG_PASSES] = {};
 static VkPipelineLayout g_fg_playout[FG_PASSES] = {};
@@ -173,6 +194,7 @@ static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
 static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
 static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
+static VkDescriptorSet g_fg_set_hole[2]; /* pass 10 (the hole motion check), per generated frame */
 static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
 /* the same sets with the sharpened real frames in place of the ring's (post_rcas.inc, "sharpened once"): made with
  * the sharpening pass; the resolves and the Guard's last step read them in the blocks that pass says so */
@@ -186,22 +208,32 @@ static inline VkDescriptorSet fg_resolve_set(uint32_t r, uint32_t g, uint32_t t)
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
+/* g_fg_tags (16 words, shared by MOTION / LSFG's Guard, FSR3 and post_rcas). MOTION's passes 0 / 8 (also run for
+ * LSFG's Guard, lsfg_guard_record) and FSR3's passes never run in the same frame: lsfg_guard_record is skipped while
+ * FSR3 is on (loop_label_inline.inc), so tags 11 and 13 below have one writer at a time.
+ *   0..2   MOTION: frame tag per snapshot slot (seq + 1 | STALE / CUT), pass 0
+ *   3      HUD check result (seq << HUD_SHIFT | HUD_* bits), pass 7; read by the resolves, FSR3 and post_rcas
+ *   4..8   HUD votes per element (horizontal | vertical << 16): added by pass 7 half 1, cleared by pass 7 half 0
+ *   9      NaN / Inf motion vectors replaced, MOTION's pass 0 (count, never cleared)
+ *   10     NaN / Inf motion vectors replaced, FSR3's fi_mv_prep (count, never cleared)
+ *   11     finite motion vectors longer than the render is wide, left as they are: pass 0 or fi_mv_prep (count)
+ *   12..14 FSR3: frame tag per slot (seq | mark), fi_mv_prep; read by fi_resolve (tCur / tPrv)
+ *   13     also the Guard's reference depth (float bits), pass 8 step 0 (main's layout, never with FSR3)
+ *   15     HUD hold counters, 6 bits per element, pass 7; read by the resolves and post_rcas
+ * Tags 12..14 are never counters: not zeroed here, not read by fg_bad_count. */
 static VkBuffer g_fg_snap = VK_NULL_HANDLE, g_fg_keys = VK_NULL_HANDLE, g_fg_tags = VK_NULL_HANDLE;
-static uint32_t *g_fg_tags_mapped = nullptr;
 static uint64_t g_fg_mv_corrupt_blocks = 0;
 static uint32_t g_fg_mv_corrupt_max = 0;
-/* phase 2: the UI masks */
+/* phase 2: the exact UI masks */
 static VkBuffer g_fg_masks = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_uimask = VK_NULL_HANDLE;
-static volatile bool g_fg_uimask_want = true;  /* /data/ps5-fg-nouimask turns it off (live) */
-static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: the masked pixels tinted magenta (live) */
-static volatile bool g_fg_ui_mapped = false;   /* the UI layer's memory is mapped (queried every poll) */
-static volatile bool g_fg_uimask_on = false;   /* the self-check agrees: the resolves use the masks (bit 9) */
+static volatile bool g_fg_uimask_want = true;   /* /data/ps5-fg-nouimask turns it off (live) */
+static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: masked pixels tinted magenta (live) */
+static volatile bool g_fg_ui_mapped = false;    /* the UI layer's memory is mapped (queried every poll) */
+static volatile bool g_fg_uimask_on = false;    /* the self-check agrees: the resolves use the masks (bit 12) */
 static volatile bool g_fg_uimask_reset = false; /* the worker stopped the mask pass: the present thread starts over */
 static uint64_t g_fg_uim_passes = 0, g_fg_uim_checks = 0, g_fg_uim_few = 0, g_fg_uim_disagree = 0, g_fg_uim_ons = 0;
 static uint32_t g_fg_uim_good_run = 0, g_fg_uim_bad_run = 0, g_fg_uim_last_set = 0, g_fg_uim_last_good = 0;
-/* why a block gave no check (uimask run 1: ~500 MVFG blocks, not one check logged): [0] its chain did not run, [1] no
- * stamp (the check did not run in it), [2] B had no mask, [3] the next block's check came in while reading */
 static uint64_t g_fg_uim_skip[4] = {}, g_fg_uim_calls = 0, g_fg_uim_partial = 0;
 static volatile uint64_t g_fg_uim_check_blocks = 0; /* blocks the worker recorded the check in */
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
@@ -291,10 +323,10 @@ static bool fg_pass(VkDevice device, int pass, const VkDescriptorType *types, ui
     return vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_fg_pipe[pass]) == VK_SUCCESS;
 }
 
-/* descriptor writing: up to 8 bindings of one set */
+/* descriptor writing: up to 12 bindings of one set (FSR3's resolve has 9 with the UI masks) */
 struct fg_writer
 {
-    VkWriteDescriptorSet w[12]; /* 12: FSR3's resolve has 9 bindings with the UI masks */
+    VkWriteDescriptorSet w[12];
     VkDescriptorImageInfo ii[12];
     VkDescriptorBufferInfo bi[12];
     uint32_t n;
@@ -333,7 +365,7 @@ extern "C" void lsfg_heap_dump(const char *title); /* heap.cpp: the chunks and b
 extern "C" void lsfg_heap_scope(int delta);        /* heap.cpp: +1 / -1 around building pipelines (its arena) */
 static void mvfg_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     if (!g_mv_ready || !g_backend)
     {
         flog(L, "mvfg: needs mvview's hook (ready %d) and the backend\n", (int)g_mv_ready);
@@ -342,7 +374,8 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
-                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST, SB}, t10[] = {SI, SB, SB};
+                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST, SB}, t10[] = {ST, SB, SB, SB},
+                           t11[] = {SI, SB, SB};
     const uint64_t c0 = tsc();
 #if G6_PROF
     lsfg_heap_dump("before MOTION's pipelines");
@@ -354,14 +387,14 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     ok = ok && fg_pass(device, 6, t6, 8);
     lsfg_heap_dump("after MOTION's pass 6");
     ok = ok && fg_pass(device, 7, t6, 8) && fg_pass(device, 8, t6, 8) && fg_pass(device, 9, t6, 8) &&
-         fg_pass(device, 10, t10, 3);
+         fg_pass(device, 10, t10, 4) && fg_pass(device, 11, t11, 3);
 #else
     const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
                     fg_pass(device, 6, t6, 8) && fg_pass(device, 7, t6, 8) && fg_pass(device, 8, t6, 8) &&
-                    fg_pass(device, 9, t6, 8) && fg_pass(device, 10, t10, 3);
+                    fg_pass(device, 9, t6, 8) && fg_pass(device, 10, t10, 4) && fg_pass(device, 11, t11, 3);
 #endif
-    flog(L, "mvfg: 11 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
+    flog(L, "mvfg: 12 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
 
@@ -387,8 +420,13 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     if (tags_mapped)
     {
         memset(tags_mapped, 0xff, FG_TAGS_BYTES); /* no frame has a snapshot (or a UI mask) yet */
-        g_fg_tags_mapped = (uint32_t *)tags_mapped;
-        g_fg_tags_mapped[9] = g_fg_tags_mapped[10] = g_fg_tags_mapped[11] = 0u;
+        g_fg_tags_cpu = (volatile uint32_t *)tags_mapped;
+        g_fg_tags_cpu[9] = 0; /* NaN / Inf replaced: MOTION, FSR3 */
+        g_fg_tags_cpu[10] = 0;
+        g_fg_tags_cpu[11] = 0; /* finite but too long, left as they are: MOTION or FSR3 (12..14: FSR3's frame tags) */
+        g_fg_tags_cpu[FG_TAG_MVC + 0] = 0;
+        g_fg_tags_cpu[FG_TAG_MVC + 1] = 0;
+        g_fg_tags_cpu[FG_TAG_MVC + 2] = 0;
         ps5vk_flush_cpu_cache(tags_mapped, FG_TAGS_BYTES);
     }
     VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -405,9 +443,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
 
     /* descriptor sets */
     {
-        VkDescriptorPoolSize ps[4] = {{SI, 8}, {SB, 96}, {ST, 128}, {CS, 32}};
+        VkDescriptorPoolSize ps[4] = {{SI, 8}, {SB, 112}, {ST, 128}, {CS, 32}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 72;
+        ci.maxSets = 80;
         ci.poolSizeCount = 4;
         ci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(device, &ci, nullptr, &g_fg_pool) != VK_SUCCESS)
@@ -470,6 +508,17 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
             w.commit(device);
             sets = sets && g_fg_set_down[h][l] && g_fg_set_up[h][l];
         }
+    for (int h = 0; h < 2; h++)
+    {
+        g_fg_set_hole[h] = alloc_set(10);
+        w.begin(g_fg_set_hole[h]);
+        w.image(ST, g_fg_lvl[h][0]);
+        w.buffer(g_fg_keys, keys_bytes);
+        w.buffer(g_fg_snap, snap_bytes);
+        w.buffer(g_fg_tags, FG_TAGS_BYTES);
+        w.commit(device);
+        sets = sets && g_fg_set_hole[h];
+    }
     for (int r = 0; r < 3; r++)
         for (int g = 0; g < 2; g++)
             for (int target = 0; target < 2; target++)
@@ -495,9 +544,8 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
                 w.commit(device);
                 sets = sets && g_fg_set_resolve[r][g][target];
             }
-    /* phase 2: the UI mask pass reads the game's UI layer through mvview's colour view (its raw words are installed
-     * right before each dispatch: the driver's 8 raw-view slots are all taken - mvview 3, lsfg_hdr 5) */
-    g_fg_set_uimask = alloc_set(10);
+    /* phase 2: the UI mask pass reads the game's UI layer through mvview's colour view (PASS 11) */
+    g_fg_set_uimask = alloc_set(11);
     if (g_fg_set_uimask)
     {
         w.begin(g_fg_set_uimask);
@@ -546,8 +594,9 @@ static bool mvfg_post_sets(VkDevice device, VkDescriptorPool pool, const VkImage
                 w.image(ST, g_fg_lvl[g][0]);
                 w.buffer(g_fg_keys, keys_bytes);
                 w.buffer(g_fg_snap, snap_bytes);
-                w.buffer(g_fg_tags, 64);
+                w.buffer(g_fg_tags, FG_TAGS_BYTES);
                 w.image(ST, out);
+                w.buffer(g_fg_masks, FG_MASK_BYTES);
                 w.commit(device);
             }
     g_fg_post_sets = ok;
@@ -561,10 +610,10 @@ static void mvfg_log_reg(const char *why)
     const volatile struct reg_shared *r = (const volatile struct reg_shared *)REG_STRUCT_ADDR;
     if (r->magic != REG_MAGIC)
     {
-        flog("/data/ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
         return;
     }
-    flog("/data/ps5-worker.txt",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "reg: %s | game calls %llu, combined %llu (last rc %lld), expanded %llu, total %llu | last handle %#llx set %llu "
          "start %llu count %llu attr %#llx | game buffers (latest registration) %#llx %#llx | attr1 %016llx %016llx "
          "%016llx %016llx %016llx %016llx %016llx %016llx\n",
@@ -600,7 +649,7 @@ static void mvfg_check_reg_format(void)
         (g_fg_reg_change_tsc == 0 || TSC_NS(g_fg_reg_change_tsc, now) > 2000000000ull))
     {
         g_fg_reg_fmt = g_fg_hdr ? 1 : 0;
-        flog("/data/ps5-worker.txt", "live: our display buffers are registered as %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: our display buffers are registered as %s\n",
              g_fg_reg_fmt ? "10-bit (HDR)" : "8-bit (SDR)");
     }
     const bool block = g_fg_reg_fmt >= 0 && (g_fg_hdr ? 1 : 0) != g_fg_reg_fmt;
@@ -608,7 +657,7 @@ static void mvfg_check_reg_format(void)
         return;
     g_fg_fmt_block = block;
     g_fg_fmt_blocks += block ? 1u : 0u;
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
          block ? "the game's display buffers changed format (HDR switched in-game?) but ours are still registered "
                  "with the old one: frame generation PAUSED, the game's own frames are shown"
                : "the game's display buffers match ours again: frame generation can re-arm");
@@ -618,18 +667,15 @@ static void mvfg_check_reg_format(void)
 #if G6_FSR3
 static bool fsr3_active(void); /* fsr3.inc (included after this file): FSR3 selected and running */
 #endif
-/* phase 2: may the mask pass read the UI layer? (the worker reads these flags; the GPU must never read unmapped memory) */
+/* phase 2: may the mask pass read the UI layer? (the GPU must never read unmapped memory) */
 static bool mvfg_uimask_can(void)
 {
-    /* SDR and HDR alike: the game draws its UI into the same layer in both (HDR dumps 2026-12-02: same address, size and
-     * format; block j holds frame j+1's UI, 6 of 6 captures) - only the self-check differs (mvfg_after_chain) */
     return g_fg_uimask_want && g_fg_ui_mapped && g_fg_set_uimask != VK_NULL_HANDLE;
 }
 
 /* the present thread, after block seq's chain ran: pass 7 half_ 2's counts -> the masks on / off. On after 2 checks in
- * a row that agree (>= 80 % of the grid points in B's OPAQUE mask are 255 in B; run 2: 96-98 %, the world 9-16 %), off after
- * 3 that do not. A check with under 8 points in the mask (little or no UI up) decides nothing (uimask run 4: a small
- * HUD gave 13-14 points, all of them the game's UI mark - 24 never let the masks on). */
+ * a row that agree (SDR: >= 80 % of grid points in B's opaque mask are 255 in B; HDR: brightness r >= 0.90), off after
+ * 3 that do not. */
 static void mvfg_after_chain(uint64_t seq, bool ran)
 {
     if (g_fg_uimask_reset)
@@ -637,22 +683,21 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         g_fg_uimask_reset = false;
         g_fg_uim_good_run = g_fg_uim_bad_run = 0;
     }
-    if (!g_fg_tags_mapped)
+    if (!g_fg_tags_cpu)
         return;
-    volatile uint32_t *const t = (volatile uint32_t *)g_fg_tags_mapped;
-    const char *const L = "/data/ps5-worker.txt";
-    /* diagnostics: the first 3 of each reason, with the tags, and a summary every 9600 frames (~80 s at 120 Hz): a
-     * /data write can take 100-200 ms (#93), and this is the present thread */
+    volatile uint32_t *const t = g_fg_tags_cpu;
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     auto skip = [&](int why) {
         const uint64_t n = ++g_fg_uim_skip[why];
         if (n <= 3)
         {
             static const char *const what[4] = {"its chain did not run", "no check stamp", "B had no mask",
                                                 "the next check came in while reading"};
-            flog(L, "uimask: block %llu gave no check (%s, #%llu) | mask tags %08x %08x %08x, pass 8 saw %ux%u for "
+            flog(L, "uimask: block %llu gave no check (%s, #%llu) | mask tags %08x %08x %08x, pass 11 saw %ux%u for "
                     "frame %u, stamp %u, count[0] %08x | masks %s, mask passes %llu, check blocks %llu\n",
-                 (unsigned long long)seq, what[why], (unsigned long long)n, t[FG_TAG_UIM], t[FG_TAG_UIM + 1], t[FG_TAG_UIM + 2],
-                 t[FG_TAG_UISIZE] >> 16, t[FG_TAG_UISIZE] & 0xffffu, t[FG_TAG_UIRAN], t[FG_TAG_UISTAMP], t[FG_TAG_UISCNT], g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_passes,
+                 (unsigned long long)seq, what[why], (unsigned long long)n, t[FG_TAG_UIM], t[FG_TAG_UIM + 1],
+                 t[FG_TAG_UIM + 2], t[FG_TAG_UISIZE] >> 16, t[FG_TAG_UISIZE] & 0xffffu, t[FG_TAG_UIRAN],
+                 t[FG_TAG_UISTAMP], t[FG_TAG_UISCNT], g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_passes,
                  (unsigned long long)g_fg_uim_check_blocks);
         }
     };
@@ -663,11 +708,12 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
              (unsigned long long)seq, (unsigned long long)g_fg_uim_checks, (unsigned long long)g_fg_uim_few,
              (unsigned long long)g_fg_uim_disagree, (unsigned long long)g_fg_uim_skip[0],
              (unsigned long long)g_fg_uim_skip[1], (unsigned long long)g_fg_uim_skip[2],
-             (unsigned long long)g_fg_uim_skip[3], (unsigned long long)g_fg_uim_partial, (unsigned long long)g_fg_uim_passes,
-             (unsigned long long)g_fg_uim_check_blocks, g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_ons);
+             (unsigned long long)g_fg_uim_skip[3], (unsigned long long)g_fg_uim_partial,
+             (unsigned long long)g_fg_uim_passes, (unsigned long long)g_fg_uim_check_blocks,
+             g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_ons);
     if (g_fg_uim_passes == 0)
-        return; /* the mask pass never ran (not MVFG, HDR, unmapped, switched off): nothing to say */
-    ps5vk_flush_cpu_cache(g_fg_tags_mapped, FG_TAGS_BYTES); /* the GPU wrote them: drop the CPU's (clean) lines */
+        return;
+    ps5vk_flush_cpu_cache((const void *)g_fg_tags_cpu, FG_TAGS_BYTES);
     if (!ran)
     {
         skip(0);
@@ -675,15 +721,12 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
     }
     if (t[FG_TAG_UISTAMP] != (uint32_t)seq)
     {
-        skip(1); /* no check in this block */
+        skip(1);
         return;
     }
-    /* uimask run 2: the stamp and count word 0 arrived, but some of the other 63 words still held 0xffffffff (the
-     * initial value) on every block - the check then counted as "B had no mask" 2396 times. Now the words that arrived
-     * are summed (each covers points over the whole screen), at least 8 of them, and the missing ones are logged. */
     uint32_t nset = 0, ngood = 0, nwords = 0;
     uint64_t missing = 0;
-    for (int i = 0; i < 32; i++) /* the first 32 invocations write (uimask run 3) */
+    for (int i = 0; i < 32; i++)
     {
         const uint32_t v = t[FG_TAG_UISCNT + i];
         if (v == 0xffffffffu)
@@ -700,18 +743,15 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
              (unsigned long long)seq, nwords, (unsigned long long)missing, t[FG_TAG_UISCNT], t[FG_TAG_UISCNT + 31]);
     if (nwords < 32)
     {
-        skip(2); /* B had no mask (or too few words arrived) */
+        skip(2);
         return;
     }
-    ps5vk_flush_cpu_cache(g_fg_tags_mapped, FG_TAGS_BYTES);
+    ps5vk_flush_cpu_cache((const void *)g_fg_tags_cpu, FG_TAGS_BYTES);
     if (t[FG_TAG_UISTAMP] != (uint32_t)seq)
     {
-        skip(3); /* the next block's check ran meanwhile: these counts may be mixed */
+        skip(3);
         return;
     }
-    /* HDR: no alpha mark (the display's 2-bit alpha is 3 everywhere) - the correlation of the UI layer's brightness
-     * with the display's at the opaque points (mvfg.comp PASS 7 half_ 2's sums). Offline on three HDR capture sets:
-     * 0.995..0.999 for the right layer, at most 0.80 for the layer shifted 21..300 px; SDR keeps the alpha mark. */
     double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
     for (int i = 0; i < 32; i++)
     {
@@ -731,13 +771,12 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
     g_fg_uim_checks++;
     g_fg_uim_last_set = nset;
     g_fg_uim_last_good = ngood;
-    if (g_fg_uim_checks <= 3 || (g_fg_uim_checks % 2400) == 0) /* ~1 a minute */
+    if (g_fg_uim_checks <= 3 || (g_fg_uim_checks % 2400) == 0)
         flog(L, "uimask: check %llu (block %llu, %s): %u grid points in B's opaque mask, %u of them 255 in B, brightness "
                 "r %.3f (UI spread %.1f) | masks %s, passes %llu, too little UI %llu, disagreed %llu\n",
              (unsigned long long)g_fg_uim_checks, (unsigned long long)seq, hdr ? "HDR" : "SDR", nset, ngood, r,
              vx > 0 ? __builtin_sqrt(vx) : 0.0, g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_passes,
              (unsigned long long)g_fg_uim_few, (unsigned long long)g_fg_uim_disagree);
-    /* too little to judge: under 8 points, or (HDR) a UI of one brightness (no correlation to measure) */
     if (nset < 8 || (hdr && vx < 100.0))
     {
         g_fg_uim_few++;
@@ -771,7 +810,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
 
 static void mvfg_poll(void)
 {
-    /* phase 2: the switch and the UI layer's mapping (a GPU read of unmapped memory is far worse than no masks) */
+    /* phase 2: auto-discovered UI-layer T#, switch, and multi-mapping check */
     {
         static bool logged = false;
         if (__atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 1)
@@ -780,7 +819,7 @@ static void mvfg_poll(void)
             memcpy(g_mv_ui_words, g_uiauto_words, sizeof(g_mv_ui_words));
             __atomic_store_n(&g_uiauto_state, 2, __ATOMIC_RELEASE);
             const uint64_t abase = ((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8;
-            flog("/data/ps5-worker.txt",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
                  "uimask: auto-discovered UI layer %#llx (%08x %08x %08x %08x %08x %08x %08x %08x) "
                  "in %llu us (%u links, try %u)%s\n",
                  (unsigned long long)abase, g_mv_ui_words[0], g_mv_ui_words[1], g_mv_ui_words[2], g_mv_ui_words[3],
@@ -804,9 +843,6 @@ static void mvfg_poll(void)
         const int q = sceKernelQueryMemoryProtection
                           ? sceKernelQueryMemoryProtection((void *)(uintptr_t)base, &start, &end, &prot)
                           : -1;
-        /* 2026-12-02 (PS5 Pro 13.60): the layer spans more than one mapping there - the one holding its start ended at
-         * 0xfbddf90000, 15 MiB short of its end ("NOT mapped", no mask pass). Follow the mappings while each one starts
-         * where the last ended; any gap (or a failed query) and the layer counts as not mapped. */
         const uint64_t need_end = base + (uint64_t)FG_OW * FG_OH * 4ull;
         bool mapped = q == 0 && (uint64_t)(uintptr_t)start <= base;
         uint64_t covered = mapped ? (uint64_t)(uintptr_t)end : 0;
@@ -824,7 +860,7 @@ static void mvfg_poll(void)
         mapped = mapped && covered >= need_end;
         if (want != g_fg_uimask_want || mapped != g_fg_ui_mapped || !logged)
         {
-            flog("/data/ps5-worker.txt",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
                  "live: exact UI masks %s; UI layer %#llx %s (rc %d, %#llx .. %#llx prot %#x; %d mapping(s) to %#llx)\n",
                  want ? "wanted" : "OFF (/data/ps5-fg-nouimask)", (unsigned long long)base,
                  mapped ? "mapped" : "NOT mapped - no mask pass", q, (unsigned long long)(uintptr_t)start,
@@ -834,15 +870,15 @@ static void mvfg_poll(void)
         g_fg_uimask_want = want;
         const bool dbg = sw_on("/data/ps5-fg-uimaskdebug");
         if (dbg != g_fg_uimask_debug)
-            flog("/data/ps5-worker.txt", "live: UI mask debug view %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: UI mask debug view %s\n",
                  dbg ? "ON (/data/ps5-fg-uimaskdebug: masked pixels magenta in the generated frames)" : "off");
         g_fg_uimask_debug = dbg;
         g_fg_ui_mapped = mapped;
         if (!mvfg_uimask_can() && g_fg_uimask_on)
         {
-            g_fg_uimask_on = false; /* it must pass the check again */
+            g_fg_uimask_on = false;
             g_fg_uimask_reset = true;
-            flog("/data/ps5-worker.txt", "uimask: OFF (%s)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: OFF (%s)\n",
                  !want ? "switched off" : "the layer is not mapped");
         }
     }
@@ -859,7 +895,7 @@ static void mvfg_poll(void)
         if (p != g_fg_prof)
         {
             g_fg_prof = p;
-            flog("/data/ps5-worker.txt", "live: PROFILING switches %#x (parts of the block left out; the picture is wrong)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: PROFILING switches %#x (parts of the block left out; the picture is wrong)\n",
                  (unsigned)p);
         }
     }
@@ -868,7 +904,7 @@ static void mvfg_poll(void)
     if (mask != g_fg_hud_mask)
     {
         g_fg_hud_mask = mask;
-        flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
     const bool always = sw_on("/data/ps5-fg-hudalways");
@@ -877,7 +913,7 @@ static void mvfg_poll(void)
     {
         g_fg_hud_always = always;
         hud_logged = true;
-        flog("/data/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
              always ? "always on, the minimap's full rectangle (/data/ps5-fg-hudalways)"
                     : "only while the minimap / compass is seen on screen (the default)");
     }
@@ -888,7 +924,7 @@ static void mvfg_poll(void)
         {
             g_fg_hud_extra = extra;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
                  extra ? "each held by its own pixels while it is seen on screen"
                        : "interpolated like the rest");
         }
@@ -900,8 +936,8 @@ static void mvfg_poll(void)
         {
             g_fg_guard_on = guard;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: Guard %s\n",
-                 guard ? "on (LSFG and MOTION: the player from the real frame inside her outline; SDR)" : "off (/data/ps5-fg-noguard)");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: Guard %s\n",
+                 guard ? "on (LSFG and MOTION: the player from the real frame inside her outline)" : "off (/data/ps5-fg-noguard)");
         }
         const bool headfix = !sw_on("/data/ps5-fg-noheadfix");
         static bool hf_logged = false;
@@ -909,7 +945,7 @@ static void mvfg_poll(void)
         {
             g_fg_headfix_on = headfix;
             hf_logged = true;
-            flog("/data/ps5-worker.txt", "live: Guard head fix %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: Guard head fix %s\n",
                  headfix ? "on (LSFG: invented pixels on her outline and around her from the real frame)"
                          : "off (/data/ps5-fg-noheadfix)");
         }
@@ -923,7 +959,7 @@ static void mvfg_poll(void)
                 g_backend->Reset(); /* LSFG's history is stale after the frames it did not see */
             g_hybrid_on = hybrid;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: hybrid %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: hybrid %s\n",
                  hybrid ? "ON (with Generator FSR3: LSFG generates too, its UI pixels kept over FSR3's frame; SDR)"
                         : "off");
         }
@@ -956,9 +992,10 @@ static void mvfg_poll(void)
             {
                 g_fg_uimask_on = false; /* the other mode's self-check must agree first */
                 g_fg_uimask_reset = true;
-                flog("/data/ps5-worker.txt", "uimask: OFF (the output changed to %s: checked again)\n", hdr ? "HDR" : "SDR");
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: OFF (the output changed to %s: checked again)\n",
+                     hdr ? "HDR" : "SDR");
             }
-            flog("/data/ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
                  hdr ? "10-bit (HDR output): unpacked in the resolve pass" : "8-bit (SDR output)", how);
         }
     }
@@ -967,14 +1004,14 @@ static void mvfg_poll(void)
     if (stale_on != g_fg_stale_on)
     {
         g_fg_stale_on = stale_on;
-        flog("/data/ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
              stale_on ? "shows the nearer real frame" : "warps with the old motion");
     }
     const bool cut_on = !sw_on("/data/ps5-fg-nocut");
     if (cut_on != g_fg_cut_on)
     {
         g_fg_cut_on = cut_on;
-        flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
     /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and
@@ -995,7 +1032,7 @@ static void mvfg_poll(void)
     if (lsfg_hdr != g_fg_lsfg_hdr)
     {
         g_fg_lsfg_hdr = lsfg_hdr;
-        flog("/data/ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
              lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr: its views read/written as 2_10_10_10, lsfg_hdr.inc)"
                       : "off (HDR selects mvfg by itself)");
     }
@@ -1013,12 +1050,28 @@ static void mvfg_poll(void)
         if (test_copy != was)
         {
             was = test_copy;
-            flog("/data/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
         }
         g_fg_copy = !g_fg_hdr_voted || test_copy;
         /* diagnostic (build 13): /data/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
         g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
+        {
+            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill");
+            bool c = sw_on("/data/ps5-fg-test-floor");
+            g_fg_test_novis = sw_on("/data/ps5-fg-test-stage2") || sw_on("/data/ps5-fg-test-stage3");
+            c = c || sw_on("/data/ps5-fg-test-stage3");
+            if (a != g_fg_test_nop8 || b != g_fg_test_nofill || c != g_fg_test_lite)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: cost switches - pass 8 %s, border fill %s, resolve %s\n", a ? "OFF" : "on",
+                     b ? "OFF" : "on", c ? "FLOOR" : "full");
+            g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
+            g_fg_no_uiover = sw_on("/data/ps5-fg-nouiover");
+            g_fg_blend2 = sw_on("/data/ps5-fg-blend2");
+            const bool es = !sw_on("/data/ps5-fg-noearlysnap");
+            if (es != g_es_on)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: early snapshot %s\n", es ? "on" : "OFF (/data/ps5-fg-noearlysnap)");
+            g_es_on = es;
+        }
     }
     if (want == g_fg_on)
         return;
@@ -1028,12 +1081,12 @@ static void mvfg_poll(void)
     if (!want && g_backend)
         g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
 #if G6_FSR3
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
          want      ? "MOTION-VECTOR frame generation (mvfg)"
          : fsr3_on ? "mvfg off (FSR3 on)"
                      : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #else
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
          want ? "MOTION-VECTOR frame generation (mvfg)" : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #endif
 }
@@ -1046,11 +1099,121 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
     vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
 }
 
+/* the render size of the game's motion (the descriptor mv_snapshot took: 2560x1440, or lower with a lower render);
+ * false outside 256x144 .. FG_RW x FG_RH (then nothing is snapshotted or generated: real frames). With PSSR kept
+ * (mvview hooked PSSR's apply) it is 2560x1440 as before, whatever the descriptor says; a different one is logged. */
+static bool fg_render_size(const uint32_t words[3][8], uint32_t *w, uint32_t *h)
+{
+    mv_desc_size(words[0][1], words[0][2], w, h);
+    /* PSSR at a reduced scale (bsk, #164: 35 % = 1344x756) has its motion and depth at the render size, in render
+     * pixels: used as they are. Only a motion image larger than the ring keeps #157's 2560x1440 under PSSR. */
+    if (g_mv_pssr && (*w > FG_RW || *h > FG_RH))
+    {
+        static uint32_t seen_w = 0, seen_h = 0;
+        if ((*w != seen_w || *h != seen_h) && (*w != FG_RW || *h != FG_RH))
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvfg: PSSR's motion texture is %ux%u; frame generation keeps %ux%u (PSSR)\n",
+                 *w, *h, FG_RW, FG_RH);
+        seen_w = *w;
+        seen_h = *h;
+        *w = FG_RW;
+        *h = FG_RH;
+    }
+    const bool ok = *w >= 256u && *w <= FG_RW && *h >= 144u && *h <= FG_RH;
+    if (*w != g_fg_rw || *h != g_fg_rh)
+    {
+        g_fg_size_changes++;
+        if (ok)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvfg: render size %ux%u (motion x %.3f to 4K)\n", *w, *h, (double)FG_OW / *w);
+        else
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvfg: render size %ux%u is outside 256x144..%ux%u: real frames only\n", *w, *h,
+                 FG_RW, FG_RH);
+        g_fg_rw = *w;
+        g_fg_rh = *h;
+    }
+    return ok;
+}
+
+static void fg_set_size(fg_push &pc, uint32_t w, uint32_t h)
+{
+    pc.rw = w;
+    pc.rh = h;
+    pc.s = (float)FG_OW / (float)w;
+}
+
+/* the game's motion vectors that pass 0 (MOTION) / FSR3's motion prep (which 0 / 1) flagged: NaN / Inf replaced by
+ * the game's own no-motion value (tag 9 / 10), finite but longer than the render is wide - the sky's -10000 marker
+ * among them - left as the game wrote them, only counted (tag 11 / 12). Logged per 300 frames when there were any (and
+ * once when there were none). */
+static void fg_bad_count(int which, const char *who)
+{
+    if (!g_fg_tags_cpu || ++g_fg_bad_frames[which] < 300u)
+        return;
+    g_fg_bad_frames[which] = 0;
+    ps5vk_flush_cpu_cache((const void *)&g_fg_tags_cpu[9], 12); /* the counters 9..11 only */
+    const uint32_t now = g_fg_tags_cpu[9 + which], n = now - g_fg_bad_seen[which];
+    const uint32_t lnow = g_fg_tags_cpu[11], ln = lnow - g_fg_long_seen;
+    g_fg_bad_seen[which] = now;
+    g_fg_long_seen = lnow;
+    if (n == 0 && ln == 0 && g_fg_bad_said[which])
+        return;
+    g_fg_bad_said[which] = true;
+    const double read = 300.0 * (which == 0 ? (double)g_fg_rw * g_fg_rh : 1280.0 * 720.0 * 4.0);
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
+         "%s: motion vectors in the last 300 frames: NaN/Inf replaced by the game's no-motion value %u (%.4f %%); too "
+         "long (left as the game wrote them) %u (%.4f %%) - render %ux%u\n",
+         who, n, read > 0.0 ? 100.0 * n / read : 0.0, ln, read > 0.0 ? 100.0 * ln / read : 0.0, g_fg_rw, g_fg_rh);
+}
+
+/* pass 0 (the snapshot of frame seq+1) at the live render size, remembered for its slot; false: no usable size */
+static bool fg_snap(VkCommandBuffer cmd, const uint32_t words[3][8], uint64_t seq, fg_push &pc)
+{
+    uint32_t w = 0, h = 0;
+    if (!fg_render_size(words, &w, &h))
+        return false;
+    const uint32_t sl = (uint32_t)((seq + 1u) % 3u);
+    g_fg_slot_w[sl] = w;
+    g_fg_slot_h[sl] = h;
+    g_fg_slot_seq[sl] = seq + 1u;
+    fg_set_size(pc, w, h);
+    fg_dispatch(cmd, 0, g_fg_set_snap, pc, w, h);
+    fg_bad_count(0, "mvfg");
+    return true;
+}
+
+/* for the passes that read slot seq (and slot seq-1's depth): that slot's size into pc. False while slot seq-1 holds
+ * another size - right after a render size change, until the ring holds the new size only (real frames meanwhile). */
+static bool fg_gen_size(uint64_t seq, fg_push &pc)
+{
+    const uint32_t j = (uint32_t)(seq % 3u), p = (uint32_t)((seq + 2u) % 3u);
+    if (g_fg_slot_seq[j] != seq ||
+        (g_fg_slot_seq[p] == seq - 1u && (g_fg_slot_w[p] != g_fg_slot_w[j] || g_fg_slot_h[p] != g_fg_slot_h[j])))
+    {
+        g_fg_size_holds++;
+        return false;
+    }
+    fg_set_size(pc, g_fg_slot_w[j], g_fg_slot_h[j]);
+    return true;
+}
+
+/* the real frame written through as each generated one (copy mode: mvfg.comp pass 6, hud_mask bit 3); the sharpened
+ * one when this block sharpened it once (post_rcas.inc), so it matches the real frame presented beside it */
+static void fg_copy_real(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint64_t count, uint32_t target)
+{
+    fg_push pc = {};
+    pc.seq = (uint32_t)seq;
+    pc.ntimes = gens;
+    pc.hud_mask = 8u; /* bit 3: copy the real frame */
+    for (uint32_t g = 0; g < gens; g++)
+    {
+        pc.t = 0.5f;
+        pc.half_ = g;
+        fg_dispatch(cmd, 6, fg_resolve_set((uint32_t)(count % 3), g, target & 1u), pc, FG_OW, FG_OH);
+    }
+}
+
 /* the Guard (mvfg.comp pass 8) on this block's generated frames, after the generator wrote them - LSFG's
- * (lsfg_guard_record) or MOTION's resolves (mvfg_record): the player from the real frame inside her outline. r = the
- * frame count % 3 the frames belong to; pc carries seq and the times. MOTION: SDR only; LSFG (hdr_ok): HDR too, its
- * frames unpacked in the shader (hud_mask bit 1) and the HUD kept clear by the exact UI masks (bit 9).
- * /data/ps5-fg-noguard turns it off. */
+ * (lsfg_guard_record) or MOTION's resolves (mvfg_record): the player from the real frame inside her outline. MOTION:
+ * SDR only; LSFG (hdr_ok): HDR too, with head fix and exact UI masks. /data/ps5-fg-noguard turns it off. */
 static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t gens, uint32_t target, const char *who,
                            bool hdr_ok)
 {
@@ -1062,16 +1225,16 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
     if (!FG_PROF(2))
     {
         pc.half_ = 1;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u);
         pc.half_ = 2;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u);
     }
     /* v0.8: the per-pixel tests once per render pixel and block (the keys buffer's second half), not once per 4K
      * pixel and generated frame */
     if (!FG_PROF(1))
     {
         pc.half_ = 4;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, pc.rw, pc.rh);
     }
     for (uint32_t g = 0; g < gens; g++)
     {
@@ -1082,23 +1245,21 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
         fg_dispatch(cmd, 8, fg_resolve_set(r, g, tgt), pc, FG_OW, FG_OH); /* her pixels from the frame the resolve read */
     }
     if (++g_fg_guard_blocks == 1)
-        flog("/data/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated, %s%s)\n", who,
-             pc.seq, r, gens, g_fg_hdr ? "HDR" : "SDR",
-             g_fg_hdr ? ((pc.hud_mask & 512u) ? ", UI masks" : ", no UI masks yet: compass box only") : "");
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated, %s%s)\n",
+             who, pc.seq, r, gens, g_fg_hdr ? "HDR" : "SDR",
+             g_fg_hdr ? ((pc.hud_mask & 4096u) ? ", UI masks" : ", no UI masks yet: compass box only") : "");
 }
 
-/* phase 2, shared by mvfg_record and fsr3_record: frame seq+1's UI mask (pass 10) - recorded LAST in a block that
- * generates (the game's UI for seq+1 is still being drawn at the block's start: uimask run 3) - and the self-check of
- * B's mask (pass 7 half_ 2) on a resolve set whose frames are A and B. The raw words go on mvview's colour view just
- * before the dispatch; they are taken when it is recorded. */
+/* phase 2, shared by mvfg_record, fsr3_record and lsfg_guard_record: frame seq+1's UI mask (PASS 11, recorded LAST in
+ * the block) and the self-check of B's mask (PASS 7 half_ 2). */
 static void mvfg_uimask_pass(VkCommandBuffer cmd, uint64_t seq)
 {
     fg_push pc = {};
     pc.seq = (uint32_t)seq;
     ps5vk_ps5_set_raw_view(g_mv_views[2], g_mv_ui_words);
-    fg_dispatch(cmd, 10, g_fg_set_uimask, pc, FG_MW, FG_OH);
+    fg_dispatch(cmd, 11, g_fg_set_uimask, pc, FG_MW, FG_OH);
     if (g_fg_uim_passes++ == 0)
-        flog("/data/ps5-worker.txt", "uimask: the mask pass runs (block %llu, at the block's end)\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: the mask pass runs (block %llu, at the block's end)\n",
              (unsigned long long)seq);
 }
 static void mvfg_uimask_check(VkCommandBuffer cmd, uint64_t seq, VkDescriptorSet resolve_set, bool sw_hdr, bool hdr_out)
@@ -1106,14 +1267,165 @@ static void mvfg_uimask_check(VkCommandBuffer cmd, uint64_t seq, VkDescriptorSet
     fg_push pc = {};
     pc.seq = (uint32_t)seq;
     pc.half_ = 2;
-    /* bit 1: fetch() unpacks 2:10:10:10 itself (not when FSR3's hardware 10-bit views do it); bit 11: HDR output (the
-     * brightness correlation's PQ-shaped curve) */
+    /* bit 1: fetch() unpacks 2:10:10:10 itself; bit 11: HDR output (brightness correlation's PQ-shaped curve) */
     pc.hud_mask = (sw_hdr ? 2u : 0u) | (hdr_out ? 2048u : 0u);
     fg_dispatch(cmd, 7, resolve_set, pc, 1, 1);
     g_fg_uim_check_blocks++;
 }
 
 /* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target */
+/* ---- the early snapshot (2026-12-02) ----
+ * The game's motion image is only sure to hold motion while its upscaler reads it. Read at the frame's end (pass 0 in
+ * the chain, as before) it was noise whenever the game ran the base console's graphics configuration on a Pro with
+ * PSSR (VI-Patch's "PS5 preset on PS5 Pro": the hardware-tier answer at eboot+0x38e6ab0) - the game reuses that
+ * memory after PSSR - and every generated frame was covered in specks. So pass 0 for frame f now runs right before
+ * PSSR's own commands, in the game's command stream:
+ *   the game's PSSR wrapper (eboot+0x43875a0) asks libScePsml_mfsr2 how many words its dispatch needs (import
+ *   ZLL31lzzxr4, GOT eboot+0xa3eb360), reserves them in its AGC command buffer and has the library write them there
+ *   (import lrJwpLjKXRc, GOT eboot+0xa3eb368: ctx, {words *, count}, parameters), then moves the write pointer on.
+ *   es_size_hook adds our block's words to the count; es_write_hook copies our block to the start of the span and
+ *   hands the library the rest. Our block is one dispatch built ahead by the worker (es_build, frame f+2 when frame
+ *   f is published: recorded and run in the same order as the chains, as the in-stream barriers need).
+ * The write hook is installed before the size hook, so a size is never raised without the words being written. A
+ * block not ready in time: no snapshot, that frame's tag does not match and it is shown without generated frames.
+ * While early snapshots arrive the chain's own pass 0 only sets the tag's flags (pc.stale bit 2); when they stop
+ * (a menu, the other upscaler) it copies again as before. /data/ps5-fg-noearlysnap (live) turns it off. */
+#define ES_GOT_SIZE (GAME_BASE + 0xa3eb360ull)
+#define ES_GOT_WRITE (GAME_BASE + 0xa3eb368ull)
+#define ES_RING 8
+#define ES_MAX_WORDS 4096u
+enum
+{
+    ES_NONE = 0,
+    ES_READY = 1,
+    ES_TAKEN = 2
+};
+struct es_slot
+{
+    volatile int state;
+    uint64_t frame;
+    uint32_t words;
+    uint32_t buf[ES_MAX_WORDS];
+};
+struct es_span
+{
+    uint32_t *ptr;
+    uint32_t words;
+};
+typedef uint64_t (*es_fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static es_slot g_es_slots[ES_RING];
+static VkCommandBuffer g_es_cmds[ES_RING] = {};
+static bool g_es_cmds_ok = false, g_es_hooked = false;
+static volatile uint64_t g_es_next_frame = 0; /* the frame the game is recording (the flip hook: its last frame + 1) */
+static volatile uint64_t g_es_last_hit = 0;   /* the last frame whose snapshot went into the game's stream */
+static volatile uint64_t g_es_hits = 0, g_es_misses = 0;
+static uint64_t g_es_built = 0, g_es_build_fails = 0, g_es_early_blocks = 0;
+static uint64_t g_es_orig_size = 0, g_es_orig_write = 0;
+static es_slot *volatile g_es_pending = nullptr;
+static volatile uint32_t *g_es_marker = nullptr;
+
+/* the game's render thread, inside its PSSR wrapper: memory only. All six integer registers are forwarded as they
+ * came (as mv_apply_hook does), and the library is called before anything of ours runs. */
+static uint64_t es_size_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+    const uint64_t rc = ((es_fn6)g_es_orig_size)(a, b, c, d, e, f);
+    uint32_t *const out = (uint32_t *)(uintptr_t)b;
+    g_es_pending = nullptr;
+    if ((uint32_t)rc == 0 && out != nullptr && g_es_on)
+    {
+        const uint64_t fr = g_es_next_frame;
+        es_slot &s = g_es_slots[fr % ES_RING];
+        int ready = ES_READY;
+        if (fr != 0 && s.frame == fr &&
+            __atomic_compare_exchange_n(&s.state, &ready, ES_TAKEN, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        {
+            *out += s.words;
+            g_es_pending = &s;
+        }
+        else
+            g_es_misses++;
+    }
+    return rc;
+}
+static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+    es_slot *const s = g_es_pending;
+    es_span *const span = (es_span *)(uintptr_t)b;
+    g_es_pending = nullptr;
+    if (s == nullptr || span == nullptr || span->ptr == nullptr || span->words <= s->words)
+        return ((es_fn6)g_es_orig_write)(a, b, c, d, e, f);
+    /* our block first in the span, the library's words after it: the library writes its part, then ours is copied */
+    uint32_t *const ours = span->ptr;
+    es_span rest = {span->ptr + s->words, span->words - s->words};
+    const uint64_t rc = ((es_fn6)g_es_orig_write)(a, (uint64_t)(uintptr_t)&rest, c, d, e, f);
+    if ((uint32_t)rc == 0) /* else the wrapper does not move its write pointer: nothing of the span is run */
+    {
+        memcpy(ours, s->buf, (size_t)s->words * sizeof(uint32_t));
+        g_es_hits++;
+        g_es_last_hit = s->frame;
+    }
+    return rc;
+}
+/* the worker thread, once: both GOT slots must already point into a system library (PSSR has run) */
+static void es_install(void)
+{
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
+    const uint64_t a = *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE, b = *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE;
+    const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
+    const bool pssr = mv_plausible(active) && *(volatile uint64_t *)(uintptr_t)active == MV_VT_PSSR;
+    if (!pssr || a < 0x800000000ull || b < 0x800000000ull || a == b)
+    {
+        flog(L, "early snapshot: not hooked (%s; the PSSR library's slots hold %#llx, %#llx)\n",
+             pssr ? "slots not bound to a system library" : "the active upscaler is not PSSR", (unsigned long long)a,
+             (unsigned long long)b);
+        return;
+    }
+    g_es_orig_size = a;
+    g_es_orig_write = b;
+    const uint64_t page = ES_GOT_SIZE & ~0x3fffull;
+    if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3) != 0)
+    {
+        flog(L, "early snapshot: mprotect refused the GOT page - not hooked\n");
+        return;
+    }
+    *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE = (uint64_t)(uintptr_t)&es_write_hook; /* first: see above */
+    *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE = (uint64_t)(uintptr_t)&es_size_hook;
+    const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
+    g_es_hooked = true;
+    flog(L, "early snapshot: hooked the PSSR library's size query (%#llx) and command write (%#llx); RELRO back rc %d\n",
+         (unsigned long long)a, (unsigned long long)b, back);
+}
+/* is frame seq+1's snapshot expected early? (one arrived for one of the last frames) */
+static bool es_early(uint64_t seq)
+{
+    const uint64_t hit = g_es_last_hit;
+    return g_es_on && g_es_hooked && hit != 0 && hit + 4 >= seq + 1;
+}
+/* pass 0 for `frame` alone, for the early block */
+static bool es_record(VkCommandBuffer cmd, uint64_t frame)
+{
+    uint32_t words[3][8];
+    uint64_t in[22];
+    if (!g_fg_ready || !mv_snapshot(words, in))
+        return false;
+    /* the live render size (#157's reader: any size up to FG_RW x FG_RH), kept for the slot this snapshot fills - the
+     * block of frame - 1 then reads it there (fg_gen_size), as after fg_snap */
+    uint32_t w = 0, h = 0;
+    if (!fg_render_size(words, &w, &h))
+        return false;
+    ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
+    ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
+    fg_push pc = {};
+    pc.seq = (uint32_t)(frame - 1u);
+    const uint32_t sl = (uint32_t)(frame % 3u);
+    g_fg_slot_w[sl] = w;
+    g_fg_slot_h[sl] = h;
+    g_fg_slot_seq[sl] = frame;
+    fg_set_size(pc, w, h);
+    fg_dispatch(cmd, 0, g_fg_set_snap, pc, w, h);
+    return true;
+}
+
 static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
     const uint64_t count = g_backend->Advance();
@@ -1121,16 +1433,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     {
         /* generation blocked (10-bit buffers without the opt-in, or the detector has not voted yet): our display
          * buffers are still presented, so write the real frame through instead of leaving them stale */
-        fg_push pc = {};
-        pc.seq = (uint32_t)seq;
-        pc.ntimes = gens;
-        pc.hud_mask = 8u; /* bit 3: copy the real frame */
-        for (uint32_t g = 0; g < gens; g++)
-        {
-            pc.t = 0.5f;
-            pc.half_ = g;
-            fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
-        }
+        fg_copy_real(cmd, seq, gens, count, target);
         g_fg_gen_blocks++;
         return true;
     }
@@ -1143,8 +1446,6 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     }
     ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
-    uint32_t mv_rw = FG_RW, mv_rh = FG_RH;
-    mv_render_dims(words, &mv_rw, &mv_rh);
     if (gens < 1 || gens > 2)
         gens = 1;
     fg_push pc = {};
@@ -1152,12 +1453,18 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
-    /* bit 1 = the display buffers are 10-bit (HDR) and need software 2:10:10:10 unpack;
-     * bit 2 = the money, status bars, vehicle popup, phone and notifications (mvfg.comp);
-     * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped;
-     * bit 5 = PQ HDR encoding (even when HW 2:10:10:10 clears bit 1): pass 7 remaps PQ -> SDR-equivalent 0..255 */
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) |
-                  (g_fg_hud_always ? 16u : 0u) | (g_fg_hdr ? 32u : 0u);
+    /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
+     * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
+     * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
+    /* the element boxes (bit 2) only where the game's UI mark cannot do their job: 10-bit buffers, or the UI-over rule
+     * switched off. With 8-bit buffers every UI pixel is known by its mark (mvfg.comp, the UI over the generated
+     * world), and the boxes showed as rectangles in fast pans (owner, console, 2026-12-02). */
+    const bool boxes = g_fg_hud_extra && (g_fg_hdr || g_fg_no_uiover);
+    const bool uim = mvfg_uimask_can();
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (boxes ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
+                  (g_fg_blend2 ? 32u : 0u) | (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) |
+                  (g_fg_test_novis ? 256u : 0u) | (g_fg_no_uiover ? 512u : 0u) | (g_fg_hdr ? 2048u : 0u) |
+                  (uim && g_fg_uimask_on ? 4096u : 0u) | (uim && g_fg_uimask_debug ? 8192u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
@@ -1171,38 +1478,67 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cuts_seen = cuts;
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    pc.half_ = (mv_rh << 16) | (mv_rw & 0xffffu); /* PASS 0: active render dimensions */
-    /* phase 2: frame seq+1's UI mask - recorded LAST in the block (mask_tail below). uimask run 3: at the block's start
-     * the masks were nearly empty (0-8 grid points where run 2's captures give 100-200): the block joins the game's
-     * stream right after frame seq+1's label, with no wait for the game's last draws, so its UI was still being drawn.
-     * At the block's end (mvview's place, uicap run 2: 3 of 3 exact) the resolves have given it milliseconds. A block
-     * that only snapshots (after a gap) is too short: no mask then (its tag stays old: that frame falls back to the HUD
-     * rules). The raw words go on mvview's colour view just before the dispatch; they are taken when it is recorded. */
-    const bool uim = mvfg_uimask_can();
-    if (uim && g_fg_uimask_on)
-        pc.hud_mask |= 512u; /* bit 9: the exact UI masks (the shader still checks both slots' tags) */
-    if (uim && g_fg_uimask_debug)
-        pc.hud_mask |= 1024u; /* bit 10: the debug tint */
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
-    pc.half_ = 0u;
+    if (es_early(seq))
+    {
+        pc.stale |= 4u; /* the early snapshot copied frame seq+1's motion + depth (es_record set its slot's size): only
+                         * its tag's flags here (bsk, #164) */
+        g_es_early_blocks++;
+        fg_dispatch(cmd, 0, g_fg_set_snap, pc, 8, 8);
+        pc.stale &= ~4u;
+    }
+    else if (!fg_snap(cmd, words, seq, pc)) /* frame seq+1's motion + depth into its slot, at its live size (#157) */
+    {
+        g_fg_last_seq = ~0ull;
+        return false;
+    }
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
     g_fg_blocks++;
     if (!can)
         return false;
+    if (!fg_gen_size(seq, pc))
+    {
+        fg_copy_real(cmd, seq, gens, count, target); /* the render size just changed: real frames */
+        g_fg_gen_blocks++;
+        return true;
+    }
     if (!FG_PROF(5))
-        fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 1, g_fg_set_prep, pc, pc.rw, pc.rh);
     if (!FG_PROF(4))
     {
-        fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
-        fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 2, g_fg_set_scatter, pc, pc.rw, pc.rh);
+        fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, pc.rw, pc.rh);
     }
+    /* the pyramid over the live part of each level: pc.rw / rh = the finer level's size, the coarser is half of it */
+    uint32_t lw[FG_LEVELS + 1], lh[FG_LEVELS + 1];
+    lw[0] = pc.rw;
+    lh[0] = pc.rh;
+    for (int l = 1; l <= FG_LEVELS; l++)
+    {
+        lw[l] = (lw[l - 1] + 1u) / 2u;
+        lh[l] = (lh[l - 1] + 1u) / 2u;
+    }
+    fg_push pl = pc;
     for (uint32_t h = 0; h < gens && !FG_PROF(3); h++)
     {
         for (int l = 0; l < FG_LEVELS; l++)
-            fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
+        {
+            pl.rw = lw[l];
+            pl.rh = lh[l];
+            fg_dispatch(cmd, 4, g_fg_set_down[h][l], pl, lw[l + 1], lh[l + 1]);
+        }
         for (int l = FG_LEVELS - 1; l >= 0; l--)
-            fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+        {
+            pl.rw = lw[l];
+            pl.rh = lh[l];
+            fg_dispatch(cmd, 5, g_fg_set_up[h][l], pl, lw[l], lh[l]);
+        }
+        /* pass 10 (bsk, #164): a hole A does not show with its filled motion takes the background's (mvfg.comp), at the
+         * live size */
+        pc.t = h == 0 ? pc.t0 : pc.t1;
+        pc.half_ = h;
+        if (!g_fg_test_nop8)
+            fg_dispatch(cmd, 10, g_fg_set_hole[h], pc, pc.rw, pc.rh);
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if ((pc.hud_mask & 1u) && !FG_PROF(8))
@@ -1214,7 +1550,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.half_ = 1;
         fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, FG_HUD_GROUPS * 8u, 8u);
     }
-    /* phase 2: B's mask against B's UI mark (pass 7 half_ 2: its first 32 invocations; mvfg_after_chain reads them) */
+    /* phase 2: B's mask against B's UI mark / HDR brightness (pass 7 half_ 2; mvfg_after_chain reads them) */
     if (uim)
         mvfg_uimask_check(cmd, seq, g_fg_set_resolve[count % 3][0][target & 1], g_fg_hdr, g_fg_hdr);
     if (g_fg_test_noresolve)
@@ -1235,12 +1571,9 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 }
 
 /* the LSFG Guard (mvfg.comp pass 8), recorded by the worker right after LSFG's own passes (loop_label_inline.inc):
- * MOTION's snapshot (pass 0: the game's motion and depth of the next frame into its slot, the same bookkeeping as
- * mvfg_record) every block, then - with the Guard on and LSFG's frames written - its steps. LSFG's Record used the
- * frame count Count() - 1, so the resolve sets of that count bind exactly its two frames and output images.
- * 2026-12-02 (owner: "lsfg head wobble still there", playing in HDR): the Guard and the head fix run in HDR too. The
- * game's opaque-UI mark is not there in 10-bit, so in HDR these blocks also record MOTION's UI mask self-check and the
- * mask pass (frame seq+1's mask, last in the block), and the Guard leaves the masked UI alone. */
+ * MOTION's snapshot (pass 0: early snapshot or live fg_snap) every block, then - with the Guard on and LSFG's frames
+ * written - its steps (including head fix, in SDR and HDR). In HDR these blocks also record the UI mask self-check and
+ * pass 11 so the Guard leaves masked UI alone. */
 static bool lsfg_hdr_hw(void); /* lsfg_hdr.inc (included after this file) */
 static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target, bool generated)
 {
@@ -1263,51 +1596,48 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
     g_fg_cuts_seen = cuts;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    /* PASS 0: the active render size, as mvfg_record passes it - without it a lower render resolution (the Render
-     * resolution row, an XML patch) is read as 2560x1440 and the Guard's outline lands ~1.3x too large */
-    uint32_t mv_rw = FG_RW, mv_rh = FG_RH;
-    mv_render_dims(words, &mv_rw, &mv_rh);
-    pc.half_ = (mv_rh << 16) | (mv_rw & 0xffffu);
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
-    pc.half_ = 0;
-    if (!generated || g_backend->Count() == 0)
+    if (es_early(seq))
+    {
+        pc.stale |= 4u;
+        fg_dispatch(cmd, 0, g_fg_set_snap, pc, 8, 8);
+        pc.stale &= ~4u;
+    }
+    else if (!fg_snap(cmd, words, seq, pc))
+        return;
+    if (!generated || g_backend->Count() == 0 || !fg_gen_size(seq, pc))
         return;
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
     const uint32_t r = (uint32_t)((g_backend->Count() - 1) % 3);
-    /* HDR: the UI masks stand in for the game's alpha mark (the Guard's only use of them; SDR keeps the mark) */
     const bool uim = g_fg_guard_on && g_fg_hdr && gens >= 1 && gens <= 2 && mvfg_uimask_can();
-    /* LSFG's 10-bit path (lsfg_hdr.inc) puts 2_10_10_10 descriptors on the very views the resolve sets bind: the
-     * hardware decodes them, and a second, software unpack turned the player into coloured noise (owner's capture,
-     * 2026-12-02). Software unpack only where the views are still plain bytes. */
     const bool sw10 = g_fg_hdr && !lsfg_hdr_hw();
-    /* the head fix (pass 8): LSFG's guess on her outline and around her is the head / hair ghost; bit 1: unpack
-     * 2:10:10:10 in the shader; bit 11: HDR output (no alpha UI mark); bit 9: the exact UI masks (the shader still
-     * checks both frames' tags) */
     pc.hud_mask = (g_fg_headfix_on ? FG_GUARD_HEADFIX : 0u) | (sw10 ? 2u : 0u) | (g_fg_hdr ? 2048u : 0u) |
-                  (uim && g_fg_uimask_on ? 512u : 0u);
+                  (uim && g_fg_uimask_on ? 4096u : 0u);
     if (uim)
         mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1], sw10, g_fg_hdr);
     guard_dispatch(cmd, pc, r, gens, target, "LSFG", true);
     if (uim)
-        mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
+        mvfg_uimask_pass(cmd, seq);
 }
 
 /* the hybrid's two halves (mvfg.comp pass 9), on the resolve sets of frame count % 3 = r: restore = false saves LSFG's
  * UI pixels of each generated frame (right after LSFG's Record), true puts them back over FSR3's (after fsr3_record) */
-static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t gens, uint32_t target, bool restore)
+static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t gens, uint32_t target, bool restore,
+                        float vib = 0.0f, float con = 0.0f)
 {
     if (gens < 1 || gens > 2)
         return;
     fg_push pc = {};
     pc.seq = (uint32_t)seq;
+    pc.vib = vib; /* v0.9: FSR3 built its frames from the sharpened, graded pictures - LSFG's UI pixels get the grade */
+    pc.con = con;
     for (uint32_t g = 0; g < gens; g++)
     {
         pc.half_ = (restore ? 2u : 0u) + g;
         fg_dispatch(cmd, 9, g_fg_set_resolve[r][g][target & 1u], pc, FG_OW, FG_OH);
     }
     if (restore && ++g_hybrid_blocks == 1)
-        flog("/data/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
              r, gens);
 }
