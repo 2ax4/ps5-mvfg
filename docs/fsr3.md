@@ -73,14 +73,14 @@ Audited from `driver/ps5vk_*.c` and verified on hardware via `/data/ps5-isa-all.
 - `native/m3b3/fsr3.inc` — Vulkan pipelines (built lazily on first selection via `fsr3_defer`), descriptors, 3-level 1-dir OF (`480×270 → 120×68`), live `/data/ps5-fg-fsr3` and `/data/ps5-fg-fsr3-noof` toggles, dynamic `mv_render_dims` forwarding, `hud_mask` bit 5 (`PQ HDR`), `FG_HUD_GROUPS` parallel pass 7 dispatch, and `fsr3_record()`.
 - `native/m3b3/mvview.inc` — captures raw AGC descriptors + fallback upscaler live scale (`[b+0x90/+0x94]`) and provides `mv_render_dims()` so `FSR3` and `MOTION` adapt automatically to reduced internal render resolutions (including custom 1080p XML patches).
 - `native/m3b3/post_rcas.inc` & `native/m3b3/post_rcas.comp` — HUD-safe FidelityFX RCAS + color/contrast post pass (built lazily on first use, `~64 MiB` total by reusing `g_post_real[t]` as generated-frame scratch).
-- `native/one/patches.inc` — launch-time 4-tier internal render-resolution profile patcher (`QUALITY 1440P` / `BALANCED 1296P` / `FAST 1188P` / `PERF 1116P`) patching `TAA2U::Update` (`0x62eadc0`, 18 B) and `PSSR::GetRenderDimensions` (`0x62e6bc5`, 11 B) with original-byte verification (GPL-3.0 credit to `HSgod/ps5-fpsunlocker-gta6` and `Lilpez/LPZ-Framegen`).
+- `native/one/patches.inc` — launch-time 4-tier internal render-resolution profile patcher (`QUALITY 1440P` / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`) patching `TAA2U::Update` (`0x62eadc0`, 18 B) and `PSSR::GetRenderDimensions` (`0x62e6bc5`, 11 B) with original-byte verification (GPL-3.0 credit to `HSgod/ps5-fpsunlocker-gta6` and `Lilpez/LPZ-Framegen`).
 - `native/m3b3/setup.sh` — `G6_FSR3` build flag (enabled by default when `G6_MVFG=1`; `G6_FSR3=0` omits it), `FSR3_SRC_HASH` staleness check, stages `fsr3.inc` and `fsr3_spv.h`.
 - `native/m3b3/check_spv_headers.sh` — verifies `mvfg_spv.h`, `mvview_spv.h`, `fsr3_spv.h`, and `post_spv.h` match their `.comp` sources in CI.
 - `native/m3b3/lsfg_test.cpp` — defers `fsr3` and `post_rcas` until first use (`fsr3_defer`, `post_rcas_defer`) and places `menu_alloc_vma` ahead of both.
 - `native/m3b3/loop_label_inline.inc` — includes `fsr3.inc` before `lsfg_hdr.inc`, calls `fsr3_poll()`, logs `fsr3:` + live `mv_corrupt` telemetry, dispatches `fsr3_record()` when active (`SW_MAX = 96`), and drains stuck `pending >= 2` display backlogs on 60 Hz (`g_gens == 1`) after 2 consecutive flips so `take_buffer()` stops riding `guard_waits`.
 - `native/m3b3/lsfg_hdr.inc` — adds `fsr3_hw_hdr_prepare()` installing hardware `2_10_10_10_UNORM` (format word 50) when `g_fsr3_on` is active.
 - `native/m3b3/mvfg.inc` & `native/m3b3/mvfg.comp` — keeps `MOTION` active unless `fsr3_active`; exposes CPU-mapped `g_fg_tags_mapped` for zero-cost `mv_corrupt` logging; `PASS 0` dynamic `(rw, rh)` resampling + strict `NaN`/`Inf`/`>400` 3-slot aliased-MV detector (`tags.tag[9..11]`); `PASS 6` single-slot `mvCorrupt` check; `PASS 7` parallel 128-group voting (`FG_HUD_GROUPS`), ST.2084 PQ→SDR `hud_rgb()` across **both** `half_ 0` (`rim_px`/`step_in`/`moving_px`/`compass_in`) and `half_ 1` (bars/money/popup/phone/notif), `40 / 16` + 12-block hold for `BOX_PHONE`, and center-screen motion gating on `HUD_HOLD`.
-- `native/m3b3/menu_draw.h` & `native/m3b3/menu.inc` — extends **Generator** to `MOTION` / `LSFG` / `FSR3` and adds the 4-tier **Render resolution** row on the Game patches page (`QUALITY 1440P`, `BALANCED 1296P`, `FAST 1188P`, `PERF 1080P`) plus **Sharpness (RCAS)** and **Color & contrast**.
+- `native/m3b3/menu_draw.h` & `native/m3b3/menu.inc` — extends **Generator** to `MOTION` / `LSFG` / `FSR3` and adds the 4-tier **Render resolution** row on the Game patches page (`QUALITY 1440P`, `BALANCED 1260P`, `FAST 1188P`, `PERF 1116P`) plus **Sharpness (RCAS)** and **Color & contrast**.
 
 ### Actual Base PS5 Memory Footprint
 By sharing `mvfg`'s `g_fg_lvl[h][1..9]`, `g_fg_keys`, and `g_fg_tags` while adding a 3-slot `1280×720` hardware-tiled `RGBA16F` dual-depth ring (`~22 MiB`) and running 3-level 1-dir Optical Flow at `480×270 → 120×68` (`~2 MiB`), `fsr3` adds only **~24 MiB total extra VRAM** (vs the 140–180 MiB original estimate), leaving >500 MiB headroom inside Base PS5's ~914 MiB budget (`SF_POOL_BYTES=0`).
@@ -148,7 +148,7 @@ Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
 | Profile | Switch (`/data/ps5-fg-profile-*`) | Internal Scale / Resolution |
 |---|---|---|
 | **QUALITY 1440P** | *(none — stock)* | `67%` (`2560×1440`) |
-| **BALANCED 1296P** | `profile-balanced` | `60%` (`2304×1296`, `0.60f`) |
+| **BALANCED 1260P** | `profile-balanced` | `58%` (`2240×1260`, `35/60`) |
 | **FAST 1188P** | `profile-fast` | `55%` (`2112×1188`, `0.55f`) |
 | **PERF 1116P** | `profile-perf` | `51.7%` (`1984×1116`, `31/60`) |
 
@@ -163,7 +163,7 @@ Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
 ### Hot-Swap, Live Controls & Logs
 - **Hot-swap without rebooting PS5:** Close `PPSA38500`, send the updated `auto-*.elf` payload to `<console-ip>:9021` (automatically stops the previous auto-launcher via `/data/ps5-fg-auto-stop`), then relaunch `PPSA38500`.
 - **Live runtime controls:**
-  - In-game menu (**`L1 + R1 + click touchpad`**): main page **Generator** (`MOTION` / `LSFG` / `FSR3` / `HYBRID`) and **Sharpness** (`OFF` / `LOW` / `MED` / `HIGH`); **Game patches > Render resolution** (`QUALITY 1440P` / `BALANCED 1296P` / `FAST 1188P` / `PERF 1080P`, next launch).
+  - In-game menu (**`L1 + R1 + click touchpad`**): main page **Generator** (`MOTION` / `LSFG` / `FSR3` / `HYBRID`) and **Sharpness** (`OFF` / `LOW` / `MED` / `HIGH`); **Game patches > Render resolution** (`QUALITY 1440P` / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next launch).
   - Live Optical Flow A/B toggle: creating `/data/ps5-fg-fsr3-noof` disables OF fusion on the fly without restarting the game.
   - Live debug view: creating `/data/ps5-fg-fsr3-dbg` tints every generated pixel by the `fi_resolve.comp` branch that produced it (green blend, cyan shadow hold, blue OF, yellow ramp / snap, orange / purple one frame, red / dark red neither, magenta / pink / violet held, sky blue HUD; holes striped darker). Combine with `/data/ps5-fg-capture` (3 frames, generated + real) to see which branch made an artifact.
 - **Key logs:** `/data/ps5-fg-loader.txt`, `/data/ps5-worker.txt`, `/data/ps5-lsfg-run.txt`, `/data/ps5-lsfg-dbg.txt`, `/data/ps5-isa-all.txt`.

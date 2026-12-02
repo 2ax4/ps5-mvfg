@@ -112,6 +112,8 @@ if [ "$G6_FSR3" = 1 ] && [ "$G6_MVFG" != 1 ]; then
   exit 1
 fi
 echo "#define G6_FSR3 $G6_FSR3" >> /tmp/g6_build_config.h
+# G6_PROF=1 (dev builds only, off by default): /data/ps5-fg-prof-<name> leaves parts of the block out, to measure them
+echo "#define G6_PROF ${G6_PROF:-0}" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)
 if [ "$G6_FSR3" = 1 ]; then
   fsr3_want=$(python3 -c 'import hashlib,sys; h=hashlib.sha256(); [h.update(open(p,"rb").read().replace(b"\r",b"")) for p in sys.argv[1:]]; print(h.hexdigest()[:16])' \

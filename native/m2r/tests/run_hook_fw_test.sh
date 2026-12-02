@@ -8,6 +8,10 @@ REPO="$(git -C "$M2R" rev-parse --show-toplevel)"
 REF=${1:-$(git -C "$REPO" rev-list --max-parents=0 HEAD | tail -1)}
 # A shallow clone (git clone --depth 1, or actions/checkout's default) has no first commit: rev-list returns
 # HEAD, so the "original" would be the current code and section 3 would compare it with itself. Refuse instead.
+if [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = true ] && [ -z "${1:-}" ]; then
+  echo "shallow clone: its first commit is not the repo's (run git fetch --unshallow, or name the original ref)" >&2
+  exit 2
+fi
 if [ "$(git -C "$REPO" rev-parse "$REF")" = "$(git -C "$REPO" rev-parse HEAD)" ]; then
   echo "$REF is HEAD: no original to compare against (shallow or single-commit clone; run git fetch --unshallow)" >&2
   exit 2

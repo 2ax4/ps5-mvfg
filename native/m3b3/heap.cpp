@@ -11,6 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 
 #define LSFG_LARGE_MIN   (256u * 1024u)     /* >= this -> direct memory */
 #define LSFG_CHUNK       (64u * 1024u * 1024u)
@@ -62,6 +64,39 @@ static int g_nchunks = 0;
 struct large_rec { void *ptr; size_t size; size_t cap; bool freed; };
 static large_rec g_large[LSFG_MAX_LARGE];
 static int g_nlarge = 0;
+
+/* 2026-12-02 diagnostics: /data/ps5-heap.txt. A large request the direct chunks had no room for is written at once
+ * (the process may not live to report it: on 13.00 the game closed inside the shader compiler when MOTION's resolve
+ * grew), and lsfg_heap_dump() writes the chunks and the block table. No allocation and no formatting library here:
+ * open / write / close only. At most 160 lines a session. */
+static int g_heap_notes = 0;
+static char *put_s(char *o, const char *t)
+{
+    while (*t)
+        *o++ = *t++;
+    return o;
+}
+static char *put_u(char *o, unsigned long long v)
+{
+    char t[24];
+    int n = 0;
+    do {
+        t[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (n)
+        *o++ = t[--n];
+    return o;
+}
+static void heap_write(const char *b, size_t n)
+{
+    const int first = g_heap_notes++ == 0;
+    const int fd = open("/data/ps5-heap.txt", O_WRONLY | O_CREAT | (first ? O_TRUNC : O_APPEND), 0666);
+    if (fd >= 0) {
+        (void)!write(fd, b, n);
+        close(fd);
+    }
+}
 
 /* the module allocates from several threads (its own, the driver's compile thread, the frame worker) */
 static volatile int g_heap_lock = 0;
@@ -168,6 +203,114 @@ static void *direct_alloc(size_t size, size_t align)
     return p;
 }
 
+/* requests passed to the system heap (calls, bytes asked for - not what is live), and one it refused */
+static volatile unsigned long long g_sys_calls = 0, g_sys_bytes = 0;
+static void heap_small(const char *what, size_t size)
+{
+    if (g_heap_notes >= 160)
+        return;
+    char b[200];
+    char *o = b;
+    o = put_s(o, "SYSTEM HEAP REFUSED ");
+    o = put_s(o, what);
+    o = put_s(o, " ");
+    o = put_u(o, size);
+    o = put_s(o, " bytes (after ");
+    o = put_u(o, g_sys_calls);
+    o = put_s(o, " calls, ");
+    o = put_u(o, g_sys_bytes >> 10);
+    o = put_s(o, " KiB asked for in all)");
+    *o++ = (char)10;
+    heap_write(b, (size_t)(o - b));
+}
+
+/* a large request with no room in the chunks: what was asked, what the system heap answered, and the chunks' state */
+static void heap_note(const char *what, size_t size, int sys_tried, const void *sys)
+{
+    static int stacks = 0;
+    if (g_heap_notes >= 160 || (size == 32u * 1024u * 1024u && ++stacks > 3))
+        return;
+    char b[320];
+    char *o = b;
+    heap_lock();
+    size_t used = 0, total = 0, free_blocks = 0, free_max = 0;
+    for (int i = 0; i < g_nchunks; i++)
+        used += g_chunks[i].used, total += g_chunks[i].size;
+    for (int i = 0; i < g_nlarge; i++)
+        if (g_large[i].freed) {
+            free_blocks++;
+            if (g_large[i].cap > free_max)
+                free_max = g_large[i].cap;
+        }
+    const int blocks = g_nlarge, chunks = g_nchunks;
+    heap_unlock();
+    o = put_s(o, what);
+    o = put_s(o, " ");
+    o = put_u(o, size);
+    o = put_s(o, " bytes: no room in the chunks");
+    o = put_s(o, !sys_tried ? " -> NULL (no system fallback)" : (sys ? " -> the system heap gave it" : " -> the system heap: NULL"));
+    o = put_s(o, " | chunks ");
+    o = put_u(o, (unsigned long long)chunks);
+    o = put_s(o, ", used ");
+    o = put_u(o, used >> 10);
+    o = put_s(o, " of ");
+    o = put_u(o, total >> 10);
+    o = put_s(o, " KiB, blocks ");
+    o = put_u(o, (unsigned long long)blocks);
+    o = put_s(o, ", free ");
+    o = put_u(o, free_blocks);
+    o = put_s(o, " (largest ");
+    o = put_u(o, free_max >> 10);
+    o = put_s(o, " KiB)");
+    *o++ = (char)10;
+    heap_write(b, (size_t)(o - b));
+}
+
+static void lsfg_heap_arena_line(const char *title); /* below: the arena's state */
+/* the chunks and every block (KiB; f = free for reuse), under a title */
+extern "C" void lsfg_heap_dump(const char *title)
+{
+    static char b[8192];
+    static volatile int busy = 0;
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
+        return;
+    char *o = b;
+    o = put_s(o, "-- ");
+    o = put_s(o, title);
+    o = put_s(o, ": ");
+    heap_lock();
+    for (int i = 0; i < g_nchunks; i++) {
+        o = put_s(o, "chunk ");
+        o = put_u(o, g_chunks[i].used >> 10);
+        o = put_s(o, "/");
+        o = put_u(o, g_chunks[i].size >> 10);
+        o = put_s(o, " KiB; ");
+    }
+    o = put_s(o, "system heap calls ");
+    o = put_u(o, g_sys_calls);
+    o = put_s(o, " for ");
+    o = put_u(o, g_sys_bytes >> 10);
+    o = put_s(o, " KiB; kernel tries ");
+    o = put_u(o, (unsigned long long)g_kernel_tries);
+    o = put_s(o, "; blocks:");
+    for (int i = 0; i < g_nlarge && o < b + sizeof(b) - 64; i++) {
+        o = put_s(o, " ");
+        o = put_u(o, g_large[i].cap >> 10);
+        if (g_large[i].freed)
+            o = put_s(o, "f");
+        else if (g_large[i].size != g_large[i].cap) {
+            o = put_s(o, "(");
+            o = put_u(o, g_large[i].size >> 10);
+            o = put_s(o, ")");
+        }
+    }
+    heap_unlock();
+    *o++ = (char)10;
+    heap_write(b, (size_t)(o - b));
+    lsfg_heap_arena_line(title);
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+}
+
 /* the record of a direct block (live or freed), or -1 for a system-heap pointer */
 static int find_direct_locked(const void *p)
 {
@@ -253,15 +396,173 @@ static bool direct_free(void *p)
     return i >= 0;
 }
 
+/* ---- the arena: the module's own small blocks while a shader is compiled (2026-12-02) ----
+ * Small allocations go to the game's own heap (above), and in the game that heap is nearly full: on a PS5 Pro 13.00 it
+ * refused a 6,848-byte request in the middle of compiling MOTION's resolve once that shader had grown from 12,958 to
+ * 15,981 words (/data/ps5-heap.txt: "SYSTEM HEAP REFUSED"), and Mesa does not check - the game closed in
+ * nir_opt_copy_prop_vars. Every compile before had fitted in what the game happened to leave free. So while a compile
+ * runs (lsfg_heap_scope: MOTION's, FSR3's and the sharpening pass's pipelines) small blocks come from an arena of our
+ * own instead: the 32 MiB stack of module_start's thread test, which was never freed or used again. Outside a scope
+ * nothing changes; a block is recognised by its address whoever frees it, and whenever.
+ * Size classes (16-byte steps to 1 KiB, then four an octave), a free list each, new blocks cut from the top; no
+ * splitting or joining - a compile's blocks all come back at its end and the next one asks for the same sizes. With
+ * no room left the request goes to the system heap as before. */
+#define ARENA_CLASSES 100
+#define ARENA_MAGIC 0xA7E4u
+struct arena_hdr { uint32_t cap; uint16_t cls; uint16_t magic; uint64_t pad; }; /* 16 bytes: blocks stay 16-aligned */
+static uint8_t *g_arena_base = nullptr;
+static size_t g_arena_size = 0, g_arena_used = 0, g_arena_live = 0, g_arena_live_peak = 0;
+static void *g_arena_free[ARENA_CLASSES];
+static volatile int g_arena_scope = 0;
+static unsigned long long g_arena_allocs = 0, g_arena_full = 0;
+
+static uint32_t arena_class(size_t size, size_t *cap)
+{
+    if (size <= 1024) {
+        const size_t k = size ? (size + 15) >> 4 : 1;
+        *cap = k << 4;
+        return (uint32_t)k; /* 1..64 */
+    }
+    const unsigned msb = 63u - (unsigned)__builtin_clzll((unsigned long long)(size - 1)); /* 10..17 */
+    const size_t step = (size_t)1 << (msb - 2);
+    const size_t c = (size + step - 1) & ~(step - 1);
+    *cap = c;
+    return 64u + (msb - 10u) * 4u + (uint32_t)((c >> (msb - 2)) - 4u); /* 65..96 */
+}
+static bool arena_on(void)
+{
+    return g_arena_base != nullptr && __atomic_load_n(&g_arena_scope, __ATOMIC_ACQUIRE) > 0;
+}
+static void *arena_alloc(size_t size)
+{
+    size_t cap = 0;
+    const uint32_t cls = arena_class(size, &cap);
+    heap_lock();
+    void *p = g_arena_free[cls];
+    if (p)
+        g_arena_free[cls] = *(void **)p;
+    else if (g_arena_used + cap + sizeof(arena_hdr) <= g_arena_size) {
+        arena_hdr *const h = (arena_hdr *)(g_arena_base + g_arena_used);
+        g_arena_used += cap + sizeof(arena_hdr);
+        h->cap = (uint32_t)cap;
+        h->cls = (uint16_t)cls;
+        h->magic = ARENA_MAGIC;
+        h->pad = 0;
+        p = h + 1;
+    }
+    if (p) {
+        g_arena_allocs++;
+        g_arena_live += cap;
+        if (g_arena_live > g_arena_live_peak)
+            g_arena_live_peak = g_arena_live;
+    } else
+        g_arena_full++;
+    heap_unlock();
+    return p;
+}
+/* the block's capacity if p is one of the arena's, else 0 */
+static size_t arena_cap(const void *p)
+{
+    const uint8_t *const q = (const uint8_t *)p;
+    if (!g_arena_base || q < g_arena_base + sizeof(arena_hdr) || q >= g_arena_base + g_arena_size ||
+        ((uintptr_t)q & 15u) != 0)
+        return 0;
+    const arena_hdr *const h = (const arena_hdr *)q - 1;
+    return h->magic == ARENA_MAGIC && h->cls < ARENA_CLASSES ? h->cap : 0;
+}
+static bool arena_free(void *p)
+{
+    const size_t cap = arena_cap(p);
+    if (!cap)
+        return false;
+    const uint32_t cls = ((const arena_hdr *)p - 1)->cls;
+    heap_lock();
+    *(void **)p = g_arena_free[cls];
+    g_arena_free[cls] = p;
+    g_arena_live -= cap;
+    heap_unlock();
+    return true;
+}
+/* module_start hands over a block nobody else uses (its thread test's stack) */
+extern "C" void lsfg_heap_arena(void *base, size_t size)
+{
+    heap_lock();
+    if (!g_arena_base && base && size >= (1u << 20) && ((uintptr_t)base & 15u) == 0) {
+        g_arena_base = (uint8_t *)base;
+        g_arena_size = size;
+        g_arena_used = 0;
+    }
+    heap_unlock();
+}
+/* +1 before pipelines are built, -1 after: small blocks come from the arena in between (any thread) */
+extern "C" void lsfg_heap_scope(int delta)
+{
+    __atomic_add_fetch(&g_arena_scope, delta, __ATOMIC_ACQ_REL);
+}
+extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, size_t *peak, unsigned long long *allocs,
+                                      unsigned long long *full)
+{
+    heap_lock();
+    *size = g_arena_size;
+    *used = g_arena_used;
+    *live = g_arena_live;
+    *peak = g_arena_live_peak;
+    *allocs = g_arena_allocs;
+    *full = g_arena_full;
+    heap_unlock();
+}
+
+static void lsfg_heap_arena_line(const char *title)
+{
+    char b[256];
+    char *o = b;
+    heap_lock();
+    const size_t size = g_arena_size, used = g_arena_used, live = g_arena_live, peak = g_arena_live_peak;
+    const unsigned long long allocs = g_arena_allocs, full = g_arena_full;
+    heap_unlock();
+    o = put_s(o, "-- ");
+    o = put_s(o, title);
+    o = put_s(o, ": arena ");
+    o = put_u(o, size >> 10);
+    o = put_s(o, " KiB, cut ");
+    o = put_u(o, used >> 10);
+    o = put_s(o, ", live ");
+    o = put_u(o, live >> 10);
+    o = put_s(o, ", live peak ");
+    o = put_u(o, peak >> 10);
+    o = put_s(o, " KiB; ");
+    o = put_u(o, allocs);
+    o = put_s(o, " blocks handed out, ");
+    o = put_u(o, full);
+    o = put_s(o, " requests it had no room for");
+    *o++ = (char)10;
+    heap_write(b, (size_t)(o - b));
+}
+
 extern "C" void *malloc(size_t size)
 {
     if (size >= LSFG_LARGE_MIN) {
         void *p = direct_alloc(size, LSFG_PAGE);
         if (p)
             return p;
+        if (g_malloc) {
+            void *q = g_malloc(size);
+            heap_note("malloc", size, 1, q);
+            return q;
+        }
+    } else if (arena_on()) {
+        void *p = arena_alloc(size);
+        if (p)
+            return p;
     }
-    if (g_malloc)
-        return g_malloc(size);
+    if (g_malloc) {
+        void *q = g_malloc(size);
+        g_sys_calls++;
+        g_sys_bytes += size;
+        if (!q)
+            heap_small("malloc", size);
+        return q;
+    }
     return direct_alloc(size, 16); /* before lsfg_heap_init: serve from direct memory too */
 }
 
@@ -269,6 +570,8 @@ extern "C" void free(void *p)
 {
     if (!p)
         return;
+    if (arena_free(p))
+        return; /* back on its size class's list */
     if (direct_free(p))
         return; /* back on the reuse list */
     if (g_free)
@@ -286,10 +589,24 @@ extern "C" void *calloc(size_t n, size_t s)
             memset(p, 0, total);
             return p;
         }
+        heap_note("calloc", total, 0, nullptr);
         return nullptr;
     }
-    if (g_calloc)
-        return g_calloc(n, s);
+    if (arena_on()) {
+        void *p = arena_alloc(total);
+        if (p) {
+            memset(p, 0, total ? total : 1);
+            return p;
+        }
+    }
+    if (g_calloc) {
+        void *q = g_calloc(n, s);
+        g_sys_calls++;
+        g_sys_bytes += total;
+        if (!q)
+            heap_small("calloc", total);
+        return q;
+    }
     void *p = direct_alloc(total ? total : 1, 16);
     if (p)
         memset(p, 0, total ? total : 1);
@@ -300,6 +617,17 @@ extern "C" void *realloc(void *p, size_t size)
 {
     if (!p)
         return malloc(size);
+    const size_t acap = arena_cap(p);
+    if (acap) {
+        if (size <= acap)
+            return p; /* it fits where it is */
+        void *q = malloc(size);
+        if (q) {
+            memcpy(q, p, acap);
+            free(p);
+        }
+        return q;
+    }
     size_t old = 0;
     if (is_direct(p, &old)) {
         void *q = malloc(size);
@@ -311,8 +639,14 @@ extern "C" void *realloc(void *p, size_t size)
         }
         return q;
     }
-    if (g_realloc)
-        return g_realloc(p, size);
+    if (g_realloc) {
+        void *q = g_realloc(p, size);
+        g_sys_calls++;
+        g_sys_bytes += size;
+        if (!q && size)
+            heap_small("realloc", size);
+        return q;
+    }
     return nullptr;
 }
 
@@ -329,7 +663,19 @@ extern "C" int posix_memalign(void **memptr, size_t alignment, size_t size)
         *memptr = p;
         return 0;
     }
-    return g_posix_memalign(memptr, alignment, size);
+    if (alignment <= 16 && arena_on()) {
+        void *p = arena_alloc(size);
+        if (p) {
+            *memptr = p;
+            return 0;
+        }
+    }
+    const int rc = g_posix_memalign(memptr, alignment, size);
+    g_sys_calls++;
+    g_sys_bytes += size;
+    if (rc != 0)
+        heap_small("posix_memalign", size);
+    return rc;
 }
 
 /* aligned_alloc/memalign in terms of posix_memalign (which routes large to direct memory) */

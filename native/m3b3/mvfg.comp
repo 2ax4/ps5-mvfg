@@ -224,6 +224,19 @@ void main()
      * further out (real frames, 11.60, 204 px/frame: the band beside the character matched A unwarped). The cells
      * around the parent were filled a level earlier and reach across the band to the background. */
     const ivec2 psz = imageSize(parent), pc0 = min(o / 2, psz - 1);
+    /* 2026-12-02: at level 0, a hole whose own 2x2 cell holds a texel that was scattered there (w 1; a cell this
+     * pass filled is stored with 0.75) is a crack one texel wide inside a surface - between two splats, between hair
+     * strands. That surface's motion, not the farthest around: with the background's, thin streaks of the door
+     * behind the player ran across her face next to her hair (13.00 captures, once holes took frame A alone). */
+    if (sz.x == int(RW))
+    {
+        const vec4 own = imageLoad(parent, pc0);
+        if (own.w > 0.9)
+        {
+            imageStore(fine, o, vec4(own.xyz, 0.75));
+            return;
+        }
+    }
     vec4 best = vec4(0.0);
     float bd = 1e30;
     for (int dy = -1; dy <= 1; ++dy)
@@ -240,7 +253,7 @@ void main()
             }
         }
     if (best.w > 0.5)
-        imageStore(fine, o, vec4(best.xyz, 1.0));
+        imageStore(fine, o, vec4(best.xyz, 0.75));
 }
 #elif PASS == 6 || PASS == 7 // ---------------- resolve: the generated frame at time t, at 4K (7: its HUD check) -------
 layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1 (t = 0)
@@ -356,6 +369,50 @@ bool ui_at(sampler2D own, sampler2D other, vec2 q, ivec2 osz)
     return ui_px(own, other, i, osz) || ui_px(own, other, i + ivec2(1, 0), osz) ||
            ui_px(own, other, i + ivec2(0, 1), osz) || ui_px(own, other, i + ivec2(1, 1), osz);
 }
+/* 2026-12-02, the compass with 8-bit buffers, per pixel. Its box was one piece: every warped sample that landed in it
+ * was thrown out, so with both in it the whole box showed the nearer real frame - the world behind the compass a
+ * frame behind its surroundings (a rectangle in a fast pan: wires and trunks broken at its edges) - and at the box's
+ * ends, where one sample came from outside, letters and markers were half overwritten. Captures on 13.00 with their
+ * alpha: the bar's own pixels are the centre disc and the markers (opaque: alpha 217-255; the world behind is 0, 85
+ * or 170 unless it is blown out) and the line and the letters (see-through: their alpha tells nothing). So: opaque
+ * UI by its alpha; a letter by its colour and alpha - a pixel with nothing like it around the place the world's
+ * motion gives it in the other frame is not the world. The world between them is interpolated. (Offline on five
+ * capture sets at 160-290 px a frame, then on the console: the compass whole, no rectangle.) fsr3/fi_resolve.comp has
+ * the same: keep in step. */
+bool in_compass(ivec2 q) { return q.x >= 1320 && q.x < 2520 && q.y >= 30 && q.y < 170; }
+/* one of the four texels a bilinear sample of s at q reads is opaque UI */
+bool ui_opaque_at(sampler2D s, vec2 q, ivec2 osz)
+{
+    const ivec2 i = clamp(ivec2(floor(q - 0.5)), ivec2(0), osz - 2);
+    return fetch(s, i).a >= 200.0 || fetch(s, i + ivec2(1, 0)).a >= 200.0 || fetch(s, i + ivec2(0, 1)).a >= 200.0 ||
+           fetch(s, i + ivec2(1, 1)).a >= 200.0;
+}
+/* is there a pixel like c somewhere around q in s - its colour within thr and its alpha within 10? The place itself, 3
+ * and 6 px along the axes, 5 px diagonally (a letter's stroke is 6-8 px wide: the world beside it is in reach). The
+ * alpha: a see-through letter raises the alpha of the world behind it by 25 or more (captures: 38-76 over 0, 110-136
+ * over 85), so a letter over a background of its own colour is still not "the world". Offsets computed, not a table
+ * (see dbg_col in fi_resolve.comp: a dynamically indexed local array crashed the console's compiler once). */
+bool like_near(sampler2D s, vec4 c, ivec2 q, ivec2 osz, float thr)
+{
+    for (int k = 0; k < 13; ++k)
+    {
+        ivec2 d = ivec2(0);
+        if (k >= 9)
+            d = ivec2(((k - 9) & 1) == 0 ? 5 : -5, k < 11 ? 5 : -5);
+        else if (k >= 1)
+        {
+            const int r = k < 5 ? 3 : 6, j = (k - 1) & 3;
+            d = ivec2(j == 0 ? r : (j == 1 ? -r : 0), j == 2 ? r : (j == 3 ? -r : 0));
+        }
+        const vec4 v = fetch(s, clamp(q + d, ivec2(0), osz - 1));
+        const vec3 e = abs(v.rgb - c.rgb);
+        if (max(e.r, max(e.g, e.b)) <= thr && abs(v.a - c.a) <= 10.0)
+            return true;
+    }
+    return false;
+}
+/* the bar's fixed line (rows 65..76): see-through, so a sample from its rows carries its veil */
+bool on_compass_line(ivec2 q) { return q.y >= 64 && q.y < 78 && q.x >= 1340 && q.x < 2500; }
 vec4 bilinear(sampler2D s, vec2 q, vec2 fsz)
 {
     if (!hdr())
@@ -806,10 +863,13 @@ void main()
         visB = visB && !sB;
         hudBoth = (sA && sB) || (sA && !visB) || (sB && !visA);
     }
+    /* the compass per pixel with 8-bit buffers (in_compass above), as one box with 10-bit ones (off with the exact
+     * masks: hm has no box bits then) */
+    const bool cmp8 = compass_up && !hdr() && (hm & 1u) != 0u;
     if ((hm & 4u) != 0u && length(m) > 2.0)
     {
-        const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qA), osz, compass_up));
-        const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qB), osz, compass_up));
+        const bool hA = inA && (in_up_box(ivec2(qA), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qA), osz, compass_up && !cmp8));
+        const bool hB = inB && (in_up_box(ivec2(qB), money_up, bars_up, popup_up, phone_up, notif_up) || on_hud(ivec2(qB), osz, compass_up && !cmp8));
         visA = visA && !hA;
         visB = visB && !hB;
         hudBoth = hA && hB;
@@ -817,6 +877,38 @@ void main()
          * the screen in a fast pan, hidden): nothing to warp from - the blend of the two put copies of the money's
          * icons beside it (offline, 330 px/frame pan). The nearer real frame instead. */
         hudBoth = hudBoth || (hA && !visB) || (hB && !visA);
+    }
+    if (cmp8 && length(m) > 2.0 && ((inA && in_compass(ivec2(qA))) || (inB && in_compass(ivec2(qB)))))
+    {
+        /* a sample that read an opaque piece of the bar (a marker, the centre disc) carries it: thrown out. Only
+         * where the two samples differ: a blown-out sky is 255 too, and the same in both */
+        const vec3 dq = abs(cA.rgb - cB.rgb);
+        const bool differ = max(dq.r, max(dq.g, dq.b)) > 24.0 || !inA || !inB;
+        bool sA = differ && inA && in_compass(ivec2(qA)) && ui_opaque_at(frameA, qA, osz);
+        bool sB = differ && inB && in_compass(ivec2(qB)) && ui_opaque_at(frameB, qB, osz);
+        /* the letters: where the two samples disagree (colour, or alpha), one that has nothing like it around the
+         * other's place is not the world; neither found: nothing to warp from, the nearer real frame */
+        if (!sA && !sB && inA && inB)
+        {
+            const vec4 tA = vec4(cA.rgb, fetch(frameA, clamp(ivec2(qA), ivec2(0), osz - 1)).a);
+            const vec4 tB = vec4(cB.rgb, fetch(frameB, clamp(ivec2(qB), ivec2(0), osz - 1)).a);
+            if (differ || abs(tA.a - tB.a) > 10.0)
+            {
+                sA = !like_near(frameB, tA, ivec2(qB), osz, 24.0);
+                sB = !like_near(frameA, tB, ivec2(qA), osz, 24.0);
+            }
+        }
+        /* the fixed line's veil does not belong on a pixel that is not on the line (a second, shifted line). After
+         * the letters' test, not instead of it: with one sample thrown out here and the other not looked at, pieces
+         * of a letter came through beside it (console captures) */
+        if (!on_compass_line(p))
+        {
+            sA = sA || (inA && on_compass_line(ivec2(qA)));
+            sB = sB || (inB && on_compass_line(ivec2(qB)));
+        }
+        visA = visA && !sA;
+        visB = visB && !sB;
+        hudBoth = hudBoth || (sA && sB) || (sA && !visB) || (sB && !visA);
     }
     if ((panelA && !visB) || (panelB && !visA))
         hudBoth = true;
@@ -858,7 +950,14 @@ void main()
             }
         }
     }
-    float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : 1.0 - pc.t));
+    /* 2026-12-02: a hole that fails A's depth test still takes A alone. A hole is a place nothing of B landed on: the
+     * background a moving outline uncovers, seen in A only. Its motion and depth are the farthest neighbour's (the
+     * pyramid fill), so its depth is that neighbour's, not the surface's, and the test against A's depth fails for
+     * most of the band - and then the two samples were blended, B's being whatever B shows at that place: the
+     * occluder. A second, see-through copy of the player beside her in a fast pan, (1 - t) of the background's
+     * motion away (calibration frames 16352-16353 rebuilt offline, 180 px a frame: 16 % of the pixels around her
+     * outline were such holes, the dark band beside her hair; with A alone the door behind her is there). */
+    float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : (hole && inA ? 1.0 : 1.0 - pc.t)));
     if (panelA != panelB)
         wA = panelA ? 0.0 : 1.0;
     vec4 o = cA * wA + cB * (1.0 - wA);
@@ -910,6 +1009,35 @@ void main()
          * disagree, or that is the same in A and B, or that has such a still pixel 2 px beside it (outlines, edges).
          * The scene between the letters is interpolated. Offline on a day and a night pan (330 and 112 px/frame):
          * text, bars, icons and the popup whole, no rectangle. */
+        /* 2026-12-02: the compass with 8-bit buffers, per pixel (in_compass above): the nearer real frame's opaque
+         * UI by its alpha; the fixed line where the samples come from other rows (it is see-through: a sample from
+         * its own rows carries it, one from above or below does not); a letter by its colour */
+        else if (compass && cmp8)
+        {
+            const vec4 n0 = pc.t < 0.5 ? a0 : b0;
+            bool held = false;
+            if (length(m) > 2.0)
+            {
+                if (on_compass_line(p) && abs(m.y) * max(pc.t, 1.0 - pc.t) > 0.75)
+                    held = true;
+                else
+                {
+                    const vec2 qo = pc.t < 0.5 ? c - m : c + m;
+                    const ivec2 iqo = clamp(ivec2(qo), ivec2(0), osz - 1);
+                    const vec4 other = pc.t < 0.5 ? vec4(bilinear(frameB, qo, fsz).rgb, fetch(frameB, iqo).a)
+                                                  : vec4(bilinear(frameA, qo, fsz).rgb, fetch(frameA, iqo).a);
+                    const vec3 en = abs(n0.rgb - other.rgb);
+                    const bool other_colour = max(en.r, max(en.g, en.b)) > 24.0;
+                    /* opaque by its alpha - unless the world's motion explains it (a blown-out sky is 255 too) */
+                    if (n0.a >= 200.0)
+                        held = other_colour;
+                    else if (other_colour || abs(n0.a - other.a) > 10.0)
+                        held = pc.t < 0.5 ? !like_near(frameB, n0, iqo, osz, 24.0) : !like_near(frameA, n0, iqo, osz, 24.0);
+                }
+            }
+            if (held)
+                o = n0;
+        }
         /* build 25: the compass box the same way (a post behind it was cut off at the box's edge) */
         else if ((compass && compass_up) || ((hm & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up, phone_up, notif_up)))
         {
@@ -980,10 +1108,19 @@ void main()
  * The idea and its tests follow LPZ Framegen's "Guard" (github.com/Lilpez/LPZ-Framegen, GPL-3.0, source/vg/
  * vg_guard.comp): her depth taken where a third-person camera puts her, "near", "upright" (the point a little lower on
  * the screen is not much nearer: a floor is), the same vector as its neighbourhood, far background close by.
- * Four steps, one pipeline (pc.half_): 0 = her reference depth (one invocation, tags.tag[13]); 1 = a coarse mask of
+ * Five steps, one pipeline (pc.half_): 0 = her reference depth (one invocation, tags.tag[13]); 1 = a coarse mask of
  * 8x8 render blocks holding something that near (keys, from GUARD_K0); 2 = that mask grown by GUARD_GROW blocks (keys,
- * from GUARD_K1); 3 = the generated frame at pc.t: blocks outside the mask are left as LSFG made them (one read).
- * The keys buffer is MOTION's (its pass 1 clears what it uses); MOTION does not run while LSFG generates. */
+ * from GUARD_K1); 4 = one record per render pixel inside the mask (keys, from GUARD_P): her vector at the nearest
+ * point around, whether that point is "upright" with "far background close by", and how much of the pixel's 3x3
+ * neighbourhood is her; 3 = the generated frame at pc.t, from those records: blocks outside the mask are left as the
+ * generator made them (one read).
+ * 2026-12-02, v0.8: step 4 is new. Until then step 3 made every test itself (about 45 buffer reads) for each 4K pixel
+ * inside the mask, once per generated frame: on a PS5 Pro the Guard was MOTION's most expensive part (about 2 ms a
+ * real frame with the player close to the camera, 36 -> 38 fps without it). The tests now run once per render pixel
+ * and block; the count around the source point uses the vector found around that point, not around the generated
+ * pixel (the same on a body that moves as one).
+ * The keys buffer is MOTION's (its pass 1 clears both halves; the resolves have read them by now); MOTION does not
+ * run while LSFG generates. */
 layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1 (t = 0)
 layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j   (t = 1): the real frame the player is taken from
 layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // (MOTION's; not used here)
@@ -994,6 +1131,15 @@ layout(set = 0, binding = 6, rgba8) uniform image2D outImg; // LSFG's generated 
 const uint GUARD_BW = RW / 8u, GUARD_BH = RH / 8u; // 320 x 180 blocks of 8x8 render pixels
 const uint GUARD_K0 = 0u, GUARD_K1 = 65536u;       // the two masks in the keys buffer
 const int GUARD_GROW = 6;                          // 48 render px: her outline moves with her vector between frames
+const uint GUARD_P = RN;                           // the records: the keys buffer's second half, one a render pixel
+const uint GUARD_OK = 1u << 24;                    // the record's point is upright, with far background close by
+/* a record: her vector in 1/8 render px (12 bits each, +-256 px), GUARD_OK, and 7 bits of "how much is her" */
+uint gpack(vec2 m, bool ok, float a)
+{
+    const ivec2 v = clamp(ivec2(round(m * 8.0)) + 2048, ivec2(0), ivec2(4095));
+    return uint(v.x) | (uint(v.y) << 12) | (ok ? GUARD_OK : 0u) | (uint(clamp(a, 0.0, 1.0) * 127.0 + 0.5) << 25);
+}
+vec2 gvec(uint rec) { return (vec2(float(rec & 4095u), float((rec >> 12) & 4095u)) - 2048.0) / 8.0; }
 uint gslot() { return slot_of(pc.seq) * RN; }
 float gdepth(ivec2 q) { return uintBitsToFloat(snap.px[gslot() + uint(clamp(q.y, 0, int(RH) - 1)) * RW + uint(clamp(q.x, 0, int(RW) - 1))].y); }
 vec2 gmv(ivec2 q) { return unpackHalf2x16(snap.px[gslot() + uint(clamp(q.y, 0, int(RH) - 1)) * RW + uint(clamp(q.x, 0, int(RW) - 1))].x); }
@@ -1042,64 +1188,109 @@ void main()
         keys.k[GUARD_K1 + uint(b.y) * GUARD_BW + uint(b.x)] = any_;
         return;
     }
+    if (pc.half_ == 4u)
+    {
+        /* one record per render pixel inside the grown mask (the pixels outside it are never read) */
+        const ivec2 q0 = ivec2(gl_GlobalInvocationID.xy);
+        if (q0.x >= int(RW) || q0.y >= int(RH))
+            return;
+        if (keys.k[GUARD_K1 + uint(q0.y >> 3) * GUARD_BW + uint(q0.x >> 3)] == 0u)
+            return;
+        /* the nearest point around: her depth and her vector there (a dotted hair edge moves with her) */
+        float bd = -1.0;
+        vec2 bm = vec2(0.0);
+        ivec2 bq = q0;
+        for (int j = 0; j < 9; ++j)
+        {
+            const ivec2 q = q0 + (j == 0 ? ivec2(0) : j < 5 ? ivec2(j == 1 ? 3 : j == 2 ? -3 : 0, j == 3 ? 3 : j == 4 ? -3 : 0)
+                                                         : ivec2((j & 1) == 1 ? 7 : -7, j < 7 ? 7 : -7));
+            const float dq = gdepth(q);
+            if (dq > bd)
+            {
+                bd = dq;
+                bm = gmv(q);
+                bq = q;
+            }
+        }
+        uint rec = 0u;
+        if (bd >= lim)
+        {
+            /* upright: 3 % of the screen lower is not much nearer (on a floor every row down is nearer; on a body not) */
+            const int dy = max(int(RH) * 3 / 100, 8);
+            bool ok = !(gdepth(bq + ivec2(0, dy)) > bd * 1.07);
+            /* far background close by (a floor seen from above has none: that is not her) */
+            if (ok)
+            {
+                bool far_ = false;
+                for (int j = 0; j < 16 && !far_; ++j)
+                {
+                    const float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.39;
+                    const ivec2 q = bq + ivec2(round(vec2(cos(an), sin(an)) * (j < 8 ? 40.0 : 110.0) * (float(RW) / 2304.0)));
+                    far_ = gdepth(q) < bd * 0.75;
+                }
+                ok = far_;
+            }
+            /* how much of this pixel's neighbourhood is her: near, and moving with that vector */
+            const float tolm = 1.5 + 0.15 * length(bm);
+            int n = 0;
+            for (int j = 0; j < 9; ++j)
+            {
+                const ivec2 q = q0 + ivec2(j % 3 - 1, j / 3 - 1);
+                if (gdepth(q) >= lim && length(gmv(q) - bm) <= tolm)
+                    n++;
+            }
+            rec = gpack(bm, ok, smoothstep(3.0, 6.0, float(n)));
+        }
+        keys.k[GUARD_P + uint(q0.y) * RW + uint(q0.x)] = rec;
+        return;
+    }
     /* half_ 3: the generated frame at time pc.t */
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
     const ivec2 osz = imageSize(outImg);
     if (o.x >= osz.x || o.y >= osz.y)
         return;
+    /* 2026-12-02: never over the HUD. The HUD has no depth of its own: with a wall or a roof near the camera behind
+     * it (near, upright, sky beside it: "her" by every test), the Guard wrote the real frame, moved by the wall's
+     * vector, over the compass - its letters and markers slid along with the wall between two real frames (13.00
+     * captures in a fast pan: the S 60 px beside its place in each generated frame, a marker cut in half). The
+     * compass bar (its letters and its line are see-through) is left to the generator; so is any opaque UI, by the
+     * game's alpha (below, 8-bit buffers) - the minimap's panel and the markers on its rim are that, so the player
+     * standing behind the minimap is still drawn right up to it. */
+    if (o.x >= 1320 && o.x < 2520 && o.y >= 30 && o.y < 170)
+        return;
     const vec2 r = (vec2(o) + 0.5) / S - 0.5; /* render coordinates */
     const ivec2 ri = clamp(ivec2(round(r)), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
     if (keys.k[GUARD_K1 + uint(ri.y >> 3) * GUARD_BW + uint(ri.x >> 3)] == 0u)
         return;
-    /* the nearest point around: her depth and her vector there (a dotted hair edge moves with her) */
-    float bd = -1.0;
-    vec2 bm = vec2(0.0);
-    ivec2 bq = ri;
-    for (int j = 0; j < 9; ++j)
-    {
-        const ivec2 q = ri + (j == 0 ? ivec2(0) : j < 5 ? ivec2(j == 1 ? 3 : j == 2 ? -3 : 0, j == 3 ? 3 : j == 4 ? -3 : 0)
-                                                     : ivec2((j & 1) == 1 ? 7 : -7, j < 7 ? 7 : -7));
-        const float dq = gdepth(q);
-        if (dq > bd)
-        {
-            bd = dq;
-            bm = gmv(q);
-            bq = q;
-        }
-    }
-    if (bd < lim)
+    /* the record here: her vector, and "this is her" (near, upright, far background close by) */
+    const uint here = keys.k[GUARD_P + uint(ri.y) * RW + uint(ri.x)];
+    if ((here & GUARD_OK) == 0u)
         return;
-    /* upright: 3 % of the screen lower is not much nearer (on a floor every row down is nearer; on a body not) */
-    const int dy = max(int(RH) * 3 / 100, 8);
-    if (gdepth(bq + ivec2(0, dy)) > bd * 1.07)
-        return;
+    const vec2 bm = gvec(here);
     /* where this point is in the current real frame (B): the same convention as the resolve's qB */
     const vec2 src = r - bm * (1.0 - pc.t);
-    const ivec2 si = ivec2(round(src));
-    const float tolm = 1.5 + 0.15 * length(bm);
-    int n = 0;
-    for (int j = 0; j < 9; ++j)
-    {
-        const ivec2 q = si + ivec2(j % 3 - 1, j / 3 - 1);
-        if (gdepth(q) >= lim && length(gmv(q) - bm) <= tolm)
-            n++;
-    }
-    float a = smoothstep(3.0, 6.0, float(n));
+    const ivec2 si = clamp(ivec2(round(src)), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
+    if (keys.k[GUARD_K1 + uint(si.y >> 3) * GUARD_BW + uint(si.x >> 3)] == 0u)
+        return; /* no record there */
+    const uint there = keys.k[GUARD_P + uint(si.y) * RW + uint(si.x)];
+    const float a = float(there >> 25) / 127.0;
     if (a <= 0.0)
         return;
-    /* far background close by (a floor seen from above has none: that is not her) */
-    bool far_ = false;
-    for (int j = 0; j < 16 && !far_; ++j)
-    {
-        const float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.39;
-        const ivec2 q = bq + ivec2(round(vec2(cos(an), sin(an)) * (j < 8 ? 40.0 : 110.0) * (float(RW) / 2304.0)));
-        far_ = gdepth(q) < bd * 0.75;
-    }
-    if (!far_)
+    /* the point there must move with the vector this pixel was brought here by. The record there counts what moves
+     * with ITS vector; without this test a pixel of the background the player is about to cover (near, upright: a
+     * roof beam behind her head) was brought from the place in B where she already stands - her face a second time
+     * beside her, solid, in a fast pan (13.00 captures, the first build with the records step). */
+    if (length(gvec(there) - bm) > 1.5 + 0.15 * length(bm))
         return;
     const vec2 fsz = vec2(textureSize(frameB, 0));
     const vec2 so = (src + 0.5) * S; /* 4K position */
     if (any(lessThan(so, vec2(1.0))) || any(greaterThanEqual(so, fsz - 1.0)))
+        return;
+    /* opaque UI at this pixel in either real frame (the generated pixel shows one of them), or where "her" pixel
+     * comes from: left alone. Texel reads: the alpha of a filtered sample is not the texels' on the console. */
+    if ((pc.hud_mask & 2u) == 0u &&
+        (texelFetch(frameA, o, 0).a >= 0.784 || texelFetch(frameB, o, 0).a >= 0.784 ||
+         texelFetch(frameB, clamp(ivec2(so), ivec2(0), osz - 1), 0).a >= 0.784))
         return;
     const vec4 her = textureLod(frameB, so / fsz, 0.0);
     const vec4 gen = imageLoad(outImg, o);

@@ -106,6 +106,14 @@ static VkDescriptorSet g_fsr3_set_mv_skeys[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_swrite[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_down4[2][2] = {};    /* [gen 0..1][stage 0: l1->2..5, stage 1: l5->6..9] */
 static VkDescriptorSet g_fsr3_set_fi_resolve[3][3][2][2] = {}; /* [frame r 0..2][dm_slot 0..2][gen 0..1][target 0..1] */
+/* the same with the sharpened real frames in place of the ring's (post_rcas.inc, "sharpened once") */
+static VkDescriptorSet g_fsr3_set_fi_resolve_post[3][3][2][2] = {};
+static bool g_fsr3_post_sets = false; /* they exist */
+static bool g_fsr3_post_pre = false;  /* this block's resolves read them */
+static inline VkDescriptorSet fsr3_fi_set(uint32_t r, uint32_t dms, uint32_t g, uint32_t t)
+{
+    return g_fsr3_post_pre ? g_fsr3_set_fi_resolve_post[r][dms][g][t] : g_fsr3_set_fi_resolve[r][dms][g][t];
+}
 
 static VkImageView fsr3_image(VkDevice device, VmaAllocator allocator, VkFormat fmt, uint32_t w, uint32_t h)
 {
@@ -602,6 +610,48 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
          fi_sets ? "READY (Phase 2 Fast Tiled FI+OF, barrier-batched)" : (sets ? "READY (Phase 1 OF-only)" : "not available"));
 }
 
+/* the resolve sets over the sharpening pass's three pictures (post_rcas.inc calls this once both exist) */
+static bool fsr3_post_sets(VkDevice device, VkDescriptorPool pool, const VkImageView post_view[3])
+{
+    if (!g_fsr3_fi_ready || !g_backend)
+        return false;
+    const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                           CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    fg_writer w;
+    bool ok = true;
+    for (int r = 0; r < 3; r++)
+        for (int dms = 0; dms < 3; dms++)
+            for (int g = 0; g < 2; g++)
+                for (int target = 0; target < 2; target++)
+                {
+                    const VkImageView out = g_backend->OutputView((uint32_t)g, (uint32_t)target);
+                    const VkImageView ofv = (g == 0) ? g_fsr3_of_ab : g_fsr3_of_ab1;
+                    VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                    ai.descriptorPool = pool;
+                    ai.descriptorSetCount = 1;
+                    ai.pSetLayouts = &g_fsr3_dsl[FSR3_P_FI_RESOLVE_HW];
+                    VkDescriptorSet set = VK_NULL_HANDLE;
+                    if (!out || vkAllocateDescriptorSets(device, &ai, &set) != VK_SUCCESS || !set)
+                    {
+                        ok = false;
+                        continue;
+                    }
+                    g_fsr3_set_fi_resolve_post[r][dms][g][target] = set;
+                    w.begin(set);
+                    w.image(CS, post_view[(r + 2) % 3], g_fsr3_sampler);
+                    w.image(CS, post_view[r], g_fsr3_sampler);
+                    w.image(CS, ofv, g_fsr3_sampler);
+                    w.image(SI, g_fg_lvl[g][1]);
+                    w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
+                    w.image(SI, g_fsr3_dm[dms]);
+                    w.buffer(g_fg_tags, 64u);
+                    w.image(ST, out);
+                    w.commit(device);
+                }
+    g_fsr3_post_sets = ok;
+    return ok;
+}
+
 /* FSR3 is built the first time it is selected, not at start-up (2026-12-01, the owner's Pro 13.00): its 17 pipelines
  * and ~24 MB were made for every player, MOTION and LSFG included, and its largest resolve took the game down inside
  * the shader compiler there. module_start only leaves the device and allocator here (fsr3_defer); fsr3_poll builds it
@@ -628,7 +678,9 @@ static void fsr3_poll(void)
         g_fsr3_tried = true;
         flog("/data/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
                                      "meanwhile)\n");
+        lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
         fsr3_init(g_fsr3_dev, g_fsr3_alloc);
+        lsfg_heap_scope(-1);
         if (!g_fsr3_ready)
             flog("/data/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
     }
@@ -847,7 +899,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             {
                 pc.t = (g == 0u) ? t0 : t1;
                 pc.dir = g;
-                fsr3_dispatch_ex(cmd, res_pass, g_fsr3_set_fi_resolve[r][curr_slot][g][target & 1u], pc,
+                fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                                  (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
             }
             g_fsr3_gen_blocks++;
@@ -1009,7 +1061,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         {
             pc.t = (g == 0u) ? t0 : t1;
             pc.dir = g;
-            fsr3_dispatch_ex(cmd, res_pass, g_fsr3_set_fi_resolve[r][curr_slot][g][target & 1u], pc,
+            fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
         }
         /* the UI masks: B's checked, then frame seq+1's taken - last, after the 4K resolves */
