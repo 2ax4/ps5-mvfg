@@ -175,6 +175,19 @@ void main()
      * further out (real frames, 11.60, 204 px/frame: the band beside the character matched A unwarped). The cells
      * around the parent were filled a level earlier and reach across the band to the background. */
     const ivec2 psz = imageSize(parent), pc0 = min(o / 2, psz - 1);
+    /* 2026-12-02: at level 0, a hole whose own 2x2 cell holds a texel that was scattered there (w 1; a cell this
+     * pass filled is stored with 0.75) is a crack one texel wide inside a surface - between two splats, between hair
+     * strands. That surface's motion, not the farthest around: with the background's, thin streaks of the door
+     * behind the player ran across her face next to her hair (13.00 captures, once holes took frame A alone). */
+    if (sz.x == int(RW))
+    {
+        const vec4 own = imageLoad(parent, pc0);
+        if (own.w > 0.9)
+        {
+            imageStore(fine, o, vec4(own.xyz, 0.75));
+            return;
+        }
+    }
     vec4 best = vec4(0.0);
     float bd = 1e30;
     for (int dy = -1; dy <= 1; ++dy)
@@ -191,7 +204,7 @@ void main()
             }
         }
     if (best.w > 0.5)
-        imageStore(fine, o, vec4(best.xyz, 1.0));
+        imageStore(fine, o, vec4(best.xyz, 0.75));
 }
 #elif PASS == 6 || PASS == 7 // ---------------- resolve: the generated frame at time t, at 4K (7: its HUD check) -------
 layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1 (t = 0)
@@ -773,7 +786,14 @@ void main()
             }
         }
     }
-    float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : 1.0 - pc.t));
+    /* 2026-12-02: a hole that fails A's depth test still takes A alone. A hole is a place nothing of B landed on: the
+     * background a moving outline uncovers, seen in A only. Its motion and depth are the farthest neighbour's (the
+     * pyramid fill), so its depth is that neighbour's, not the surface's, and the test against A's depth fails for
+     * most of the band - and then the two samples were blended, B's being whatever B shows at that place: the
+     * occluder. A second, see-through copy of the player beside her in a fast pan, (1 - t) of the background's
+     * motion away (calibration frames 16352-16353 rebuilt offline, 180 px a frame: 16 % of the pixels around her
+     * outline were such holes, the dark band beside her hair; with A alone the door behind her is there). */
+    float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : (hole && inA ? 1.0 : 1.0 - pc.t)));
     if (panelA != panelB)
         wA = panelA ? 0.0 : 1.0;
     vec4 o = cA * wA + cB * (1.0 - wA);
@@ -1060,11 +1080,10 @@ void main()
      * it (near, upright, sky beside it: "her" by every test), the Guard wrote the real frame, moved by the wall's
      * vector, over the compass - its letters and markers slid along with the wall between two real frames (13.00
      * captures in a fast pan: the S 60 px beside its place in each generated frame, a marker cut in half). The
-     * compass bar and the minimap's panel with its rim are left to the generator; so is any opaque UI, by the game's
-     * alpha (below, 8-bit buffers). */
+     * compass bar (its letters and its line are see-through) is left to the generator; so is any opaque UI, by the
+     * game's alpha (below, 8-bit buffers) - the minimap's panel and the markers on its rim are that, so the player
+     * standing behind the minimap is still drawn right up to it. */
     if (o.x >= 1320 && o.x < 2520 && o.y >= 30 && o.y < 170)
-        return;
-    if (distance(vec2(o) + 0.5, clamp(vec2(o) + 0.5, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 64.5)
         return;
     const vec2 r = (vec2(o) + 0.5) / S - 0.5; /* render coordinates */
     const ivec2 ri = clamp(ivec2(round(r)), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
@@ -1080,8 +1099,15 @@ void main()
     const ivec2 si = clamp(ivec2(round(src)), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
     if (keys.k[GUARD_K1 + uint(si.y >> 3) * GUARD_BW + uint(si.x >> 3)] == 0u)
         return; /* no record there */
-    const float a = float(keys.k[GUARD_P + uint(si.y) * RW + uint(si.x)] >> 25) / 127.0;
+    const uint there = keys.k[GUARD_P + uint(si.y) * RW + uint(si.x)];
+    const float a = float(there >> 25) / 127.0;
     if (a <= 0.0)
+        return;
+    /* the point there must move with the vector this pixel was brought here by. The record there counts what moves
+     * with ITS vector; without this test a pixel of the background the player is about to cover (near, upright: a
+     * roof beam behind her head) was brought from the place in B where she already stands - her face a second time
+     * beside her, solid, in a fast pan (13.00 captures, the first build with the records step). */
+    if (length(gvec(there) - bm) > 1.5 + 0.15 * length(bm))
         return;
     const vec2 fsz = vec2(textureSize(frameB, 0));
     const vec2 so = (src + 0.5) * S; /* 4K position */
