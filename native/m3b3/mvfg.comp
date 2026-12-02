@@ -1036,11 +1036,16 @@ void main()
          * edges too - with the element boxes off (they showed as rectangles in fast pans) a faint copy of the money
          * stood beside it (owner, console, 2026-12-02: the samples that landed on its edges and shadows, which
          * ui_at's full-mark test lets through). Bit 9 leaves it out with the UI-over rule. */
-        const bool mk = inA && inB && (pc.hud_mask & 512u) == 0u;
+        /* (the same test against this pixel's own value in the nearer real frame where the partner sample is off the
+         * screen - a fast pan near the screen's edge: there the marked sample came through with nothing to compare
+         * it with, and copies of the money's icon rings stood beside them, console captures at 156 px a frame) */
+        const bool mk = (pc.hud_mask & 512u) == 0u;
+        const float nra = pc.t < 0.5 ? texelFetch(frameA, p, 0).a * 255.0 : texelFetch(frameB, p, 0).a * 255.0;
+        const float refA = inB ? cB.a : nra, refB = inA ? cA.a : nra;
         const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || ((strip || mapRej) && cA.a > 200.0) ||
-                                (mk && cA.a > 172.0 && cA.a - cB.a > 40.0)),
+                                (mk && cA.a > 172.0 && cA.a - refA > 40.0)),
                    sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || ((strip || mapRej) && cB.a > 200.0) ||
-                                (mk && cB.a > 172.0 && cB.a - cA.a > 40.0));
+                                (mk && cB.a > 172.0 && cB.a - refB > 40.0));
         if (sA || sB)
         {
             visA = visA && !sA;
@@ -1317,6 +1322,19 @@ void main()
          * sample carries the mark: both are world. Under a letterbox bar or beside a panel one of the two is marked. */
         const bool world_crosses = all(bvec4(inA, inB, !rejA, !rejB)) && max(cA.a, cB.a) < 200.0;
         if (!world_crosses || ui_edge_px(p, osz))
+            o = nr;
+    }
+    else if (marks && (pc.hud_mask & 512u) == 0u && length(m) > 2.0 && !(map_up && on_minimap(c, 34.0)) &&
+             all(bvec4(a0.a > 0.5, b0.a > 0.5, abs(a0.a - b0.a) < 24.0, abs(a0.a - 85.0) > 0.5)) && abs(a0.a - 170.0) > 0.5)
+    {
+        /* 2026-12-02: where the UI-over rule above had nothing to read (the world behind this pixel is off the screen
+         * in the other frame, or under UI there too - a fast pan, the HUD near the screen's edge): UI that touches
+         * this pixel with the same strength in both real frames stays at this place. A soft edge (in-between mark):
+         * the nearer real frame. Full mark whose colour changes (a ring filling, digits; the rule before this one
+         * takes the ones that look the same): the nearer real frame when it has structure around it, as a blown-out
+         * sky has none. Console captures, 156 px a frame: 4 % of the money's full-mark pixels and 6-17 % of its soft
+         * edges were generated as scenery in such frames. */
+        if (nr.a < UI_A || ui_edge_px(p, osz))
             o = nr;
     }
     imageStore(outImg, p, bytes(o.rgb, b0.a));
