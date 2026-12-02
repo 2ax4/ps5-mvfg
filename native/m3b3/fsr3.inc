@@ -706,7 +706,8 @@ static void fsr3_fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set,
 
 static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
-    const uint64_t count = g_backend->Advance();
+    /* the hybrid (mvfg.inc): LSFG's Record already moved the count on for this frame - use the one it used */
+    const uint64_t count = g_hybrid_noadv ? g_backend->Count() - 1u : g_backend->Advance();
     const uint32_t r = (uint32_t)(count % 3ull);
     const uint32_t cur = (uint32_t)(count & 1ull);
     if (gens < 1u || gens > 2u)

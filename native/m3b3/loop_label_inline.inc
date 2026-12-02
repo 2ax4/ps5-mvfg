@@ -1260,12 +1260,28 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * buffers never hold an old generated frame (the game keeps presenting them).
          * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
 #if G6_FSR3
+        /* the hybrid (mvfg.inc, /data/ps5-fg-hybrid): with FSR3, LSFG generates first and its UI pixels are saved;
+         * FSR3 then uses the frame count LSFG's Record used (g_hybrid_noadv) and the UI pixels go back over its frame */
+        const bool hybrid = g_hybrid_on && g_fsr3_on && g_fsr3_ready && g_fg_ready && !g_fg_copy && !g_fg_hdr &&
+                            gens >= 1 && gens <= 2;
+        bool hy_lsfg = false;
+        if (hybrid)
+        {
+            const uint64_t c0 = g_backend->Count();
+            hy_lsfg = g_backend->Record(cmd, gens, target) && lh_ok;
+            g_hybrid_noadv = g_backend->Count() != c0;
+            if (hy_lsfg && g_hybrid_noadv)
+                hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, false);
+        }
         const bool has_gens = (g_fsr3_on && g_fsr3_ready)
                                   ? (fsr3_record(cmd, seq, gens, target) && (g_fg_copy || lh_ok))
                                   : (g_fg_ready && g_fg_copy
                                          ? mvfg_record(cmd, seq, gens, target)
                                          : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
                                                     : (g_backend->Record(cmd, gens, target) && lh_ok)));
+        if (hybrid && hy_lsfg && g_hybrid_noadv && has_gens)
+            hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, true);
+        g_hybrid_noadv = false;
         /* LSFG generated (or tried): the game's motion snapshot, and the Guard on its frames (mvfg.inc) */
         if (!(g_fsr3_on && g_fsr3_ready) && !(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);

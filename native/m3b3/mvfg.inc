@@ -26,7 +26,7 @@
  * the generated frame showed A and B unwarped, blended - a band of double image (real frames, 11.60, 219 px/frame:
  * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
 #define FG_LEVELS 9
-#define FG_PASSES 9 /* 8 = the LSFG Guard (mvfg.comp, lsfg_guard_record below) */
+#define FG_PASSES 10 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore */
 /* pass 7 half_ 1 (the HUD elements' votes): work groups of 64, one grid point per invocation (mvfg.comp, which has the
  * same number as its own FG_HUD_GROUPS: keep the two equal) - the boxes
  * hold 7233 points today (114 groups); more points than invocations are still all taken, a few per invocation */
@@ -53,6 +53,12 @@ static volatile bool g_fg_hud_extra = true;
  * her outline (the game's depth and motion). On by default in SDR; /data/ps5-fg-noguard turns it off (live, for A/B) */
 static volatile bool g_fg_guard_on = true;
 static uint64_t g_fg_guard_blocks = 0;
+/* the hybrid (2026-12-02, mvfg.comp pass 9): with Generator FSR3 and /data/ps5-fg-hybrid (live), LSFG generates first
+ * and its UI pixels are kept over FSR3's frame. g_hybrid_noadv: FSR3 takes the frame count LSFG's Record used instead
+ * of advancing it again (fsr3_record). SDR only. */
+static volatile bool g_hybrid_on = false;
+static bool g_hybrid_noadv = false;
+static uint64_t g_hybrid_blocks = 0;
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
  * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
@@ -276,8 +282,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     const uint64_t c0 = tsc();
     const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
-                    fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7);
-    flog(L, "mvfg: 9 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
+                    fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) &&
+                    fg_pass(device, 9, t6, 7);
+    flog(L, "mvfg: 10 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
 
@@ -517,6 +524,20 @@ static void mvfg_poll(void)
             logged = true;
             flog("/data/ps5-worker.txt", "live: Guard %s\n",
                  guard ? "on (LSFG and MOTION: the player from the real frame inside her outline; SDR)" : "off (/data/ps5-fg-noguard)");
+        }
+    }
+    {
+        const bool hybrid = sw_on("/data/ps5-fg-hybrid");
+        static bool logged = false;
+        if (hybrid != g_hybrid_on || !logged)
+        {
+            if (hybrid && !g_hybrid_on && g_backend)
+                g_backend->Reset(); /* LSFG's history is stale after the frames it did not see */
+            g_hybrid_on = hybrid;
+            logged = true;
+            flog("/data/ps5-worker.txt", "live: hybrid %s\n",
+                 hybrid ? "ON (with Generator FSR3: LSFG generates too, its UI pixels kept over FSR3's frame; SDR)"
+                        : "off");
         }
     }
     {
@@ -783,4 +804,22 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
     guard_dispatch(cmd, pc, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, "LSFG");
+}
+
+/* the hybrid's two halves (mvfg.comp pass 9), on the resolve sets of frame count % 3 = r: restore = false saves LSFG's
+ * UI pixels of each generated frame (right after LSFG's Record), true puts them back over FSR3's (after fsr3_record) */
+static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t gens, uint32_t target, bool restore)
+{
+    if (gens < 1 || gens > 2)
+        return;
+    fg_push pc = {};
+    pc.seq = (uint32_t)seq;
+    for (uint32_t g = 0; g < gens; g++)
+    {
+        pc.half_ = (restore ? 2u : 0u) + g;
+        fg_dispatch(cmd, 9, g_fg_set_resolve[r][g][target & 1u], pc, FG_OW, FG_OH);
+    }
+    if (restore && ++g_hybrid_blocks == 1)
+        flog("/data/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
+             r, gens);
 }

@@ -933,4 +933,45 @@ void main()
     const vec4 gen = imageLoad(outImg, o);
     imageStore(outImg, o, vec4(mix(gen.rgb, her.rgb, a), gen.a));
 }
+#elif PASS == 9 // ---------------- the hybrid: LSFG's UI pixels kept over FSR3's generated frame ----------------
+/* 2026-12-02 (owner: "build the hybrid"). LSFG works on the finished frames alone, so the game's UI - still or
+ * animated - comes out clean; FSR3 and MOTION move pixels with the game's motion vectors, which describe the world,
+ * not the UI. In hybrid mode (mvfg.inc, /data/ps5-fg-hybrid with Generator FSR3) LSFG generates first, this pass
+ * saves its UI pixels (half_ 0 / 1: generation 0 / 1), FSR3 generates, and this pass puts them back (half_ 2 / 3).
+ * UI = the game's own mark in its 8-bit display buffer (alpha 255 on everything it draws as UI; the world is 0, 85 or
+ * 170 - mvfg.comp ui_px) in frame A or B, at the pixel or 2 px beside it (outlines, a small move). SDR only: 10-bit
+ * buffers carry no mark. The saved words live in MOTION's snapshot buffer, which nothing reads while FSR3 runs. */
+layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1
+layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // (not used)
+layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys; // (not used)
+layout(std430, set = 0, binding = 4) buffer Save { uint w[]; } save;
+layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[16]; } tags; // (not used)
+layout(set = 0, binding = 6, rgba8) uniform image2D outImg;
+bool ui_mark(sampler2D s, ivec2 q, ivec2 hi) { return texelFetch(s, clamp(q, ivec2(0), hi), 0).a >= 0.86; }
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 osz = imageSize(outImg);
+    if (p.x >= osz.x || p.y >= osz.y)
+        return;
+    const uint g = pc.half_ & 1u;
+    const uint idx = g * uint(osz.x * osz.y) + uint(p.y * osz.x + p.x);
+    if (pc.half_ < 2u)
+    {
+        const ivec2 hi = osz - 1;
+        bool ui = false;
+        for (int j = 0; j < 5 && !ui; ++j)
+        {
+            const ivec2 q = p + (j == 0 ? ivec2(0) : ivec2(j == 1 ? 2 : j == 2 ? -2 : 0, j == 3 ? 2 : j == 4 ? -2 : 0));
+            ui = ui_mark(frameA, q, hi) || ui_mark(frameB, q, hi);
+        }
+        /* a saved UI pixel never packs to 0 (its alpha byte is forced to 255); 0 = not UI */
+        save.w[idx] = ui ? packUnorm4x8(vec4(imageLoad(outImg, p).rgb, 1.0)) : 0u;
+        return;
+    }
+    const uint v = save.w[idx];
+    if (v != 0u)
+        imageStore(outImg, p, vec4(unpackUnorm4x8(v).rgb, imageLoad(outImg, p).a));
+}
 #endif
