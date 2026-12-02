@@ -156,6 +156,117 @@ static void gp_list_presets(void) {
             n > GP_PRESET_MAX ? " (the first 10 by name)" : "");
 }
 
+/* Internal render-resolution profiles (GPL-3.0; sites & mod-4 rule from HSgod/ps5-fpsunlocker-gta6 and
+ * Lilpez/LPZ-Framegen). Keeps 4K (3840x2160) display buffers and scales <= 67% (no heap expansion needed):
+ *   0 QUALITY  (stock): 67% (2560x1440) - eboot untouched
+ *   1 BALANCED:         60% (2304x1296, 0.60f)
+ *   2 FAST:             55% (2112x1188, 0.55f)
+ *   3 PERF:             52% (1984x1116, 31/60 + a hair: 0x3f044674) - not 50 % / 1080p: there the game puts its
+ *                       1080p HUD target on the motion vectors' memory (2026-12-02 captures: 23-25 % garbage with the
+ *                       HUD up, 0 % without it; 1116p: 0 %), and frame generation drops to the real frames
+ * Patches both TAA2U::Update (0x62eadc0, 18 B, base PS5 / fallback) and PSSR::GetRenderDimensions
+ * (0x62e6bc5, 11 B, PS5 Pro when PSSR stays on), only when the site holds original bytes or an earlier scale patch. */
+#define GP_TAA2U_RES_RVA 0x62eadc0u
+#define GP_PSSR_RES_RVA 0x62e6bc5u
+static const uint8_t GP_TAA2U_ORIG[18] = {0xc4, 0xe2, 0x79, 0x18, 0x05, 0x23, 0x0c, 0x99, 0x03,
+                                          0xc5, 0xf8, 0x13, 0x87, 0x90, 0x00, 0x00, 0x00, 0xc3};
+static const uint8_t GP_TAA2U_TAIL[13] = {0x89, 0x87, 0x90, 0x00, 0x00, 0x00, 0x89, 0x87, 0x94, 0x00, 0x00, 0x00, 0xc3};
+static const uint8_t GP_PSSR_RES_ORIG[11] = {0x41, 0x81, 0xf8, 0x70, 0x08, 0x00, 0x00, 0x75, 0x1a, 0x81, 0xf9};
+static const uint8_t GP_PSSR_RES_TAIL[6] = {0xc5, 0xf9, 0x6e, 0xc0, 0xeb, 0x37};
+struct gp_res_profile {
+    const char *id, *name;
+    uint32_t scale_bits; /* IEEE-754 float32 bits */
+    uint32_t w, h;
+};
+static const struct gp_res_profile GP_RES_PROFILES[4] = {
+    {"quality", "Quality (67%, 2560x1440)", 0u, 2560u, 1440u},
+    {"balanced", "Balanced (60%, 2304x1296)", 0x3f19999au /* 0.60f */, 2304u, 1296u},
+    {"fast", "Fast (55%, 2112x1188)", 0x3f0ccccdu /* 0.55f */, 2112u, 1188u},
+    {"perf", "Perf (52%, 1984x1116)", 0x3f044674u /* (31 + 0.002) / 60 */, 1984u, 1116u},
+};
+/* a test size: /data/ps5-fg-profile-s<NN> (NN 27..40) renders at NN/60 of 4K - the steps that keep both sides a
+ * multiple of 4 (31: 1984x1116, 32: 2048x1152). Returned as GP_RES_CUSTOM + NN; checked before the menu's rows. */
+#define GP_RES_CUSTOM 100
+static int gp_res_profile_want(void) {
+    struct stat st;
+    for (int nn = 27; nn <= 40; nn++) {
+        char p[48];
+        snprintf(p, sizeof(p), "/data/ps5-fg-profile-s%d", nn);
+        if (stat(p, &st) == 0)
+            return GP_RES_CUSTOM + nn;
+    }
+    if (stat("/data/ps5-fg-profile-perf", &st) == 0)
+        return 3;
+    if (stat("/data/ps5-fg-profile-fast", &st) == 0)
+        return 2;
+    if (stat("/data/ps5-fg-profile-balanced", &st) == 0)
+        return 1;
+    return 0;
+}
+static int gp_apply_res_site(pid_t pid, uintptr_t base, uint32_t rva, const uint8_t *orig, const uint8_t *tail,
+                             size_t len, uint32_t scale_bits, const char *label) {
+    uint8_t cur[18], patch[18], rb[18];
+    patch[0] = 0xb8;
+    patch[1] = (uint8_t)(scale_bits & 0xffu);
+    patch[2] = (uint8_t)((scale_bits >> 8) & 0xffu);
+    patch[3] = (uint8_t)((scale_bits >> 16) & 0xffu);
+    patch[4] = (uint8_t)((scale_bits >> 24) & 0xffu);
+    memcpy(patch + 5, tail, len - 5);
+    if (rd(pid, base + rva, cur, len) != 0) {
+        out("game patches: profile %s (%#x): unreadable\n", label, rva);
+        return 0;
+    }
+    if (memcmp(cur, patch, len) == 0) {
+        out("game patches: profile %s (%#x): already in place\n", label, rva);
+        return 0;
+    }
+    const int is_orig = memcmp(cur, orig, len) == 0;
+    const int is_scaled = cur[0] == 0xb8 && memcmp(cur + 5, tail, len - 5) == 0;
+    if (!is_orig && !is_scaled) {
+        out("game patches: profile %s (%#x): SKIPPED (bytes differ: %02x %02x %02x %02x)\n", label, rva, cur[0],
+            cur[1], cur[2], cur[3]);
+        return 0;
+    }
+    if (wr(pid, base + rva, patch, len) != 0 || rd(pid, base + rva, rb, len) != 0 || memcmp(rb, patch, len) != 0) {
+        out("game patches: profile %s (%#x): FAILED to write\n", label, rva);
+        return 0;
+    }
+    out("game patches: profile %s (%#x): applied\n", label, rva);
+    return 1;
+}
+static void gp_apply_res_profile(pid_t pid, uintptr_t base, int prof, int *applied, char *done, size_t done_sz) {
+    struct gp_res_profile custom;
+    char custom_id[16], custom_name[48];
+    const struct gp_res_profile *p;
+    if (prof > GP_RES_CUSTOM) {
+        const int nn = prof - GP_RES_CUSTOM;
+        const float s = ((float)nn + 0.002f) / 60.0f; /* a hair above n/60: 31/60 in float is 0.51666665, x3840 = 1983.9999 */
+        custom.w = 64u * (uint32_t)nn, custom.h = 36u * (uint32_t)nn;
+        memcpy(&custom.scale_bits, &s, 4);
+        snprintf(custom_id, sizeof(custom_id), "s%d", nn);
+        snprintf(custom_name, sizeof(custom_name), "Test (%d/60, %ux%u)", nn, custom.w, custom.h);
+        custom.id = custom_id, custom.name = custom_name;
+        p = &custom;
+    } else if (prof <= 0 || prof >= 4) {
+        return;
+    } else {
+        p = &GP_RES_PROFILES[prof];
+    }
+    out("game patches: render profile %s\n", p->name);
+    int ok = 0;
+    ok += gp_apply_res_site(pid, base, GP_TAA2U_RES_RVA, GP_TAA2U_ORIG, GP_TAA2U_TAIL, sizeof(GP_TAA2U_ORIG),
+                            p->scale_bits, "TAA2U");
+    ok += gp_apply_res_site(pid, base, GP_PSSR_RES_RVA, GP_PSSR_RES_ORIG, GP_PSSR_RES_TAIL, sizeof(GP_PSSR_RES_ORIG),
+                            p->scale_bits, "PSSR");
+    if (ok > 0) {
+        (*applied)++;
+        char tag[32];
+        snprintf(tag, sizeof(tag), "profile-%s", p->id);
+        if (strlen(done) + strlen(tag) + 3 < done_sz)
+            snprintf(done + strlen(done), done_sz - strlen(done), "%s%s", done[0] ? ", " : "", tag);
+    }
+}
+
 #include "user_patches.inc" /* the players' own XML patches */
 
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
@@ -251,13 +362,16 @@ int one_patch_game(int pid) {
     }
     said = 1;
     const int restore = pssr == GP_PSSR_RESTORE;
-    if (!n && !restore && !up_want) {
+    const int res_prof = gp_res_profile_want();
+    if (!n && !restore && !res_prof && !up_want) {
         out("game patches: none switched on\n");
         up_write_list();
         return 1;
     }
     uint8_t cur[64];
     if (rd((pid_t)pid, base + GP_PSSR_STUB, cur, 16) != 0) /* readable yet? (the code; the patches' sites are in it) */
+        return 0;
+    if (res_prof && rd((pid_t)pid, base + GP_TAA2U_RES_RVA, cur, sizeof(GP_TAA2U_ORIG)) != 0)
         return 0;
     for (int i = 0; i < GP_COUNT; i++)
         if (want[i] && rd((pid_t)pid, base + GP_PATCHES[i].lines[0].addr - GP_BASE, cur, GP_PATCHES[i].lines[0].len) != 0)
@@ -303,6 +417,8 @@ int one_patch_game(int pid) {
     }
     if (restore)
         gp_pssr_restore((pid_t)pid, base);
+    if (res_prof)
+        gp_apply_res_profile((pid_t)pid, base, res_prof, &applied, done, sizeof(done));
     up_apply((pid_t)pid, base, want);
     if (stopped)
         for (int i = 0; i < 10; i++) {

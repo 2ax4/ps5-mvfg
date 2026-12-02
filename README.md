@@ -7,13 +7,17 @@ Scaling's frame generation. Research code.
 The 120 builds use the motion-vector generator by default, in SDR and HDR (before v0.5 SDR started on Lossless
 Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generator** row switches live between
 `MOTION`, `LSFG` (`/data/ps5-fg-lsfg`), `FSR3` (`/data/ps5-fg-fsr3`, AMD FidelityFX FSR 3.1 Optical Flow + Frame
-Interpolation — see `docs/fsr3.md`) and `HYBRID` (`/data/ps5-fg-fsr3` + `/data/ps5-fg-hybrid`: FSR3's generated frame
+Interpolation, ported to this game by [@arctco](https://github.com/arctco) — see `docs/fsr3.md`) and `HYBRID` (`/data/ps5-fg-fsr3` + `/data/ps5-fg-hybrid`: FSR3's generated frame
 with LSFG's HUD and menu pixels kept over it; SDR only, in HDR it runs as FSR3).
 
 **Character guard** (MOTION and LSFG, SDR; on unless `/data/ps5-fg-noguard`): after generation, the player is taken
 from the real frame inside their outline - the depth where the player stands, an upright near shape, the same motion,
 far background close by - shifted by their own motion, so no ghost trails around them. The method is LPZ Framegen's
 Guard (Lilpez, GPL-3.0), written here as pass 8 of `native/m3b3/mvfg.comp`.
+
+**Sharpness and Color & contrast** (every generator, SDR and HDR, live): AMD FidelityFX RCAS on the real and generated
+frames, with vibrance and highlight-safe contrast in the same pass, skipping the HUD elements so they are not
+over-sharpened (`native/m3b3/post_rcas.comp`). By [@arctco](https://github.com/arctco), with FSR3 (#128).
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
@@ -135,7 +139,8 @@ each showing only the rows that apply now:
   120 Hz output in one row; the frame rate applies at the next launch), Generator, Sharpness (RCAS), Color & contrast.
 - **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
   Character guard, LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
-- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML patches.
+- **Game patches:** Render resolution (`QUALITY 1440P` stock / `BALANCED 1296P` / `FAST 1188P` / `PERF 1116P`, next
+  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
 Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Four are built in
@@ -169,8 +174,9 @@ duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NO
 game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
 
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
-UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), motion blur, the game's FPS counter, skip intro logos (ZiZc3's
-patch), GPU memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
+UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the render resolution (`/data/ps5-fg-profile-balanced|fast|perf`:
+60 / 55 / 50 % of 4K instead of the game's 67 %, the display buffers stay 4K; sites from HSgod's fps unlocker and
+LPZ Framegen, GPL-3.0), motion blur, the game's FPS counter, skip intro logos (ZiZc3's patch), GPU memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
 (Eizovoid's patch: no hang / CE-108255-1 closing after a save; on by default since v0.7, `/data/ps5-fg-patch-closefix-off`
 turns it off). The payload applies
 the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
@@ -241,7 +247,8 @@ This project is built on its contributors' work. Thank you:
   motion-blur-off patch as applied there, the launch-time GPU-memory cut approach and its base PS5 13.60 results, the
   Guard method behind the character guard, and ideas this project adopted (launcher, crash fallback, in-game menu).
 - **[@arctco](https://github.com/arctco)**: AMD FidelityFX FSR 3.1 frame generation with HUD protection for this game,
-  and the HUD-safe RCAS sharpening and colour / contrast pass (#128).
+  and the HUD-safe RCAS sharpening and colour / contrast pass (#128); the render resolution row, FSR3 / MOTION at a
+  lower render resolution, and the HDR HUD and weapon-wheel fixes.
 - **[@unsuns06](https://github.com/unsuns06)**: base PS5 on 5.50 and the vblank fit by vblank count (#100).
 - **[@iliyanpetevpetrov](https://github.com/iliyanpetevpetrov)**: firmware 13.40 and waiting for the hook's result (#130).
 - **[@emoose](https://github.com/emoose)**: payloads that name themselves, so a newer copy replaces an older one (#110).

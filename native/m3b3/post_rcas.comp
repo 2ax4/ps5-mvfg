@@ -95,7 +95,7 @@ bool element_up(uint e, bool fresh)
 {
     uint v = tags.tag[4u + e];
     uint nv = v & 0xffffu, nh = v >> 16;
-    bool votes = (e == 1u) ? (nv >= 4u && nh >= 1u) : (nv >= 6u && nh >= 3u);
+    bool votes = (e == 1u) ? (nv >= 4u && nh >= 1u) : (e == 3u) ? (nv >= 40u && nh >= 16u) : (nv >= 6u && nh >= 3u);
     return fresh && (votes || ((tags.tag[15] >> (6u * e)) & 63u) != 0u);
 }
 

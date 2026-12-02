@@ -747,6 +747,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
         ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
         ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
+        uint32_t mv_rw = 2560u, mv_rh = 1440u;
+        mv_render_dims(words, &mv_rw, &mv_rh);
 
         const bool first = (g_fsr3_last_seq != seq - 1ull) || (count < 1ull);
         g_fsr3_last_seq = seq;
@@ -786,8 +788,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         if (first)
         {
             pc.dir = gens;
-            pc.w = FSR3_MW;
-            pc.h = FSR3_MH;
+            pc.w = mv_rw;
+            pc.h = mv_rh;
             fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !run_of);
             if (run_of)
             {
@@ -813,8 +815,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         {
             const bool prime_luma = !stale && run_of;
             pc.dir = gens;
-            pc.w = FSR3_MW;
-            pc.h = FSR3_MH;
+            pc.w = mv_rw;
+            pc.h = mv_rh;
             fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !prime_luma);
             if (prime_luma)
             {
@@ -849,14 +851,15 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         fpc.t0 = t0;
         fpc.t1 = t1;
         fpc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (sw_hdr ? 2u : 0u) |
-                       (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
+                       (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
+                       (g_fg_hdr ? 32u : 0u);
         const bool has_hud = (fpc.hud_mask & 1u) != 0u;
         const uint32_t of_gx = (g_fsr3_fw[0] + 7u) / 8u, of_gy = (g_fsr3_fh[0] + 7u) / 8u;
 
         /* Group 1: MV snapshot+clear (720p) + OF luma L0 (270p) + OF keys clear (60x34) + HUD Pass 7 half_ 0 */
         pc.dir = gens;
-        pc.w = FSR3_MW;
-        pc.h = FSR3_MH;
+        pc.w = mv_rw;
+        pc.h = mv_rh;
         fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !run_of && !has_hud);
         if (run_of)
         {

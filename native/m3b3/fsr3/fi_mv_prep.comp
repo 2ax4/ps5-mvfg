@@ -9,8 +9,7 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 const uint MW = 1280u, MH = 720u, MN = MW * MH;
-const uint RW = 2560u, RH = 1440u;
-const float S_4K = 1.5;
+const uint RW_MAX = 2560u, RH_MAX = 1440u;
 const float NEAR = 0.05;
 const float MAX_EZ = 17.0;
 const uint STALE = 0x80000000u;
@@ -23,13 +22,13 @@ layout(push_constant) uniform PC
     uint num_levels;
     uint dir;        // gens (1 or 2)
     float t;
-    uint w;          // 1280
-    uint h;          // 720
+    uint w;          // active render width  (640..2560; 0 -> 2560)
+    uint h;          // active render height (360..1440; 0 -> 1440)
     uint seq;        // frame sequence j (snapshots j+1)
 } pc;
 
-layout(set = 0, binding = 0) uniform texture2D motion_tex; // 2560x1440 R16G16_SFLOAT
-layout(set = 0, binding = 1) uniform texture2D depth_tex;  // 2560x1440 R32_SFLOAT (reversed-Z)
+layout(set = 0, binding = 0) uniform texture2D motion_tex; // rw x rh R16G16_SFLOAT
+layout(set = 0, binding = 1) uniform texture2D depth_tex;  // rw x rh R32_SFLOAT (reversed-Z)
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dmOut;  // 1280x720 g_fsr3_dm[(seq+1)%3]
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl1a;  // 1280x720 g_fg_lvl[0][1]
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl1b;  // 1280x720 g_fg_lvl[1][1]
@@ -48,19 +47,49 @@ void main()
     if (o.x >= MW || o.y >= MH)
         return;
 
-    ivec2 b = ivec2(o * 2u);
+    uint rw = (pc.w >= 640u && pc.w <= RW_MAX) ? pc.w : RW_MAX;
+    uint rh = (pc.h >= 360u && pc.h <= RH_MAX) ? pc.h : RH_MAX;
+    vec2 s4k = vec2(3840.0 / float(rw), 2160.0 / float(rh));
+
+    uint x0 = (o.x * rw) / MW;
+    uint x1 = min(max(x0 + 1u, ((o.x + 1u) * rw) / MW), rw);
+    uint y0 = (o.y * rh) / MH;
+    uint y1 = min(max(y0 + 1u, ((o.y + 1u) * rh) / MH), rh);
+    uint xhi = x1 - 1u;
+    uint yhi = y1 - 1u;
+
     float bestNear = -1.0;
     float worstNear = 1e9;
     vec2 bestMv = vec2(0.0);
+    bool cellBad = false;
 
-    for (int dy = 0; dy < 2; ++dy)
+    for (uint dy = 0u; dy < 2u; ++dy)
     {
-        for (int dx = 0; dx < 2; ++dx)
+        uint qy = min(y0 + dy, yhi);
+        for (uint dx = 0u; dx < 2u; ++dx)
         {
-            ivec2 q = b + ivec2(dx, dy);
+            uint qx = min(x0 + dx, xhi);
+            ivec2 q = ivec2(qx, qy);
             float d = texelFetch(depth_tex, q, 0).x;
+            if (isnan(d) || isinf(d) || d < 0.0 || d > 1.0)
+            {
+                cellBad = true;
+                d = 0.0;
+            }
             float n = depth_to_nearness(d);
             vec2 mv = texelFetch(motion_tex, q, 0).xy;
+            /* 2026-12-02 captures: the game writes exactly (-10000, -10000) where nothing moves on its own (the
+             * letterbox bars of its cinematic cameras), and the road under a fast motorbike legitimately moves
+             * 400-700 render px a frame. Neither is an overwritten texture: only NaN / Inf or more than 4000 px
+             * (twice the render width) are - the HUD over motion_tex at 1080p gave 25k-51k such samples a frame,
+             * real frames 0. Large real motion stays; fi_resolve shows the nearer frame past 600 px. */
+            if (mv.x == -10000.0 && mv.y == -10000.0)
+                mv = vec2(0.0);
+            else if (any(isnan(mv)) || any(isinf(mv)) || dot(mv, mv) > 16000000.0)
+            {
+                cellBad = true;
+                mv = vec2(0.0);
+            }
             if (n > bestNear)
             {
                 bestNear = n;
@@ -70,7 +99,21 @@ void main()
         }
     }
 
-    imageStore(dmOut, ivec2(o), vec4(bestMv * S_4K, bestNear, worstNear));
+    vec2 mv4k = bestMv * s4k;
+    if (any(isnan(mv4k)) || any(isinf(mv4k)))
+    {
+        cellBad = true;
+        mv4k = vec2(0.0);
+    }
+    imageStore(dmOut, ivec2(o), vec4(mv4k, bestNear, worstNear));
+
+    uint nextSeq = pc.seq + 1u;
+    uint nextSlot = nextSeq % 3u;
+    if (cellBad && ((o.x & 3u) == 0u) && ((o.y & 3u) == 0u))
+    {
+        if (tags.tag[9u + nextSlot] < 1024u)
+            atomicAdd(tags.tag[9u + nextSlot], 1u);
+    }
 
     if ((pc.flags & 512u) != 0u)
     {
@@ -86,11 +129,11 @@ void main()
 
     if (o.x == 0u && o.y == 0u)
     {
-        uint nextSeq = pc.seq + 1u;
-        uint slot = nextSeq % 3u;
+        uint clearSlot = (pc.seq + 2u) % 3u;
         uint mark = 0u;
         if ((pc.flags & 8u) != 0u)
             mark = ((pc.flags & 1024u) != 0u) ? CUT : STALE;
-        tags.tag[12u + slot] = nextSeq | mark;
+        tags.tag[12u + nextSlot] = nextSeq | mark;
+        tags.tag[9u + clearSlot] = 0u;
     }
 }

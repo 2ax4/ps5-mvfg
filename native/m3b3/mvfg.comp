@@ -52,12 +52,38 @@ void main()
     const uvec2 o = gl_GlobalInvocationID.xy;
     if (o.x >= RW || o.y >= RH)
         return;
-    const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
-    const float d = texelFetch(depth_tex, ivec2(o), 0).x;
+    uint rw = pc.half_ & 0xffffu;
+    uint rh = pc.half_ >> 16;
+    if (rw < 640u || rw > RW)
+        rw = RW;
+    if (rh < 360u || rh > RH)
+        rh = RH;
+    const ivec2 q = ivec2((o.x * rw) / RW, (o.y * rh) / RH);
+    vec2 mvRaw = texelFetch(motion_tex, q, 0).xy;
+    /* the game's "nothing moves here" (-10000, -10000) (cinematic letterbox bars) and fast real motion (a motorbike's
+     * road, 400-700 px) are not an overwritten texture: only NaN / Inf or > 4000 px are (fi_mv_prep.comp, 2026-12-02) */
+    if (mvRaw.x == -10000.0 && mvRaw.y == -10000.0)
+        mvRaw = vec2(0.0);
+    bool cellBad = any(isnan(mvRaw)) || any(isinf(mvRaw)) || dot(mvRaw, mvRaw) > 16000000.0;
+    vec2 mv = cellBad ? vec2(0.0) : (mvRaw * vec2(float(RW) / float(rw), float(RH) / float(rh)));
+    float d = texelFetch(depth_tex, q, 0).x;
+    if (isnan(d) || isinf(d) || d < 0.0 || d > 1.0)
+    {
+        cellBad = true;
+        d = 0.0;
+    }
     const uint slot = slot_of(pc.seq + 1u);
+    if (cellBad && ((o.x & 7u) == 0u) && ((o.y & 7u) == 0u))
+    {
+        if (tags.tag[9u + slot] < 1024u)
+            atomicAdd(tags.tag[9u + slot], 1u);
+    }
     snap.px[slot * RN + o.y * RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
     if (o.x == 0u && o.y == 0u)
+    {
         tags.tag[slot] = (pc.seq + 1u) | ((pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u));
+        tags.tag[9u + slot_of(pc.seq + 2u)] = 0u;
+    }
 }
 #elif PASS == 1 // ---------------- prep: dilate frame j's motion by nearest depth; clear keys + level 0 ----------------
 layout(std430, set = 0, binding = 0) readonly buffer Snap { uvec2 px[]; } snap;
@@ -324,12 +350,23 @@ vec4 bytes(vec3 c, float a)
  * grey test was for dark asphalt at night), so the scene just outside each point (11 pixels out) must be seen moving
  * too: rim still while the world around it moves = up; few rim votes = down; anything else (a still or plain scene)
  * keeps the last answer. */
+vec3 hud_rgb(sampler2D s, ivec2 q)
+{
+    const vec3 v = fetch(s, q).rgb;
+    if ((pc.hud_mask & 32u) == 0u)
+        return v;
+    /* ST.2084 PQ (0..255 where 203-nit SDR white = ~148) -> SDR-equivalent 0..255 so HDR HUD edges match SDR tests */
+    const vec3 p = pow(clamp(v * (1.0 / 255.0), vec3(0.0), vec3(1.0)), vec3(0.0126833135));
+    const vec3 lin = pow(max(p - vec3(0.8359375), vec3(0.0)) / max(vec3(18.8515625) - vec3(18.6875) * p, vec3(1e-6)),
+                         vec3(6.2773946));
+    return pow(clamp(lin * (10000.0 / 203.0), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)) * 255.0;
+}
 bool rim_px(ivec2 q, ivec2 in_)
 {
-    const vec3 a = fetch(frameA, q).rgb, b = fetch(frameB, q).rgb;
+    const vec3 a = hud_rgb(frameA, q), b = hud_rgb(frameB, q);
     const vec3 d = abs(a - b);
     const float lo = min(b.r, min(b.g, b.b)), hi = max(b.r, max(b.g, b.b));
-    const vec3 i = fetch(frameB, in_).rgb;
+    const vec3 i = hud_rgb(frameB, in_);
     return max(d.r, max(d.g, d.b)) < 6.0 && lo > 80.0 && hi - lo < 12.0 &&
            (b.r + b.g + b.b) - (i.r + i.g + i.b) >= 12.0;
 }
@@ -339,14 +376,14 @@ bool rim_px(ivec2 q, ivec2 in_)
  * and 4 in, in A and in B (offline: 22..26 of 26 points with the minimap up, 0..3 with it off or 40 px off the rim). */
 bool step_in(sampler2D s, ivec2 q, ivec2 o)
 {
-    const vec3 r = fetch(s, q).rgb;
-    const vec3 a = abs(r - fetch(s, q - o).rgb), b = abs(r - fetch(s, q + o).rgb);
+    const vec3 r = hud_rgb(s, q);
+    const vec3 a = abs(r - hud_rgb(s, q - o)), b = abs(r - hud_rgb(s, q + o));
     return a.r + a.g + a.b >= 18.0 && b.r + b.g + b.b >= 18.0;
 }
 bool rim_step(ivec2 q, ivec2 o) { return step_in(frameA, q, o) && step_in(frameB, q, o); }
 bool moving_px(ivec2 q)
 {
-    const vec3 d = abs(fetch(frameA, q).rgb - fetch(frameB, q).rgb);
+    const vec3 d = abs(hud_rgb(frameA, q) - hud_rgb(frameB, q));
     return max(d.r, max(d.g, d.b)) >= 6.0;
 }
 /* on the minimap panel's rounded rectangle, grown by `grow` pixels */
@@ -370,11 +407,11 @@ bool compass_in(sampler2D s)
         float dark = 1e9;
         for (int i = 15; i <= 20; ++i)
         {
-            const vec3 v = fetch(s, ivec2(1920, 70) + DIRS[d] * i).rgb;
+            const vec3 v = hud_rgb(s, ivec2(1920, 70) + DIRS[d] * i);
             dark = min(dark, max(v.r, max(v.g, v.b)));
         }
         rmax = max(rmax, dark);
-        const vec3 f = fetch(s, FILL[d]).rgb;
+        const vec3 f = hud_rgb(s, FILL[d]);
         flo = min(flo, min(f.r, min(f.g, f.b)));
         fhi = max(fhi, max(f.r, max(f.g, f.b)));
     }
@@ -405,14 +442,24 @@ const uint HUD_ELEMENTS = 5u;
 /* pass 7 half_ 1's work groups: the same number as mvfg.inc's FG_HUD_GROUPS (its dispatch) */
 const uint FG_HUD_GROUPS = 128u;
 /* votes needed per element (pass 7, tags.tag[4 + e]: horizontal-neighbour still edges in the low 16 bits, vertical
- * ones in the high 16 - one slot per element, so five fit in tags 4..8). The
- * status bars are a thin horizontal health bar in this game: only 4..11 / 1..2 votes with it up (offline, four pairs,
- * 0 / 0 without), so their own lower threshold. */
-bool votes_up(uint e, uint nv, uint nh) { return e == 1u ? (nv >= 4u && nh >= 1u) : (nv >= 6u && nh >= 3u); }
+ * ones in the high 16 - one slot per element, so five fit in tags 4..8).
+ *   e = 1 (status bars): thin horizontal bar -> 4 / 1
+ *   e = 3 (phone box):   3,510 grid points (10x money box), real phone scores 165..205 -> 40 / 16 (prevents SDR square)
+ *   e = 0, 2, 4:         6 / 3 */
+bool votes_up(uint e, uint nv, uint nh)
+{
+    if (e == 1u)
+        return nv >= 4u && nh >= 1u;
+    if (e == 3u)
+        return nv >= 40u && nh >= 16u;
+    return nv >= 6u && nh >= 3u;
+}
 /* the elements stay up for HUD_HOLD blocks after their last vote (tags.tag[15], six bits each, kept by pass 7
  * half_ 0): a damage flash or a pulsing bar changes every pixel for a few frames and no still edge votes - the bars
- * were warped with the world then (capture 17532..17534) */
+ * were warped with the world then (capture 17532..17534). Phone gets a shorter hold (12 blocks) so a stray pan
+ * cannot hold a giant frosted box for 2 seconds. */
 const uint HUD_HOLD = 60u;
+const uint HUD_HOLD_PHONE = 12u;
 bool element_up(uint e, bool fresh)
 {
     const uint v = tags.tag[4u + e];
@@ -466,7 +513,7 @@ void main()
             {
                 const uint j = i - base;
                 const int x = b.x + 4 + 12 * int(j % nx), y = b.y + 4 + 10 * int(j / nx);
-                const vec3 a0 = fetch(frameA, ivec2(x, y)).rgb, b0 = fetch(frameB, ivec2(x, y)).rgb;
+                const vec3 a0 = hud_rgb(frameA, ivec2(x, y)), b0 = hud_rgb(frameB, ivec2(x, y));
                 vec3 d = abs(a0 - b0);
                 /* 2026-12-01: or the same edge under a screen-wide tint (a damage flash moves every pixel's value
                  * but not the edge between two of them): the point within 40, the edge's step within 10 */
@@ -477,7 +524,7 @@ void main()
                 for (int k = 0; k < 2; ++k)
                 {
                     const ivec2 q = ivec2(x, y) + (k == 0 ? ivec2(4, 0) : ivec2(0, 4));
-                    const vec3 a1 = fetch(frameA, q).rgb, b1 = fetch(frameB, q).rgb;
+                    const vec3 a1 = hud_rgb(frameA, q), b1 = hud_rgb(frameB, q);
                     d = abs(a1 - b1);
                     const vec3 c = abs(b0 - b1), s = abs((a0 - a1) - (b0 - b1));
                     const bool still = d0 < 8.0 && max(d.r, max(d.g, d.b)) < 8.0;
@@ -499,18 +546,31 @@ void main()
     }
     if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u)
         return;
-    /* 2026-12-01: the hold counters (tags.tag[15], a byte per element) from the last block's votes, before they go */
+    /* 2026-12-01: the hold counters (tags.tag[15], 6 bits per element) from the last block's votes, before they go.
+     * Gate latching on actual center-screen motion so standing still over textured scenery never latches empty boxes
+     * (especially the large bottom-right BOX_PHONE) into a 2-second frozen square once the player starts panning. */
     {
+        uint moved = 0u;
+        for (int gy = 0; gy < 4; ++gy)
+            for (int gx = 0; gx < 6; ++gx)
+            {
+                const ivec2 sp = ivec2(768 + gx * 460, 540 + gy * 360);
+                const vec3 sd = abs(hud_rgb(frameA, sp) - hud_rgb(frameB, sp));
+                if (max(sd.r, max(sd.g, sd.b)) >= 6.0)
+                    moved++;
+            }
+        const bool sceneMoving = moved >= 4u;
         uint hold = 0u;
         for (uint e = 0u; e < HUD_ELEMENTS; ++e)
         {
             const uint c = (tags.tag[15] >> (6u * e)) & 63u, v = tags.tag[4u + e];
-            const uint n = votes_up(e, v & 0xffffu, v >> 16) ? HUD_HOLD : (c > 0u ? c - 1u : 0u);
+            const uint hmax = (e == 3u) ? HUD_HOLD_PHONE : HUD_HOLD;
+            const uint n = (sceneMoving && votes_up(e, v & 0xffffu, v >> 16)) ? hmax : (c > 0u ? c - 1u : 0u);
             hold |= n << (6u * e);
         }
         tags.tag[15] = hold;
     }
-    for (int i = 4; i < 12; ++i) /* 4..8 the packed votes; 9..11 cleared too (the old layout's) */
+    for (int i = 4; i < 9; ++i) /* 4..8 the packed votes; 9..11 hold 3-slot MV-corruption counters */
         tags.tag[i] = 0u;
     /* the boxes always on (bit 4, the default): no minimap / compass check - both count as up */
     if ((pc.hud_mask & 16u) != 0u)
@@ -573,7 +633,7 @@ void main()
      * motion is the last world frame's and would drag the menu's text along it. A or B without world motion (in the
      * menu, entering it, leaving it): the nearer real frame, like the HUD rectangles. */
     if (tags.tag[slot_of(pc.seq)] == (pc.seq | STALE) || tags.tag[slot_of(pc.seq - 1u)] == ((pc.seq - 1u) | STALE) ||
-        tags.tag[slot_of(pc.seq)] == (pc.seq | CUT))
+        tags.tag[slot_of(pc.seq)] == (pc.seq | CUT) || tags.tag[9u + slot_of(pc.seq)] >= 64u)
     {
         imageStore(outImg, p, pc.t < 0.5 ? texelFetch(frameA, p, 0) : texelFetch(frameB, p, 0));
         return;

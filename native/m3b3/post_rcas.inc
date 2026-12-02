@@ -2,12 +2,14 @@
  * Included by loop_label_inline.inc after lsfg_hdr.inc (when G6_MVFG=1).
  *
  * Works across all three generators (MOTION / mvfg, FSR3, LSFG) in both 8-bit SDR and 10-bit PQ HDR:
+ *   - Generated frames: OutputView(g, target) -> g_post_real[target] (reused as scratch before real frame)
+ *     -> OutputView(g, target) via PASS 1 raw copy.
  *   - Real frame: FrameView(ring_idx) -> g_post_real[target] (64KB_R_X tiled, CPU-mapped), leaving the 3-frame
  *     input ring untouched so next frame's FG/OF never sees sharpened edges.
- *   - Generated frames: OutputView(g, target) -> g_post_tmp (GPU-only) -> OutputView(g, target) via PASS 1 raw copy.
  *   - Uses 0 ps5vk raw-view slots: temporarily clears lsfg_hdr's format-50 overrides while recording post dispatches
  *     and restores them right after, so post_rcas.comp always reads/writes exact raw 32-bit pixels (SDR or 2:10:10:10).
- *   - Allocates ~96 MiB total (2 x 32 MiB CPU-mapped tiled + 1 x 32 MiB GPU-only); degrades cleanly to disabled on OOM.
+ *   - Allocates ~64 MiB total (2 x 32 MiB CPU-mapped tiled, reusing g_post_real[target] as generated-frame scratch);
+ *     degrades cleanly to disabled on OOM.
  *
  * Live switches (also exposed in menu.inc):
  *   /data/ps5-fg-rcas-low | -med | -high        (default: OFF)
@@ -52,10 +54,6 @@ static VkImage g_post_real_img[2] = {};
 static VmaAllocation g_post_real_alloc[2] = {};
 static VkImageView g_post_real_view[2] = {};
 static void *g_post_real_mapped[2] = {};
-
-static VkImage g_post_tmp_img = VK_NULL_HANDLE;
-static VmaAllocation g_post_tmp_alloc = VK_NULL_HANDLE;
-static VkImageView g_post_tmp_view = VK_NULL_HANDLE;
 
 static VkBuffer g_post_dummy_tags = VK_NULL_HANDLE;
 static VmaAllocation g_post_dummy_tags_alloc = VK_NULL_HANDLE;
@@ -188,13 +186,6 @@ static void post_cleanup_resources(VkDevice device, VmaAllocator allocator)
         g_post_real_alloc[t] = VK_NULL_HANDLE;
         g_post_real_mapped[t] = nullptr;
     }
-    if (g_post_tmp_view)
-        vkDestroyImageView(device, g_post_tmp_view, nullptr);
-    if (g_post_tmp_img)
-        vmaDestroyImage(allocator, g_post_tmp_img, g_post_tmp_alloc);
-    g_post_tmp_view = VK_NULL_HANDLE;
-    g_post_tmp_img = VK_NULL_HANDLE;
-    g_post_tmp_alloc = VK_NULL_HANDLE;
     if (g_post_dummy_tags)
     {
         vmaDestroyBuffer(allocator, g_post_dummy_tags, g_post_dummy_tags_alloc);
@@ -230,9 +221,7 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
         post_create_image(device, allocator, true, &g_post_real_img[0], &g_post_real_alloc[0],
                           &g_post_real_view[0], &g_post_real_mapped[0]) &&
         post_create_image(device, allocator, true, &g_post_real_img[1], &g_post_real_alloc[1],
-                          &g_post_real_view[1], &g_post_real_mapped[1]) &&
-        post_create_image(device, allocator, false, &g_post_tmp_img, &g_post_tmp_alloc,
-                          &g_post_tmp_view, nullptr);
+                          &g_post_real_view[1], &g_post_real_mapped[1]);
     if (!ok_res)
     {
         post_cleanup_resources(device, allocator);
@@ -313,11 +302,11 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
             w.begin(g_post_set_gen[g][t]);
             w.image(SI, ov);
             w.buffer(tags_buf, 64u);
-            w.image(ST, g_post_tmp_view);
+            w.image(ST, g_post_real_view[t]);
             w.commit(device);
 
             w.begin(g_post_set_copy[g][t]);
-            w.image(SI, g_post_tmp_view);
+            w.image(SI, g_post_real_view[t]);
             w.image(ST, ov);
             w.commit(device);
         }
@@ -330,7 +319,7 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
     }
 
     g_post_ready = true;
-    flog(L, "post: FidelityFX RCAS + color READY (%llu ms; real_post %p / %p, ~96 MiB, 0 raw-view slots)\n",
+    flog(L, "post: FidelityFX RCAS + color READY (%llu ms; real_post %p / %p, ~64 MiB, 0 raw-view slots)\n",
          (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull), g_post_real_mapped[0], g_post_real_mapped[1]);
 }
 
@@ -423,15 +412,15 @@ static bool post_rcas_record(VkCommandBuffer cmd, uint64_t seq, int ring_idx, ui
     const uint32_t t = target & 1u;
     const uint32_t ng = gen_count > 2u ? 2u : gen_count;
 
-    /* 1. Real frame: FrameView(ring_idx) -> g_post_real[t] (input ring stays untouched for next frame's FG/OF) */
-    post_dispatch(cmd, POST_P_RCAS, g_post_set_real[ring_idx][t], pc);
-
-    /* 2. Generated frames: OutputView(g, t) -> g_post_tmp -> OutputView(g, t) */
+    /* 1. Generated frames first: OutputView(g, t) -> g_post_real[t] (scratch) -> OutputView(g, t) */
     for (uint32_t g = 0; g < ng; g++)
     {
         post_dispatch(cmd, POST_P_RCAS, g_post_set_gen[g][t], pc);
         post_dispatch(cmd, POST_P_COPY, g_post_set_copy[g][t], pc);
     }
+
+    /* 2. Real frame last: FrameView(ring_idx) -> g_post_real[t] (input ring stays untouched for next frame's FG/OF) */
+    post_dispatch(cmd, POST_P_RCAS, g_post_set_real[ring_idx][t], pc);
 
     if (save_inst)
         lh_install(save_inst, save_fmt);

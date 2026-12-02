@@ -142,6 +142,9 @@ static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
 static VkBuffer g_fg_snap = VK_NULL_HANDLE, g_fg_keys = VK_NULL_HANDLE, g_fg_tags = VK_NULL_HANDLE;
+static uint32_t *g_fg_tags_mapped = nullptr;
+static uint64_t g_fg_mv_corrupt_blocks = 0;
+static uint32_t g_fg_mv_corrupt_max = 0;
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 
 static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h)
@@ -309,6 +312,8 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     if (tags_mapped)
     {
         memset(tags_mapped, 0xff, 64); /* no frame has a snapshot yet */
+        g_fg_tags_mapped = (uint32_t *)tags_mapped;
+        g_fg_tags_mapped[9] = g_fg_tags_mapped[10] = g_fg_tags_mapped[11] = 0u;
         ps5vk_flush_cpu_cache(tags_mapped, 64);
     }
     VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -707,6 +712,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     }
     ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
+    uint32_t mv_rw = FG_RW, mv_rh = FG_RH;
+    mv_render_dims(words, &mv_rw, &mv_rh);
     if (gens < 1 || gens > 2)
         gens = 1;
     fg_push pc = {};
@@ -714,10 +721,12 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
-    /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
-     * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
-     * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
+    /* bit 1 = the display buffers are 10-bit (HDR) and need software 2:10:10:10 unpack;
+     * bit 2 = the money, status bars, vehicle popup, phone and notifications (mvfg.comp);
+     * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped;
+     * bit 5 = PQ HDR encoding (even when HW 2:10:10:10 clears bit 1): pass 7 remaps PQ -> SDR-equivalent 0..255 */
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) |
+                  (g_fg_hud_always ? 16u : 0u) | (g_fg_hdr ? 32u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
@@ -731,7 +740,9 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cuts_seen = cuts;
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    pc.half_ = (mv_rh << 16) | (mv_rw & 0xffffu); /* PASS 0: active render dimensions */
     fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
+    pc.half_ = 0u;
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
     g_fg_blocks++;

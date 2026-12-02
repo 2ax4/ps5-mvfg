@@ -112,7 +112,7 @@ static uint64_t g_cmd_ring_switches = 0;
  * it: a hitch, or "worker too far behind" and a pause). The housekeeping thread stats every switch seen so far every
  * 250 ms, writes the ones the menu set, and writes the counters file; the worker only reads the cache. A switch looked
  * up for the first time is stat'ed once, right there. */
-#define SW_MAX 64
+#define SW_MAX 96
 struct sw_ent
 {
     char path[64];
@@ -875,14 +875,15 @@ static void inline_counters_append(void)
     flog("/data/ps5-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
          "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu | "
-         "display %s, ours registered %s, format pauses %llu%s\n",
+         "mv_corrupt %llu (max %u) | display %s, ours registered %s, format pauses %llu%s\n",
          g_fg_on ? "ON" : "off (LSFG)", (int)g_fg_ready, (unsigned long long)g_fg_switches,
          (unsigned long long)g_fg_blocks, (unsigned long long)g_fg_gen_blocks, g_fg_stale_on ? "on" : "OFF",
          (unsigned long long)g_fg_stale_blocks, (unsigned long long)g_mv_calls,
          (unsigned long long)g_fg_call_hist[0], (unsigned long long)g_fg_call_hist[1],
          (unsigned long long)g_fg_call_hist[2], (unsigned long long)g_fg_call_hist[3], g_fg_cut_on ? "on" : "OFF",
          (unsigned long long)g_mv_cuts, (unsigned long long)g_mv_cuts_flag, (unsigned long long)g_mv_cuts_fov,
-         (unsigned long long)g_fg_cut_blocks, g_fg_hdr ? "10-bit" : "8-bit",
+         (unsigned long long)g_fg_cut_blocks, (unsigned long long)g_fg_mv_corrupt_blocks,
+         (unsigned)g_fg_mv_corrupt_max, g_fg_hdr ? "10-bit" : "8-bit",
          g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
          g_fg_fmt_block ? " (PAUSED now)" : "");
     lsfg_hdr_counters_append();
@@ -1090,6 +1091,15 @@ static void present_frame_job(const frame_job &j)
     cal_after_present(j.seq, chain_ran, j.frame);
 #endif
 #if G6_MVFG
+    if (chain_ran && g_fg_tags_mapped)
+    {
+        ps5vk_flush_cpu_cache(g_fg_tags_mapped, 64);
+        const uint32_t bad = g_fg_tags_mapped[9u + (uint32_t)((j.seq + 1ull) % 3ull)];
+        if (bad > g_fg_mv_corrupt_max)
+            g_fg_mv_corrupt_max = bad;
+        if (bad >= 64u)
+            g_fg_mv_corrupt_blocks++;
+    }
     const bool use_post = chain_ran && j.post_real && g_post_real_mapped[j.target & 1u] != nullptr;
     present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_real_mapped[j.target & 1u] : j.frame, use_post});
 #else
@@ -1432,11 +1442,21 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         else
             g_last_flip_tsc = now;
 
-        /* back-pressure from the display: while VideoOut still holds more than one frame's flips */
+        /* back-pressure from the display: while VideoOut still holds more than one frame's flips.
+         * At 60 Hz 2x (g_gens == 1), if pending stays >= 2 for 2+ consecutive flips (e.g. after menu close),
+         * drain back to <= 1 so take_buffer() stops hitting guard_waits (+16.7 ms latency) on every frame. */
         {
-            const int64_t limit = (int64_t)g_gens + 1;
+            static int s_over_run = 0;
+            int64_t limit = (int64_t)g_gens + 1;
             const uint64_t w0 = tsc();
             int64_t p = vo_pending((int32_t)b);
+            if (g_gens == 1 && p >= 2)
+            {
+                if (++s_over_run >= 2)
+                    limit = 1;
+            }
+            else
+                s_over_run = 0;
             int spins = 0;
             while (p > limit && spins < 200)
             {
@@ -1448,6 +1468,8 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             {
                 g_bp_waits++;
                 g_bp_wait_ns += TSC_NS(w0, tsc());
+                if (p <= 1)
+                    s_over_run = 0;
             }
         }
         /* the gate: this frame's DCB goes to the GPU when we return, so hold it until the previous frame's
