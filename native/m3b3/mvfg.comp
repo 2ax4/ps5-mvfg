@@ -32,8 +32,16 @@
 #endif
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-const uint RW = 2560u, RH = 1440u, RN = RW * RH;
-const float S = 1.5;
+/* the game's internal (render) size: the motion and depth the upscaler gets. 2560x1440 with the fallback upscaler at
+ * 1440p; with PSSR at a fixed scale (the PSSR scale write, _exports/pssr-scale-notes.md) the output x the scale:
+ * 35 % of 3840x2160 = 1344x756. mvfg.inc's FG_RW / FG_RH must be the same (it checks the game's size against them
+ * and generates nothing when they differ). S: output pixels per render pixel. */
+#ifndef MVFG_RW
+#define MVFG_RW 1344u
+#define MVFG_RH 756u
+#endif
+const uint RW = MVFG_RW, RH = MVFG_RH, RN = RW * RH;
+const float S = 3840.0 / float(RW);
 const float NEAR = 0.05;
 
 layout(push_constant) uniform PC

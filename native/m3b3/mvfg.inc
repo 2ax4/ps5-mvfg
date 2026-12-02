@@ -17,8 +17,8 @@
 
 #include "mvfg_spv.h"
 
-#define FG_RW 2560u
-#define FG_RH 1440u
+#define FG_RW 1344u /* == mvfg.comp's MVFG_RW: PSSR at 35 % of 3840x2160 (was 2560x1440, the fallback upscaler) */
+#define FG_RH 756u
 #define FG_OW 3840u
 #define FG_OH 2160u
 /* build 23: 9 levels (down to 5x3), was 6 (down to 40x23). A hole wider than the coarsest cell (64 texels) found no
@@ -105,6 +105,7 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_test_noresolve = false;
+static uint64_t g_fg_size_skips = 0; /* blocks not generated: the game's render size is not this build's */
 /* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
  * additions can be left out live, to measure what it costs. /data/ps5-fg-test-nop8: no pass 8 (the hole motion
  * check); -nofill: pass 5 without the fill from the hole's border (hud_mask bit 6); -floor: the resolve is the two
@@ -670,6 +671,35 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     {
         g_fg_last_seq = ~0ull;
         return false;
+    }
+    /* the game's motion and depth must be the size the passes were built for (FG_RW x FG_RH): read at another size
+     * they would be sampled out of place (motion from the wrong pixels) or past their end. Otherwise no generated
+     * frames for this block, said once per size seen. (Descriptor words 1-2: width-1 and height-1.) */
+    {
+        static uint32_t s_bad_w = 0, s_bad_h = 0;
+        bool size_ok = true;
+        for (int t = 0; t < 2; t++)
+        {
+            const uint32_t d1 = words[t][1], d2 = words[t][2];
+            const uint32_t w = (((d2 & 0x3fffu) << 2) | (d1 >> 30)) + 1u, h = ((d2 >> 14) & 0xffffu) + 1u;
+            if (w != FG_RW || h != FG_RH)
+            {
+                size_ok = false;
+                if (w != s_bad_w || h != s_bad_h)
+                {
+                    s_bad_w = w, s_bad_h = h;
+                    flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                         "mvfg: the game's %s is %ux%u, this build is for %ux%u - no generated frames (set the PSSR "
+                         "scale this build was made for)\n", t == 0 ? "motion" : "depth", w, h, FG_RW, FG_RH);
+                }
+            }
+        }
+        if (!size_ok)
+        {
+            g_fg_size_skips++;
+            g_fg_last_seq = ~0ull;
+            return false;
+        }
     }
     ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
