@@ -238,6 +238,10 @@ static bool g_loop_ready = false;
 alignas(0x4000) static uint8_t g_worker_stack[8u * 1024u * 1024u];
 extern "C" void lsfg_heap_stats(int *tries, int *chunks, int32_t *alloc_rc, int32_t *map_rc, int *records);
 extern "C" bool lsfg_heap_probe(void);                        /* heap.cpp: one kernel chunk now, or false */
+extern "C" void lsfg_heap_arena(void *base, size_t size);     /* heap.cpp: a block for the small-block arena */
+extern "C" void lsfg_heap_scope(int delta);                   /* heap.cpp: +1 / -1 around building pipelines */
+extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, size_t *peak, unsigned long long *allocs,
+                                      unsigned long long *full);
 extern "C" void lsfg_heap_add_chunk(void *base, size_t size); /* heap.cpp: a chunk the module hands over */
 #define HEAP_FROM_POOL (64ull << 20) /* the pool's last 64 MiB for the heap, when the kernel gives it no chunk */
 static uint64_t g_heap_from_pool = 0;
@@ -1631,6 +1635,11 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             pthread_join(th, nullptr);
             lsfg_mark(82);
         }
+        /* 2026-12-02: the test is over and nothing else ever used this block (it was not freed either: the driver's
+         * own 32 MiB compile stacks then found no room in the heap's chunk on 13.00). It becomes the heap's arena
+         * for small blocks while shaders are compiled (heap.cpp, lsfg_heap_scope). */
+        if (stk)
+            lsfg_heap_arena(stk, 32u * 1024u * 1024u);
     }
 
     /* 1. load the driver's global vk* functions, then create the instance */
@@ -2169,7 +2178,25 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         mvview_init(device, allocator); /* the motion-vector view (mvview.inc, inline loop only) */
 #endif
 #if G6_MVFG
-        mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg */
+        /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg. Its pipelines are built on
+         * the frame worker's 8 MiB stack, not on this thread's (worker_run, loop_label_inline.inc) */
+        {
+            struct mvfg_boot { VkDevice device; VmaAllocator allocator; } boot = {device, allocator};
+            lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
+            if (!worker_run([](void *p) { mvfg_init(((mvfg_boot *)p)->device, ((mvfg_boot *)p)->allocator); }, &boot, 3000))
+            {
+                flog("/data/ps5-worker.txt", "mvfg: the frame worker did not take the start-up job - built on the start-up thread\n");
+                mvfg_init(device, allocator);
+            }
+            lsfg_heap_scope(-1);
+            size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
+            unsigned long long a_allocs = 0, a_full = 0;
+            lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &a_allocs, &a_full);
+            flog("/data/ps5-worker.txt",
+                 "heap: arena for the shader compiler %zu MiB: MOTION's pipelines took %llu blocks, %zu KiB at the most, "
+                 "%zu KiB still held, %llu requests it had no room for\n",
+                 a_size >> 20, a_allocs, a_peak >> 10, a_live >> 10, a_full);
+        }
 #endif
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */

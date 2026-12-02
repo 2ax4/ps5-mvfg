@@ -31,7 +31,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--host", default=None, help="the console's address (default: PS5_HOST or native/tools/local.json)")
 ap.add_argument("--dir", help="analyse an already fetched run instead of fetching")
 a = ap.parse_args()
-a.host = localcfg.require_host(a.host)
+if not a.dir:  # an already fetched run needs no console
+    a.host = localcfg.require_host(a.host)
 
 W4, H4, H4A = 3840, 2160, 2176
 WR, HR = 2560, 1440

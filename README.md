@@ -13,11 +13,21 @@ with LSFG's HUD and menu pixels kept over it; SDR only, in HDR it runs as FSR3).
 **Character guard** (MOTION and LSFG, SDR; on unless `/data/ps5-fg-noguard`): after generation, the player is taken
 from the real frame inside their outline - the depth where the player stands, an upright near shape, the same motion,
 far background close by - shifted by their own motion, so no ghost trails around them. The method is LPZ Framegen's
-Guard (Lilpez, GPL-3.0), written here as pass 8 of `native/m3b3/mvfg.comp`.
+Guard (Lilpez, GPL-3.0), written here as pass 8 of `native/m3b3/mvfg.comp`. It leaves the HUD alone: the compass bar,
+and everything the game marks as opaque UI.
 
-**Sharpness and Color & contrast** (every generator, SDR and HDR, live): AMD FidelityFX RCAS on the real and generated
-frames, with vibrance and highlight-safe contrast in the same pass, skipping the HUD elements so they are not
-over-sharpened (`native/m3b3/post_rcas.comp`). By [@arctco](https://github.com/arctco), with FSR3 (#128).
+**A fast camera pan** (since v0.8). MOTION fills the band a moving outline uncovers from the one real frame that shows
+it; before, the other frame's pixel was blended in and the player stood beside themselves a second time, see-through.
+The compass is protected per pixel with 8-bit buffers (MOTION and FSR3): its centre marker and its markers by the
+game's own alpha, its letters by colour, its line by its rows - so the world behind it is interpolated like the rest of
+the picture instead of being held as a rectangle. With 10-bit buffers its box is kept from the nearer real frame.
+
+**Sharpening and colour** (the menu's Sharpness and Color & contrast rows; every generator, SDR and HDR, live): AMD
+FidelityFX RCAS with vibrance and highlight-safe contrast in the same pass, skipping the HUD elements so they are not
+over-sharpened (`native/m3b3/post_rcas.comp`; by [@arctco](https://github.com/arctco), with FSR3, #128). With MOTION or
+FSR3 and 8-bit buffers the real frame is sharpened once and the generated frames are built from the sharpened pictures:
+one full-screen pass a real frame, where v0.7 ran five. LSFG, HYBRID and 10-bit buffers sharpen every shown frame, as
+before.
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
@@ -27,6 +37,9 @@ over-sharpened (`native/m3b3/post_rcas.comp`). By [@arctco](https://github.com/a
 - `native/auto/` - the auto-launcher (`build.sh`, `PAYLOAD=<payload>`): send it once after jailbreaking; it stays
   resident and arms frame generation for every game launch (a launch whose last session never ran properly is
   skipped once, with a notification). It also reads the stats overlay's sensors. Log: `/data/ps5-fg-auto.txt`.
+  The loader's report is `/data/ps5-fg-loader.txt` (the session before: `ps5-fg-loader-prev.txt`), the module's
+  `/data/ps5-worker.txt`; `/data/ps5-heap.txt` appears only when a memory request was refused (the game's own heap is
+  nearly full at start-up; since v0.8 the shader compiler takes its working memory from the module's own).
 - `native/m3b3/` - the in-game module (frame generation, `mvfg.comp`) and its loader `m3b3c.c`.
 - `native/m2r/` - the launch-time injector; `native/m3b2/` - the loader's shared structs and in-game blobs.
 - `native/tool/` - ps5-native-tool (the module link step); `native/tools/` - PC-side tools.
