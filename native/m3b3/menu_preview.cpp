@@ -1,9 +1,13 @@
 /* menu_preview.cpp - run the in-game menu's console code (menu_draw.h) on a PC: one frame in the display buffers'
  * layout (3840 x 2176, 64KB_R_X tiles) through md_render + md_convert + md_copy_frame, as show() does on the console.
  * menu_preview.py builds and drives it (PNG in, PNG out, SDR and HDR).
- *   menu_preview <sel> <hdr 0|1> <values, one digit an item in IT_* order> <frame-in.raw> <frame-out.raw> [page 0-4]
+ *   menu_preview <sel> <hdr 0|1> <values, one digit an item in IT_* order> <frame-in.raw> <frame-out.raw> [page 0-5]
+ *                [output the game runs at: 0 1440p, 1 4K; default: the Output row's value]
+ *                [the render the game launched with: 0 1440p, 1 1080p, -1 no Render resolution row; default 0]
+ *                (the output first, then the launch render)
  * Pages: 0 main, 1 tuning, 2 game patches, 3 your XML patches with sample entries (the console builds it from the
- * payload's list, menu.inc), 4 the same page with no patches found. The Preset row lists the four built-in presets and
+ * payload's list, menu.inc), 4 the same page with no patches found, 5 upscaling (the menu's page 4: Upscaler digit 0 OFF
+ * greys the Render resolution row, 1 GAME TAA). The Preset row lists the four built-in presets and
  * a sample of the players' own; its digit past them shows CUSTOM.
  * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format. */
 #include <chrono>
@@ -50,7 +54,7 @@ static void xml_samples(bool empty)
     g_md_xcount = r;
 }
 /* pages 0-2 as menu.inc's menu_refresh builds them, with sample presets */
-static void page_samples(const int *v, bool hdr)
+static void page_samples(const int *v, bool hdr, int out_now, int render_top)
 {
     md_state s = {};
     for (int id = 0; id < IT_COUNT; id++)
@@ -70,6 +74,11 @@ static void page_samples(const int *v, bool hdr)
     const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 5 ? v[IT_PRESET] : 5;
     s.preset_help = HELP[p];
     s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
+    s.out_now = out_now >= 0 ? out_now : v[IT_OUTPUT];
+    s.render_top = render_top;
+    s.render_off = v[IT_UPSCALER] != UPS_TAA; /* the Render resolution row greyed while the Upscaler is OFF */
+    s.out_off = v[IT_UPSCALER] != UPS_TAA; /* the Output row greyed while the Upscaler is OFF */
+    s.ups_stuck = false;
     md_build_pages(s);
 }
 
@@ -97,10 +106,12 @@ int main(int argc, char **argv)
     xml_samples(v.page == 4);
     if (v.page == 4)
         v.page = 3;
+    else if (v.page == 5)
+        v.page = 4;
     int ival[IT_COUNT] = {};
     for (int i = 0; i < IT_COUNT && argv[3][i]; i++)
         ival[i] = argv[3][i] - '0';
-    page_samples(ival, v.hdr);
+    page_samples(ival, v.hdr, argc > 7 ? atoi(argv[7]) : -1, argc > 8 ? atoi(argv[8]) : 0);
     int count = 0;
     (void)md_page_items(v.page, &count);
     for (int i = 0; i < count; i++)
@@ -125,8 +136,13 @@ int main(int argc, char **argv)
     for (int i = 0; i < 6; i++)
         check("mode", i, MD_MODE_HELP[i]);
     for (int i = 0; i < 4; i++)
-        check("generator", i, MD_GEN_HELP[i]), check("hud", i, MD_HUD_HELP[i]);
-    for (int page = 0; page < 4; page++)
+        check("generator", i, MD_GEN_HELP[i]), check("hud", i, MD_HUD_HELP[i]), check("output", i, MD_OUT_HELP[i / 2][i % 2]);
+    for (int i = 0; i < UPS_COUNT; i++)
+        check("upscaler", i, MD_UPS_HELP[i]);
+    check("upscaler stuck", 0, MD_UPS_STUCK_HELP);
+    check("render off", 0, MD_RENDER_OFF_HELP);
+    check("output off", 0, MD_OUT_OFF_HELP);
+    for (int page = 0; page < MD_PAGES; page++)
     {
         int n = 0;
         const md_item *items = md_page_items(page, &n);

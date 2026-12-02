@@ -1,7 +1,9 @@
 """Preview the in-game menu with its console code (menu_draw.h via menu_preview.cpp) over a real frame, in SDR and in
 HDR (the frame is PQ-encoded, run through the menu's HDR path, decoded back for the PNG). Run in WSL (needs g++, PIL,
 numpy):
-    python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, a digit an item (IT_*)] [page 0-4]
+    python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, a digit an item (IT_*)] [page 0-5]
+        [the output the game runs at: 0 1440p, 1 4K]
+        [the render the game launched with: 0 1440p, 1 1080p, -1 no Render resolution row]
 Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size)."""
 import os
 import subprocess
@@ -17,8 +19,10 @@ RX, RY, RW, RH = 2560, 512, 1024, 1152
 
 src, prefix = sys.argv[1], sys.argv[2]
 sel = sys.argv[3] if len(sys.argv) > 3 else '1'
-vals = sys.argv[4] if len(sys.argv) > 4 else '00211000000000100'
+vals = sys.argv[4] if len(sys.argv) > 4 else '002110000000001000000'  # the defaults: Output 1440p, Upscaler OFF (= main)
 page = sys.argv[5] if len(sys.argv) > 5 else '0'
+out_now = sys.argv[6] if len(sys.argv) > 6 else '-1'
+render_top = sys.argv[7] if len(sys.argv) > 7 else '0'
 
 subprocess.run(['g++', '-std=c++20', '-O2', '-mavx2', '-Wall', '-Wextra', '-o', BIN,
                 os.path.join(HERE, 'menu_preview.cpp')], check=True)
@@ -62,7 +66,8 @@ for hdr in (0, 1):
         q = np.round(rgb * 255).astype(np.uint32)
         raw = (q[..., 0] | (q[..., 1] << 8) | (q[..., 2] << 16) | (255 << 24)).astype('<u4')
     raw.tofile('/tmp/menu_in.raw')
-    r = subprocess.run([BIN, sel, str(hdr), vals, '/tmp/menu_in.raw', '/tmp/menu_out.raw', page], check=True,
+    r = subprocess.run([BIN, sel, str(hdr), vals, '/tmp/menu_in.raw', '/tmp/menu_out.raw', page, out_now,
+                        render_top], check=True,
                        capture_output=True, text=True)
     print('HDR' if hdr else 'SDR', r.stdout.strip())
     o = np.fromfile('/tmp/menu_out.raw', '<u4').reshape(FH, FW)
