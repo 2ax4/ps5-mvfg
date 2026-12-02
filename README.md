@@ -142,14 +142,19 @@ as applied by LPZ Framegen.
 
 **In-game menu** (120 build): hold **L1 + R1 and click the touchpad**. Up / Down select, Left / Right / Cross change,
 Circle goes back a page (and closes the menu on the main page); the game gets no input while it is open. Every row is
-one or more of the `/data/ps5-fg-*` switches, written at once and kept for the next launch; a row whose switches were
-set by hand to a mix no value stands for shows OTHER / MIXED and leaves them alone until it is changed. Three pages,
-each showing only the rows that apply now:
+one or more of the `/data/ps5-fg-*` switches, written at once and kept for the next launch (except the Upscaling
+page's: every launch starts native); a row whose switches were set by hand to a mix no value stands for shows OTHER /
+MIXED and leaves them alone until it is changed. Four pages, each showing only the rows that apply now:
 - **Main:** Preset, Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`: frame generation, the frame-rate patch and
   120 Hz output in one row; the frame rate applies at the next launch), Generator, Sharpness (RCAS), Color & contrast.
 - **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
   Character guard, LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
-- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML patches.
+- **Upscaling:** Upscaler (`OFF`, the default: the game's upscaler as shipped; `GAME TAA`: the output and render
+  resolution below, at once; `PSSR` shown when kept on a Pro), Output (`1440P`, the default / `4K`, at once; greyed at
+  1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
+  4K, at once; greyed while the Upscaler is OFF).
+- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML
+  patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
 Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Four are built in
@@ -176,6 +181,35 @@ A key left out leaves that row alone; `key=auto` takes what AUTO picks on that c
 the rows match, CUSTOM when they match none, STOCK at the shipped defaults. Text: DejaVu Sans
 (`third_party/dejavu-fonts/LICENSE`). To see the menu on a PC with the console's own drawing code:
 `python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
+
+**Upscaler** (the menu's **Upscaling** > **Upscaler**, `/data/ps5-fg-upscaler-taa`): every launch starts native, as main: `OFF`, the
+game's upscaler exactly as shipped (the payload hooks nothing in it), at its own 1440p (render and output 2560x1440).
+At launch the payload clears this switch and the Output and Render resolution switches below, so nothing about
+upscaling is remembered across launches. `GAME TAA` puts the hook for the output and the render resolution in while
+the game runs; the choices last until the game closes. Back to `OFF` while it runs: when 4K or a lower render runs,
+first back to the game's own 1440p (through the game's reset, below), then the game's own code back. If that reset
+does not take (three tries), the hook stays in, passing the current sizes through, until the game closes; the row's help says so.
+
+**Output** (the menu's **Upscaling** > **Output**, `/data/ps5-fg-output-4k`, used with Upscaler `GAME TAA`): 1440p (the default) or 4K, changed
+while the game runs. The game always launches at its own 1440p; at 4K the payload's hook sets the upscaler's output
+scale to 1.0 (3840x2160: post effects and HUD at 4K) and the render to 1080p or 720p, through the game's reset like
+the render resolution below. No game code is patched for it. The post chain at 4K costs GPU time (about 30 fps on a
+base PS5). Not while PSSR is kept live.
+
+**Render resolution** (the menu's **Upscaling** > **Render resolution**, `/data/ps5-fg-render-1080` / `/data/ps5-fg-render-720`, used with
+Upscaler `GAME TAA`): the game renders below its output and its own TAA upscales, changed while it runs (1440p, 1080p
+or 720p at 1440p output; 1080p or 720p at 4K). The payload asks for the game's own device reset (the one a change of
+HDR makes): at its next safe point the game sizes its frame again, re-initialises its upscaler (its upscaling TAA
+shader when render != output) and re-creates its render targets; a short hitch, and frame generation treats the frame
+as a camera cut. Never a render above the one the game launched with (some targets are sized once at launch). Only
+with the non-PSSR upscaler. Base PS5 only so far (13.60); untested on a PS5 Pro.
+
+**MOTION and FSR3 at the render size** (always on): each frame they take the render size from the game's motion
+texture (2560x1440, 1920x1080 or 1280x720; the motion scale to 4K becomes 1.5, 2 or 3), and after a change they show
+real frames until their history holds the new size only. Motion vectors that are NaN or infinite are replaced by the
+game's own no-motion value (-10000, -10000, what it writes for the sky); every other vector is used as the game wrote
+it. `ps5-worker.txt` logs per 300 frames how many were replaced and how many finite ones were longer than the render
+is wide (`mvfg: motion vectors ...`, `fsr3: ...`). LSFG uses no motion vectors.
 
 **Stats overlay** (the menu's **Game patches** > **Overlay**): small text in the top-left corner - real and total fps (our
 own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan

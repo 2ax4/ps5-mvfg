@@ -2,7 +2,8 @@
 // mvfg.comp - the game motion-vector frame generation (2026-11-28, AI-assisted; MVFG-DESIGN.md option B, phase 3;
 // mvfg.inc records it, HANDOFF item 51). One source, compiled once per pass with -DPASS=n (gen_mvfg_spv_h.sh).
 //
-// Convention (HANDOFF items 48/50): F_k(p) = F_{k-1}(p + 1.5 m_k(p / 1.5)) - motion in render pixels (2560x1440),
+// Convention (HANDOFF items 48/50): F_k(p) = F_{k-1}(p + s m_k(p / s)) - motion in render pixels, s = 3840 / render
+// width (1.5 at a 2560x1440 render, 2 at 1920x1080, 3 at 1280x720; the live size is in the push constants),
 // pointing from the current frame to the previous one; depth reversed-Z, metres = 0.05 / d. The block recorded for
 // frame j runs at frame j+1's flip, when the game's targets hold frame j+1's motion and depth: PASS 0 snapshots those
 // into a 3-slot ring (tagged j+1); the rest generate the frames between j-1 (A, t = 0) and j (B, t = 1) from slot j
@@ -15,8 +16,10 @@
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+/* the ring's layout: 2560x1440, the largest render (the game never renders above the size it launched with, and this
+ * is its launch size at a 1440p output). A smaller render fills the top-left pc.rw x pc.rh of each slot, the keys and
+ * the images; the stride stays RW. */
 const uint RW = 2560u, RH = 1440u, RN = RW * RH;
-const float S = 1.5;
 const float NEAR = 0.05;
 
 layout(push_constant) uniform PC
@@ -33,6 +36,9 @@ layout(push_constant) uniform PC
                    //   minimap's with its full rectangle, and pass 7's minimap / compass check is skipped
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
+    uint rw;     // the render size of the slot this pass reads (pass 0: the one it writes), at most RW x RH;
+    uint rh;     //   pyramid passes: the finer level's size (the coarser one is half, rounded up)
+    float s;     // 3840 / rw: render pixels -> 4K output pixels
 } pc;
 
 uint slot_of(uint frame) { return frame % 3u; }
@@ -47,17 +53,44 @@ layout(set = 0, binding = 0) uniform texture2D motion_tex;
 layout(set = 0, binding = 1) uniform texture2D depth_tex;
 layout(std430, set = 0, binding = 2) writeonly buffer Snap { uvec2 px[]; } snap;
 layout(std430, set = 0, binding = 3) buffer Tags { uint tag[16]; } tags;
+/* NaN / Inf in the game's motion target become the game's own no-motion value (-10000, -10000: what it writes for the
+ * sky), so they take the same path as main's no-motion pixels (out of the frame: the nearer real frame) and no NaN
+ * reaches the dilation or the pyramid; counted in tags.tag[9]. Finite vectors stay as the game wrote them, as on main:
+ * the ones longer than the render is wide (the sky's marker among them) are only counted, in tags.tag[11] (shared with
+ * FSR3's motion prep: one generator runs at a time). The tag map is in mvfg.inc, next to g_fg_tags. */
+const vec2 NO_MOTION = vec2(-10000.0);
+shared uint s_bad, s_long;
+bool bad_float(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; } // NaN or Inf
 void main()
 {
     const uvec2 o = gl_GlobalInvocationID.xy;
-    if (o.x >= RW || o.y >= RH)
-        return;
-    const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
-    const float d = texelFetch(depth_tex, ivec2(o), 0).x;
-    const uint slot = slot_of(pc.seq + 1u);
-    snap.px[slot * RN + o.y * RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
-    if (o.x == 0u && o.y == 0u)
-        tags.tag[slot] = (pc.seq + 1u) | ((pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u));
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        s_bad = 0u;
+        s_long = 0u;
+    }
+    barrier();
+    if (o.x < pc.rw && o.y < pc.rh)
+    {
+        vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
+        if (bad_float(mv.x) || bad_float(mv.y))
+        {
+            mv = NO_MOTION;
+            atomicAdd(s_bad, 1u);
+        }
+        else if (dot(mv, mv) > float(pc.rw) * float(pc.rw))
+            atomicAdd(s_long, 1u);
+        const float d = texelFetch(depth_tex, ivec2(o), 0).x;
+        const uint slot = slot_of(pc.seq + 1u);
+        snap.px[slot * RN + o.y * RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
+        if (o.x == 0u && o.y == 0u)
+            tags.tag[slot] = (pc.seq + 1u) | ((pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u));
+    }
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && s_bad != 0u)
+        atomicAdd(tags.tag[9], s_bad);
+    if (gl_LocalInvocationIndex == 0u && s_long != 0u)
+        atomicAdd(tags.tag[11], s_long);
 }
 #elif PASS == 1 // ---------------- prep: dilate frame j's motion by nearest depth; clear keys + level 0 ----------------
 layout(std430, set = 0, binding = 0) readonly buffer Snap { uvec2 px[]; } snap;
@@ -68,7 +101,7 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl0b;
 void main()
 {
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
-    if (o.x >= int(RW) || o.y >= int(RH))
+    if (o.x >= int(pc.rw) || o.y >= int(pc.rh))
         return;
     const uint base = slot_of(pc.seq) * RN;
     float bd = -1.0;
@@ -76,7 +109,7 @@ void main()
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx)
         {
-            const ivec2 q = clamp(o + ivec2(dx, dy), ivec2(0), ivec2(RW - 1u, RH - 1u));
+            const ivec2 q = clamp(o + ivec2(dx, dy), ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
             const uvec2 w = snap.px[base + uint(q.y) * RW + uint(q.x)];
             const float d = uintBitsToFloat(w.y);
             if (d > bd)
@@ -105,7 +138,7 @@ void splat(uint which, vec2 pos, uint key, vec4 v)
     for (int j = 0; j < 4; ++j)
     {
         const ivec2 q = f + ivec2(j & 1, j >> 1);
-        if (q.x < 0 || q.y < 0 || q.x >= int(RW) || q.y >= int(RH))
+        if (q.x < 0 || q.y < 0 || q.x >= int(pc.rw) || q.y >= int(pc.rh))
             continue;
         const uint i = which * RN + uint(q.y) * RW + uint(q.x);
 #if PASS == 2
@@ -124,7 +157,7 @@ void splat(uint which, vec2 pos, uint key, vec4 v)
 void main()
 {
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
-    if (o.x >= int(RW) || o.y >= int(RH))
+    if (o.x >= int(pc.rw) || o.y >= int(pc.rh))
         return;
     const vec4 v = imageLoad(dil, o);
     const uint key = floatBitsToUint(max(v.z, 0.0)) + 1u; // reversed-Z: larger = nearer; +1 so the sky (0) still counts
@@ -139,7 +172,7 @@ layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst;
 void main()
 {
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
-    const ivec2 dsz = imageSize(dst), ssz = imageSize(src);
+    const ivec2 ssz = ivec2(pc.rw, pc.rh), dsz = (ssz + 1) / 2; // the live part of the two levels
     if (o.x >= dsz.x || o.y >= dsz.y)
         return;
     vec4 best = vec4(0.0);
@@ -164,7 +197,7 @@ layout(set = 0, binding = 1, rgba16f) uniform readonly image2D parent;
 void main()
 {
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
-    const ivec2 sz = imageSize(fine);
+    const ivec2 sz = ivec2(pc.rw, pc.rh); // the live part of this level
     if (o.x >= sz.x || o.y >= sz.y)
         return;
     if (imageLoad(fine, o).w > 0.5)
@@ -174,12 +207,12 @@ void main()
      * child), so the hole got the occluder's motion and the scene stuck to the character for a frame, in blocks
      * further out (real frames, 11.60, 204 px/frame: the band beside the character matched A unwarped). The cells
      * around the parent were filled a level earlier and reach across the band to the background. */
-    const ivec2 psz = imageSize(parent), pc0 = min(o / 2, psz - 1);
+    const ivec2 psz = (sz + 1) / 2, pc0 = min(o / 2, psz - 1);
     /* 2026-12-02: at level 0, a hole whose own 2x2 cell holds a texel that was scattered there (w 1; a cell this
      * pass filled is stored with 0.75) is a crack one texel wide inside a surface - between two splats, between hair
      * strands. That surface's motion, not the farthest around: with the background's, thin streaks of the door
      * behind the player ran across her face next to her hair (13.00 captures, once holes took frame A alone). */
-    if (sz.x == int(RW))
+    if (imageSize(fine).x == int(RW)) /* level 0 (allocated at RW; its live part is pc.rw) */
     {
         const vec4 own = imageLoad(parent, pc0);
         if (own.w > 0.9)
@@ -567,7 +600,7 @@ void main()
         }
         tags.tag[15] = hold;
     }
-    for (int i = 4; i < 12; ++i) /* 4..8 the packed votes; 9..11 cleared too (the old layout's) */
+    for (int i = 4; i < 9; ++i) /* 4..8 the packed votes (9 to 11: the motion-vector counts, kept) */
         tags.tag[i] = 0u;
     /* the boxes always on (bit 4, the default): no minimap / compass check - both count as up */
     if ((pc.hud_mask & 16u) != 0u)
@@ -642,9 +675,9 @@ void main()
         return;
     }
     const vec2 fsz = vec2(textureSize(frameA, 0));
-    const ivec2 r = clamp(ivec2(vec2(p) / S), ivec2(0), ivec2(RW - 1u, RH - 1u));
+    const ivec2 r = clamp(ivec2(vec2(p) / pc.s), ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
     const vec4 v = imageLoad(lvl0, r);
-    const vec2 m = v.xy * S;
+    const vec2 m = v.xy * pc.s;
     const bool hole = keys.k[pc.half_ * RN + uint(r.y) * RW + uint(r.x)] == 0u;
     const vec2 c = vec2(p) + 0.5;
     const vec2 qA = c + pc.t * m;
@@ -659,7 +692,7 @@ void main()
     if (visA && (tags.tag[slot_of(prev)] & ~CUT) == prev)
     {
         /* is the point hidden in A by something nearer? (frame j-1's depth, snapshotted two blocks ago) */
-        const ivec2 ra = clamp(ivec2(qA / S), ivec2(0), ivec2(RW - 1u, RH - 1u));
+        const ivec2 ra = clamp(ivec2(qA / pc.s), ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
         const float dA = uintBitsToFloat(snap.px[slot_of(prev) * RN + uint(ra.y) * RW + uint(ra.x)].y);
         /* polish round 1 (HANDOFF item 52): tighter (a car's bumper is only ~7 % nearer than the road just behind
          * it: 0.9 / 0.15 m let it through) and two-sided (A showing something much FARTHER than the point there
@@ -676,7 +709,7 @@ void main()
             for (int k = 0; k < 4; ++k)
             {
                 const ivec2 rn = clamp(ra + ivec2(k == 0 ? 1 : (k == 1 ? -1 : 0), k == 2 ? 1 : (k == 3 ? -1 : 0)),
-                                       ivec2(0), ivec2(RW - 1u, RH - 1u));
+                                       ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
                 dn = max(dn, uintBitsToFloat(snap.px[slot_of(prev) * RN + uint(rn.y) * RW + uint(rn.x)].y));
             }
             visA = metres(dn) > zP * 0.90 - 0.05;
@@ -955,7 +988,9 @@ layout(std430, set = 0, binding = 3) buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
 layout(std430, set = 0, binding = 5) buffer Tags { uint tag[16]; } tags;
 layout(set = 0, binding = 6, rgba8) uniform image2D outImg; // LSFG's generated frame: read, and the player written in
-const uint GUARD_BW = RW / 8u, GUARD_BH = RH / 8u; // 320 x 180 blocks of 8x8 render pixels
+const uint GUARD_BW = RW / 8u;                     // the masks' stride: up to 320 x 180 blocks of 8x8 render pixels
+uint guard_bw() { return (pc.rw + 7u) / 8u; }       // the live render's blocks
+uint guard_bh() { return (pc.rh + 7u) / 8u; }
 const uint GUARD_K0 = 0u, GUARD_K1 = 65536u;       // the two masks in the keys buffer
 const int GUARD_GROW = 6;                          // 48 render px: her outline moves with her vector between frames
 const uint GUARD_P = RN;                           // the records: the keys buffer's second half, one a render pixel
@@ -968,8 +1003,9 @@ uint gpack(vec2 m, bool ok, float a)
 }
 vec2 gvec(uint rec) { return (vec2(float(rec & 4095u), float((rec >> 12) & 4095u)) - 2048.0) / 8.0; }
 uint gslot() { return slot_of(pc.seq) * RN; }
-float gdepth(ivec2 q) { return uintBitsToFloat(snap.px[gslot() + uint(clamp(q.y, 0, int(RH) - 1)) * RW + uint(clamp(q.x, 0, int(RW) - 1))].y); }
-vec2 gmv(ivec2 q) { return unpackHalf2x16(snap.px[gslot() + uint(clamp(q.y, 0, int(RH) - 1)) * RW + uint(clamp(q.x, 0, int(RW) - 1))].x); }
+uint gidx(ivec2 q) { return gslot() + uint(clamp(q.y, 0, int(pc.rh) - 1)) * RW + uint(clamp(q.x, 0, int(pc.rw) - 1)); }
+float gdepth(ivec2 q) { return uintBitsToFloat(snap.px[gidx(q)].y); }
+vec2 gmv(ivec2 q) { return unpackHalf2x16(snap.px[gidx(q)].x); }
 void main()
 {
     /* only a fresh slot: frame j's own motion and depth (not a menu's left-over motion, not a camera cut) */
@@ -981,7 +1017,7 @@ void main()
             return;
         float dref = 0.0; /* reversed depth: larger = nearer. Where she stands: a row of points below the centre */
         for (int j = 0; j < 5; ++j)
-            dref = max(dref, gdepth(ivec2(int(float(RW) * (0.44 + 0.03 * float(j))), int(float(RH) * 0.62))));
+            dref = max(dref, gdepth(ivec2(int(float(pc.rw) * (0.44 + 0.03 * float(j))), int(float(pc.rh) * 0.62))));
         tags.tag[13] = floatBitsToUint(dref);
         return;
     }
@@ -992,7 +1028,7 @@ void main()
     if (pc.half_ == 1u)
     {
         const uvec2 b = gl_GlobalInvocationID.xy;
-        if (b.x >= GUARD_BW || b.y >= GUARD_BH)
+        if (b.x >= guard_bw() || b.y >= guard_bh())
             return;
         uint near = 0u;
         for (int j = 0; j < 16 && near == 0u; ++j)
@@ -1003,13 +1039,13 @@ void main()
     if (pc.half_ == 2u)
     {
         const ivec2 b = ivec2(gl_GlobalInvocationID.xy);
-        if (b.x >= int(GUARD_BW) || b.y >= int(GUARD_BH))
+        if (b.x >= int(guard_bw()) || b.y >= int(guard_bh()))
             return;
         uint any_ = 0u;
         for (int y = -GUARD_GROW; y <= GUARD_GROW && any_ == 0u; ++y)
             for (int x = -GUARD_GROW; x <= GUARD_GROW && any_ == 0u; ++x)
             {
-                const ivec2 q = clamp(b + ivec2(x, y), ivec2(0), ivec2(int(GUARD_BW) - 1, int(GUARD_BH) - 1));
+                const ivec2 q = clamp(b + ivec2(x, y), ivec2(0), ivec2(int(guard_bw()) - 1, int(guard_bh()) - 1));
                 any_ = keys.k[GUARD_K0 + uint(q.y) * GUARD_BW + uint(q.x)];
             }
         keys.k[GUARD_K1 + uint(b.y) * GUARD_BW + uint(b.x)] = any_;
@@ -1019,7 +1055,7 @@ void main()
     {
         /* one record per render pixel inside the grown mask (the pixels outside it are never read) */
         const ivec2 q0 = ivec2(gl_GlobalInvocationID.xy);
-        if (q0.x >= int(RW) || q0.y >= int(RH))
+        if (q0.x >= int(pc.rw) || q0.y >= int(pc.rh))
             return;
         if (keys.k[GUARD_K1 + uint(q0.y >> 3) * GUARD_BW + uint(q0.x >> 3)] == 0u)
             return;
@@ -1043,7 +1079,7 @@ void main()
         if (bd >= lim)
         {
             /* upright: 3 % of the screen lower is not much nearer (on a floor every row down is nearer; on a body not) */
-            const int dy = max(int(RH) * 3 / 100, 8);
+            const int dy = max(int(pc.rh) * 3 / 100, 8);
             bool ok = !(gdepth(bq + ivec2(0, dy)) > bd * 1.07);
             /* far background close by (a floor seen from above has none: that is not her) */
             if (ok)
@@ -1052,7 +1088,7 @@ void main()
                 for (int j = 0; j < 16 && !far_; ++j)
                 {
                     const float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.39;
-                    const ivec2 q = bq + ivec2(round(vec2(cos(an), sin(an)) * (j < 8 ? 40.0 : 110.0) * (float(RW) / 2304.0)));
+                    const ivec2 q = bq + ivec2(round(vec2(cos(an), sin(an)) * (j < 8 ? 40.0 : 110.0) * (float(pc.rw) / 2304.0)));
                     far_ = gdepth(q) < bd * 0.75;
                 }
                 ok = far_;
@@ -1085,8 +1121,8 @@ void main()
      * standing behind the minimap is still drawn right up to it. */
     if (o.x >= 1320 && o.x < 2520 && o.y >= 30 && o.y < 170)
         return;
-    const vec2 r = (vec2(o) + 0.5) / S - 0.5; /* render coordinates */
-    const ivec2 ri = clamp(ivec2(round(r)), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
+    const vec2 r = (vec2(o) + 0.5) / pc.s - 0.5; /* render coordinates */
+    const ivec2 ri = clamp(ivec2(round(r)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
     if (keys.k[GUARD_K1 + uint(ri.y >> 3) * GUARD_BW + uint(ri.x >> 3)] == 0u)
         return;
     /* the record here: her vector, and "this is her" (near, upright, far background close by) */
@@ -1096,7 +1132,7 @@ void main()
     const vec2 bm = gvec(here);
     /* where this point is in the current real frame (B): the same convention as the resolve's qB */
     const vec2 src = r - bm * (1.0 - pc.t);
-    const ivec2 si = clamp(ivec2(round(src)), ivec2(0), ivec2(int(RW) - 1, int(RH) - 1));
+    const ivec2 si = clamp(ivec2(round(src)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
     if (keys.k[GUARD_K1 + uint(si.y >> 3) * GUARD_BW + uint(si.x >> 3)] == 0u)
         return; /* no record there */
     const uint there = keys.k[GUARD_P + uint(si.y) * RW + uint(si.x)];
@@ -1110,7 +1146,7 @@ void main()
     if (length(gvec(there) - bm) > 1.5 + 0.15 * length(bm))
         return;
     const vec2 fsz = vec2(textureSize(frameB, 0));
-    const vec2 so = (src + 0.5) * S; /* 4K position */
+    const vec2 so = (src + 0.5) * pc.s; /* 4K position */
     if (any(lessThan(so, vec2(1.0))) || any(greaterThanEqual(so, fsz - 1.0)))
         return;
     /* opaque UI at this pixel in either real frame (the generated pixel shows one of them), or where "her" pixel

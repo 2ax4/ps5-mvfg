@@ -17,6 +17,8 @@
 
 #include "mvfg_spv.h"
 
+/* the ring and the images: the largest render (2560x1440, a 1440p launch; the game never renders above its launch
+ * size). The live size (the motion texture's own descriptor, each block) is what the passes run at. */
 #define FG_RW 2560u
 #define FG_RH 1440u
 #define FG_OW 3840u
@@ -37,6 +39,8 @@ struct fg_push
     uint32_t seq, ntimes;
     float t0, t1, t;
     uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
+    uint32_t rw, rh; /* the render size the pass works at (mvfg.comp); pyramid passes: the finer level's */
+    float s;         /* FG_OW / rw */
 };
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/ps5-fg-nohudmask turns it off */
@@ -145,6 +149,16 @@ static uint64_t g_fg_reg_change_tsc = 0;    /* when expand_count last changed af
 static volatile bool g_fg_fmt_block = false; /* the game's format differs from ours: do not present ours */
 static uint64_t g_fg_fmt_blocks = 0;        /* times it blocked */
 static uint64_t g_fg_last_seq = ~0ull; /* the last block that recorded a snapshot (seq) */
+/* the live render size: the last one seen, and the size and frame each ring slot was snapshotted with. Generation
+ * waits until slots j and j-1 hold the same size (the blocks right after a change show real frames). */
+static uint32_t g_fg_rw = 0, g_fg_rh = 0, g_fg_slot_w[3] = {}, g_fg_slot_h[3] = {};
+static uint64_t g_fg_slot_seq[3] = {~0ull, ~0ull, ~0ull}, g_fg_size_changes = 0, g_fg_size_holds = 0;
+/* the tags buffer, mapped: tags 9 / 10 count the NaN / Inf motion vectors MOTION's snapshot / FSR3's motion prep
+ * replaced, tag 11 the finite ones longer than the render is wide (left as they are), for whichever generator runs;
+ * its window right after a generator switch may still hold a few of the other one's. Map: next to g_fg_tags. */
+static volatile uint32_t *g_fg_tags_cpu = nullptr;
+static uint32_t g_fg_bad_seen[2] = {}, g_fg_long_seen = 0, g_fg_bad_frames[2] = {};
+static bool g_fg_bad_said[2] = {};
 static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
 static VkPipeline g_fg_pipe[FG_PASSES] = {};
 static VkPipelineLayout g_fg_playout[FG_PASSES] = {};
@@ -165,6 +179,19 @@ static inline VkDescriptorSet fg_resolve_set(uint32_t r, uint32_t g, uint32_t t)
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
+/* g_fg_tags (16 words, shared by MOTION / LSFG's Guard, FSR3 and post_rcas). MOTION's passes 0 / 8 (also run for
+ * LSFG's Guard, lsfg_guard_record) and FSR3's passes never run in the same frame: lsfg_guard_record is skipped while
+ * FSR3 is on (loop_label_inline.inc), so tags 11 and 13 below have one writer at a time.
+ *   0..2   MOTION: frame tag per snapshot slot (seq + 1 | STALE / CUT), pass 0
+ *   3      HUD check result (seq << HUD_SHIFT | HUD_* bits), pass 7; read by the resolves, FSR3 and post_rcas
+ *   4..8   HUD votes per element (horizontal | vertical << 16): added by pass 7 half 1, cleared by pass 7 half 0
+ *   9      NaN / Inf motion vectors replaced, MOTION's pass 0 (count, never cleared)
+ *   10     NaN / Inf motion vectors replaced, FSR3's fi_mv_prep (count, never cleared)
+ *   11     finite motion vectors longer than the render is wide, left as they are: pass 0 or fi_mv_prep (count)
+ *   12..14 FSR3: frame tag per slot (seq | mark), fi_mv_prep; read by fi_resolve (tCur / tPrv)
+ *   13     also the Guard's reference depth (float bits), pass 8 step 0 (main's layout, never with FSR3)
+ *   15     HUD hold counters, 6 bits per element, pass 7; read by the resolves and post_rcas
+ * Tags 12..14 are never counters: not zeroed here, not read by fg_bad_count. */
 static VkBuffer g_fg_snap = VK_NULL_HANDLE, g_fg_keys = VK_NULL_HANDLE, g_fg_tags = VK_NULL_HANDLE;
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 
@@ -347,6 +374,10 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     if (tags_mapped)
     {
         memset(tags_mapped, 0xff, 64); /* no frame has a snapshot yet */
+        g_fg_tags_cpu = (volatile uint32_t *)tags_mapped;
+        g_fg_tags_cpu[9] = 0; /* NaN / Inf replaced: MOTION, FSR3 */
+        g_fg_tags_cpu[10] = 0;
+        g_fg_tags_cpu[11] = 0; /* finite but too long, left as they are: MOTION or FSR3 (12..14: FSR3's frame tags) */
         ps5vk_flush_cpu_cache(tags_mapped, 64);
     }
     VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -748,6 +779,116 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
     vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
 }
 
+/* the render size of the game's motion (the descriptor mv_snapshot took: 2560x1440, or lower with a lower render);
+ * false outside 256x144 .. FG_RW x FG_RH (then nothing is snapshotted or generated: real frames). With PSSR kept
+ * (mvview hooked PSSR's apply) it is 2560x1440 as before, whatever the descriptor says; a different one is logged. */
+static bool fg_render_size(const uint32_t words[3][8], uint32_t *w, uint32_t *h)
+{
+    mv_desc_size(words[0][1], words[0][2], w, h);
+    if (g_mv_pssr)
+    {
+        static uint32_t seen_w = 0, seen_h = 0;
+        if ((*w != seen_w || *h != seen_h) && (*w != FG_RW || *h != FG_RH))
+            flog("/data/ps5-worker.txt", "mvfg: PSSR's motion texture is %ux%u; frame generation keeps %ux%u (PSSR)\n",
+                 *w, *h, FG_RW, FG_RH);
+        seen_w = *w;
+        seen_h = *h;
+        *w = FG_RW;
+        *h = FG_RH;
+    }
+    const bool ok = *w >= 256u && *w <= FG_RW && *h >= 144u && *h <= FG_RH;
+    if (*w != g_fg_rw || *h != g_fg_rh)
+    {
+        g_fg_size_changes++;
+        if (ok)
+            flog("/data/ps5-worker.txt", "mvfg: render size %ux%u (motion x %.3f to 4K)\n", *w, *h, (double)FG_OW / *w);
+        else
+            flog("/data/ps5-worker.txt", "mvfg: render size %ux%u is outside 256x144..%ux%u: real frames only\n", *w, *h,
+                 FG_RW, FG_RH);
+        g_fg_rw = *w;
+        g_fg_rh = *h;
+    }
+    return ok;
+}
+
+static void fg_set_size(fg_push &pc, uint32_t w, uint32_t h)
+{
+    pc.rw = w;
+    pc.rh = h;
+    pc.s = (float)FG_OW / (float)w;
+}
+
+/* the game's motion vectors that pass 0 (MOTION) / FSR3's motion prep (which 0 / 1) flagged: NaN / Inf replaced by
+ * the game's own no-motion value (tag 9 / 10), finite but longer than the render is wide - the sky's -10000 marker
+ * among them - left as the game wrote them, only counted (tag 11 / 12). Logged per 300 frames when there were any (and
+ * once when there were none). */
+static void fg_bad_count(int which, const char *who)
+{
+    if (!g_fg_tags_cpu || ++g_fg_bad_frames[which] < 300u)
+        return;
+    g_fg_bad_frames[which] = 0;
+    ps5vk_flush_cpu_cache((const void *)&g_fg_tags_cpu[9], 12); /* the counters 9..11 only */
+    const uint32_t now = g_fg_tags_cpu[9 + which], n = now - g_fg_bad_seen[which];
+    const uint32_t lnow = g_fg_tags_cpu[11], ln = lnow - g_fg_long_seen;
+    g_fg_bad_seen[which] = now;
+    g_fg_long_seen = lnow;
+    if (n == 0 && ln == 0 && g_fg_bad_said[which])
+        return;
+    g_fg_bad_said[which] = true;
+    const double read = 300.0 * (which == 0 ? (double)g_fg_rw * g_fg_rh : 1280.0 * 720.0 * 4.0);
+    flog("/data/ps5-worker.txt",
+         "%s: motion vectors in the last 300 frames: NaN/Inf replaced by the game's no-motion value %u (%.4f %%); too "
+         "long (left as the game wrote them) %u (%.4f %%) - render %ux%u\n",
+         who, n, read > 0.0 ? 100.0 * n / read : 0.0, ln, read > 0.0 ? 100.0 * ln / read : 0.0, g_fg_rw, g_fg_rh);
+}
+
+/* pass 0 (the snapshot of frame seq+1) at the live render size, remembered for its slot; false: no usable size */
+static bool fg_snap(VkCommandBuffer cmd, const uint32_t words[3][8], uint64_t seq, fg_push &pc)
+{
+    uint32_t w = 0, h = 0;
+    if (!fg_render_size(words, &w, &h))
+        return false;
+    const uint32_t sl = (uint32_t)((seq + 1u) % 3u);
+    g_fg_slot_w[sl] = w;
+    g_fg_slot_h[sl] = h;
+    g_fg_slot_seq[sl] = seq + 1u;
+    fg_set_size(pc, w, h);
+    fg_dispatch(cmd, 0, g_fg_set_snap, pc, w, h);
+    fg_bad_count(0, "mvfg");
+    return true;
+}
+
+/* for the passes that read slot seq (and slot seq-1's depth): that slot's size into pc. False while slot seq-1 holds
+ * another size - right after a render size change, until the ring holds the new size only (real frames meanwhile). */
+static bool fg_gen_size(uint64_t seq, fg_push &pc)
+{
+    const uint32_t j = (uint32_t)(seq % 3u), p = (uint32_t)((seq + 2u) % 3u);
+    if (g_fg_slot_seq[j] != seq ||
+        (g_fg_slot_seq[p] == seq - 1u && (g_fg_slot_w[p] != g_fg_slot_w[j] || g_fg_slot_h[p] != g_fg_slot_h[j])))
+    {
+        g_fg_size_holds++;
+        return false;
+    }
+    fg_set_size(pc, g_fg_slot_w[j], g_fg_slot_h[j]);
+    return true;
+}
+
+/* the real frame written through as each generated one (copy mode: mvfg.comp pass 6, hud_mask bit 3); the sharpened
+ * one when this block sharpened it once (post_rcas.inc), so it matches the real frame presented beside it */
+static void fg_copy_real(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint64_t count, uint32_t target)
+{
+    fg_push pc = {};
+    pc.seq = (uint32_t)seq;
+    pc.ntimes = gens;
+    pc.hud_mask = 8u; /* bit 3: copy the real frame */
+    for (uint32_t g = 0; g < gens; g++)
+    {
+        pc.t = 0.5f;
+        pc.half_ = g;
+        fg_dispatch(cmd, 6, fg_resolve_set((uint32_t)(count % 3), g, target & 1u), pc, FG_OW, FG_OH);
+    }
+}
+
 /* the Guard (mvfg.comp pass 8) on this block's generated frames, after the generator wrote them - LSFG's
  * (lsfg_guard_record) or MOTION's resolves (mvfg_record): the player from the real frame inside her outline. r = the
  * frame count % 3 the frames belong to; pc carries seq and the times. SDR only; /data/ps5-fg-noguard turns it off. */
@@ -761,16 +902,16 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
     if (!FG_PROF(2))
     {
         pc.half_ = 1;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u);
         pc.half_ = 2;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u);
     }
     /* v0.8: the per-pixel tests once per render pixel and block (the keys buffer's second half), not once per 4K
      * pixel and generated frame */
     if (!FG_PROF(1))
     {
         pc.half_ = 4;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, pc.rw, pc.rh);
     }
     for (uint32_t g = 0; g < gens; g++)
     {
@@ -793,16 +934,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     {
         /* generation blocked (10-bit buffers without the opt-in, or the detector has not voted yet): our display
          * buffers are still presented, so write the real frame through instead of leaving them stale */
-        fg_push pc = {};
-        pc.seq = (uint32_t)seq;
-        pc.ntimes = gens;
-        pc.hud_mask = 8u; /* bit 3: copy the real frame */
-        for (uint32_t g = 0; g < gens; g++)
-        {
-            pc.t = 0.5f;
-            pc.half_ = g;
-            fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
-        }
+        fg_copy_real(cmd, seq, gens, count, target);
         g_fg_gen_blocks++;
         return true;
     }
@@ -839,25 +971,53 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cuts_seen = cuts;
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
+    if (!fg_snap(cmd, words, seq, pc)) /* frame seq+1's motion + depth into its slot */
+    {
+        g_fg_last_seq = ~0ull;
+        return false;
+    }
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
     g_fg_blocks++;
     if (!can)
         return false;
+    if (!fg_gen_size(seq, pc))
+    {
+        fg_copy_real(cmd, seq, gens, count, target); /* the render size just changed: real frames */
+        g_fg_gen_blocks++;
+        return true;
+    }
     if (!FG_PROF(5))
-        fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 1, g_fg_set_prep, pc, pc.rw, pc.rh);
     if (!FG_PROF(4))
     {
-        fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
-        fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 2, g_fg_set_scatter, pc, pc.rw, pc.rh);
+        fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, pc.rw, pc.rh);
     }
+    /* the pyramid over the live part of each level: pc.rw / rh = the finer level's size, the coarser is half of it */
+    uint32_t lw[FG_LEVELS + 1], lh[FG_LEVELS + 1];
+    lw[0] = pc.rw;
+    lh[0] = pc.rh;
+    for (int l = 1; l <= FG_LEVELS; l++)
+    {
+        lw[l] = (lw[l - 1] + 1u) / 2u;
+        lh[l] = (lh[l - 1] + 1u) / 2u;
+    }
+    fg_push pl = pc;
     for (uint32_t h = 0; h < gens && !FG_PROF(3); h++)
     {
         for (int l = 0; l < FG_LEVELS; l++)
-            fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
+        {
+            pl.rw = lw[l];
+            pl.rh = lh[l];
+            fg_dispatch(cmd, 4, g_fg_set_down[h][l], pl, lw[l + 1], lh[l + 1]);
+        }
         for (int l = FG_LEVELS - 1; l >= 0; l--)
-            fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+        {
+            pl.rw = lw[l];
+            pl.rh = lh[l];
+            fg_dispatch(cmd, 5, g_fg_set_up[h][l], pl, lw[l], lh[l]);
+        }
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if ((pc.hud_mask & 1u) && !FG_PROF(8))
@@ -909,8 +1069,9 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
     g_fg_cuts_seen = cuts;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
-    if (!generated || g_backend->Count() == 0)
+    if (!fg_snap(cmd, words, seq, pc))
+        return;
+    if (!generated || g_backend->Count() == 0 || !fg_gen_size(seq, pc))
         return;
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;

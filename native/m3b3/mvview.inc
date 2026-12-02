@@ -38,6 +38,7 @@ typedef uint64_t (*mv_fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, u
 
 /* written by the hook (the game's render thread), read by the worker: a sequence lock (odd while writing) */
 static uint64_t g_mv_orig = 0;
+static bool g_mv_pssr = false; /* the hooked apply is PSSR's (/data/ps5-fg-keep-pssr on a Pro), not the fallback's */
 static volatile uint64_t g_mv_seq = 0;
 static volatile uint64_t g_mv_calls = 0;
 static uint32_t g_mv_words[3][8]; /* motion, depth, colour */
@@ -96,6 +97,16 @@ static inline uint64_t mv_ld(uint64_t p, uint64_t off)
     return mv_plausible(p) ? *(const volatile uint64_t *)(uintptr_t)(p + off) : 0;
 }
 
+/* an image descriptor's size from its dwords 1 and 2 (GFX10 image resource: WIDTH_LO dword1[31:30], WIDTH_HI
+ * dword2[11:0], HEIGHT dword2[27:14], each stored minus 1) */
+static inline void mv_desc_size(uint32_t d1, uint32_t d2, uint32_t *w, uint32_t *h)
+{
+    *w = ((d1 >> 30) | ((d2 & 0xfffu) << 2)) + 1u;
+    *h = ((d2 >> 14) & 0x3fffu) + 1u;
+}
+
+#include "upscale_live.inc" /* the output and render, live: slot 10 hook, the game's own reset, the size-change cut */
+
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
  * use of xmm0 is a load), so forwarding the six integer registers is the whole call */
 static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
@@ -122,6 +133,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         __atomic_store_n(&g_mv_seq, s + 2, __ATOMIC_RELEASE);
         g_mv_calls++;
         const bool flag = ((g_mv_in[7] >> 40) & 0xffu) != 0; /* +0x3d */
+        const bool resized = ul_apply_before(b); /* upscale_live.inc: a reset re-made the images at another size */
         bool fov_jump = false;
         if (b == MV_OBJ_FALLBACK && mv_plausible(b))
         {
@@ -137,7 +149,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         }
         g_mv_cuts_flag += flag;
         g_mv_cuts_fov += (fov_jump && !flag);
-        g_mv_cuts += (flag || fov_jump);
+        g_mv_cuts += (flag || fov_jump || resized);
         /* publish (a sequence lock: odd while writing) */
         volatile struct mv_pub *pub = (volatile struct mv_pub *)(uintptr_t)MV_PUB_ADDR;
         const uint64_t ps = pub->seq;
@@ -152,7 +164,9 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         __atomic_thread_fence(__ATOMIC_RELEASE);
         pub->seq = (ps | 1u) + 1u;
     }
-    return ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    ul_apply_after(a, b);
+    return r;
 }
 
 /* the latest descriptors, consistent (false: none yet, or one of them missing) */
@@ -204,6 +218,7 @@ static bool mv_install_hook(void)
         return false;
     }
     *(volatile uint64_t *)(uintptr_t)slot = (uint64_t)(uintptr_t)&mv_apply_hook;
+    g_mv_pssr = is_pssr;
     const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
     flog("/data/ps5-worker.txt", "mvview: %s apply hooked (slot now %#llx; RELRO back rc %d)\n",
          is_pssr ? "PSSR" : "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
@@ -453,6 +468,7 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
     }
     if (!mv_install_hook())
         return;
+    ul_install(); /* upscale_live.inc: the Upscaler's slot-10 hook (the fallback upscaler only) */
     cal_init(device, allocator);
     mv_start_writer();
     g_mv_ready = true;
@@ -484,6 +500,7 @@ static void mvview_poll(void)
     }
     g_mv_flag_seen = want;
     cal_poll();
+    ul_poll(); /* upscale_live.inc */
 }
 
 /* the worker, between Record and vkEndCommandBuffer: one dispatch into this frame's chain */

@@ -54,6 +54,7 @@ struct fsr3_push
     uint32_t w;
     uint32_t h;
     uint32_t seq;
+    uint32_t rw, rh; /* the render size (fi_mv_prep.comp): from the motion texture's descriptor */
 };
 
 static bool g_fsr3_ready = false;
@@ -799,6 +800,13 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
         ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
         ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
+        uint32_t rw = 0, rh = 0;
+        if (!fg_render_size(words, &rw, &rh)) /* mvfg.inc: outside 256x144..2560x1440 -> real frames */
+        {
+            g_fsr3_last_seq = ~0ull;
+            return false;
+        }
+        fg_bad_count(1, "fsr3");
 
         const bool first = (g_fsr3_last_seq != seq - 1ull) || (count < 1ull);
         g_fsr3_last_seq = seq;
@@ -822,6 +830,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         const float t1 = 2.0f / 3.0f;
 
         fsr3_push pc = {};
+        pc.rw = rw;
+        pc.rh = rh;
         pc.num_levels = FSR3_LEVELS;
         pc.seq = (uint32_t)seq;
         pc.flags = (sw_hdr ? 1u : 0u) | (g_fg_hud_mask ? 4u : 0u) | (first ? 16u : 0u) |
@@ -994,6 +1004,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         {
             const int l = 8 - step;
             const bool has_of_step = run_of && (step < 5);
+            fpc.rw = g_fg_lvl_w[l]; /* mvfg.comp pass 5: the level's size (FSR3 fills the whole 1280x720 level 1) */
+            fpc.rh = g_fg_lvl_h[l];
             fsr3_fg_dispatch(cmd, 5, g_fg_set_up[0][l], fpc, g_fg_lvl_w[l], g_fg_lvl_h[l], gens == 1u && !has_of_step);
             if (gens > 1u)
                 fsr3_fg_dispatch(cmd, 5, g_fg_set_up[1][l], fpc, g_fg_lvl_w[l], g_fg_lvl_h[l], !has_of_step);
