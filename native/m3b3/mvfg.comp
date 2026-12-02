@@ -856,8 +856,24 @@ void main()
     const vec2 c = vec2(p) + 0.5;
     const vec2 qA = c + pc.t * m;
     const vec2 qB = c - (1.0 - pc.t) * m;
-    const vec4 cA = bilinear(frameA, qA, fsz);
-    const vec4 cB = bilinear(frameB, qB, fsz);
+    /* 2026-12-02: a sharper read. A sample between four texels is their mean, and on fine grain (asphalt, foliage)
+     * that mean is a blur: with one sample per pixel the generated frames still had 73-84 % of the real frames'
+     * detail in a pan (console captures, 11.60, PSSR 35 %; 64-76 % with the two samples blended). The read position
+     * is pulled towards the nearest texel's centre - its fraction through a smoothstep, twice - so most pixels read
+     * (nearly) one texel and only those close to half-way mix two: the same single filtered read, no jagged edges.
+     * Positions for the tests below (UI, depth) stay the true ones. /data/ps5-fg-blend2 (bit 5) reads as before. */
+    vec2 rqA = qA, rqB = qB;
+    if ((pc.hud_mask & 32u) == 0u)
+    {
+        vec2 f = fract(qA - 0.5);
+        f = f * f * (3.0 - 2.0 * f);
+        rqA = floor(qA - 0.5) + 0.5 + f * f * (3.0 - 2.0 * f);
+        f = fract(qB - 0.5);
+        f = f * f * (3.0 - 2.0 * f);
+        rqB = floor(qB - 0.5) + 0.5 + f * f * (3.0 - 2.0 * f);
+    }
+    const vec4 cA = bilinear(frameA, rqA, fsz);
+    const vec4 cB = bilinear(frameB, rqB, fsz);
     const vec2 lim = vec2(osz);
     const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
     const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
