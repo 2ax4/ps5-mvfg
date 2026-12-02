@@ -277,7 +277,8 @@ void main()
     bool mvCorruptCur = (tags.tag[9u + slot_of(pc.seq)] >= 64u);
     bool mvCorruptPrv = (tags.tag[9u + slot_of(pc.seq - 1u)] >= 64u);
     bool copyOrFirst = ((pc.flags & (2u | 16u)) != 0u);
-    bool passthrough = copyOrFirst || mvCorruptCur || ((pc.flags & 8u) != 0u) ||
+    bool ofDisabled = ((pc.flags & 256u) != 0u);
+    bool passthrough = copyOrFirst || (mvCorruptCur && ofDisabled) || ((pc.flags & 8u) != 0u) ||
                        (tCur == (pc.seq | STALE)) || (tPrv == ((pc.seq - 1u) | STALE)) ||
                        (tCur == (pc.seq | CUT)) || (tCur != pc.seq);
     if (passthrough)
@@ -316,6 +317,58 @@ void main()
     {
         vec4 hold = t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0);
         imageStore(outImg, o, dbg_on() ? dbg_px(hold, 1) : hold);
+        return;
+    }
+
+    // Overwritten motion_tex (hurt / low-stamina vignette / weapon-wheel post-TAA2U aliasing):
+    // keep full 60/120 FPS via FSR3's own Optical Flow (computed purely from frameA/frameB) with exact UI masks.
+    if (mvCorruptCur)
+    {
+        vec4 rawA0 = texelFetch(frameA, o, 0);
+        vec4 rawB0 = texelFetch(frameB, o, 0);
+        vec4 pxB0  = decode_px(rawB0);
+        vec3 near0 = (t < 0.5) ? decode_px(rawA0).rgb : pxB0.rgb;
+        vec3 outRgb = near0;
+        uint nearSeq = (t < 0.5) ? (pc.seq - 1u) : pc.seq;
+        bool onUi = (exact && uim(nearSeq, o)) ||
+                    (hudOn && (on_compass(o, compass_up) ||
+                               in_up_box(o, money_up, bars_up, popup_up, phone_up, notif_up)));
+        if (!onUi)
+        {
+            vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
+            float of2 = dot(mOF, mOF);
+            if (!any(isnan(mOF)) && !any(isinf(mOF)) && of2 > 0.25 && of2 < 360000.0)
+            {
+                vec2 qAof = c + t * mOF;
+                vec2 qBof = c - (1.0 - t) * mOF;
+                bool vA = (qAof.x >= 0.0 && qAof.y >= 0.0 && qAof.x < fsz.x && qAof.y < fsz.y) &&
+                          !(exact && uim_at(pc.seq - 1u, qAof)) &&
+                          !(map_up && on_minimap(qAof, 2.0));
+                bool vB = (qBof.x >= 0.0 && qBof.y >= 0.0 && qBof.x < fsz.x && qBof.y < fsz.y) &&
+                          !(exact && uim_at(pc.seq, qBof)) &&
+                          !(map_up && on_minimap(qBof, 2.0));
+                vec3 cA = vA ? sample_col(frameA, qAof, invFsz, hiPx).rgb : vec3(0.0);
+                vec3 cB = vB ? sample_col(frameB, qBof, invFsz, hiPx).rgb : vec3(0.0);
+                if (vA && vB)
+                {
+                    float dw = max3(abs(cA - cB));
+                    float bThr = is_10bit() ? 22.0 : 28.0;
+                    float sThr = is_10bit() ? 48.0 : 60.0;
+                    float k = clamp((dw - bThr) * (1.0 / (sThr - bThr)), 0.0, 1.0);
+                    outRgb = mix(cA, cB, mix(t, (t < 0.5) ? 0.0 : 1.0, k));
+                    dbg = 4;
+                }
+                else if (vA)
+                    outRgb = cA, dbg = 6;
+                else if (vB)
+                    outRgb = cB, dbg = 8;
+            }
+        }
+        if ((pc.flags & 8192u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) && uim(nearSeq, o))
+            outRgb = mix(outRgb, is_10bit() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6);
+        if (dbg_on())
+            outRgb = mix(outRgb, dbg_col(dbg), 0.5);
+        imageStore(outImg, o, encode_px(outRgb, pxB0.a));
         return;
     }
 
