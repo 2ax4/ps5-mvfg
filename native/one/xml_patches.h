@@ -6,7 +6,9 @@
  *       <PatchList><Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />...</PatchList>
  *     </Metadata>
  *   </Patch>
- * An address is the eboot's at its usual base (0x400000). Line types applied: bytes (hex digits, spaces allowed),
+ * An address is the eboot's at its usual base (0x400000), unless the entry says otherwise with an ImageBase attribute
+ * (<Metadata ... ImageBase="0x00000000">: its addresses are then relative to that base); xp_entry_line moves every
+ * line to the usual base, so the rest of the payload sees one convention. Line types applied: bytes (hex digits, spaces allowed),
  * bytes8 / bytes16 / bytes32 / bytes64 (a number, written little-endian), float32 / float64, utf8 (the text itself).
  * Any other type (mask, mask_jump32, utf16, ...) makes the whole entry "not supported": an entry is applied whole or
  * not at all. Host test: native/one/tests/xml_patches_test.c. */
@@ -23,17 +25,19 @@
 #define XP_SHORT_MAX 32
 #define XP_WHY_MAX 80
 #define XP_LINE_MAX 4096 /* the bytes one line may write */
+#define XP_BASE 0x400000u  /* the base an entry's addresses are relative to when it has no ImageBase */
 
 struct xp_entry {
     char name[XP_NAME_MAX], note[XP_NOTE_MAX], appver[XP_SHORT_MAX], appelf[XP_SHORT_MAX];
     size_t body, body_end; /* the entry's text between <Metadata ...> and </Metadata> (empty when self-closed) */
     uint32_t id;           /* FNV-1a of the name and every line: an edited patch is a new one (switched off again) */
+    uint32_t imagebase;    /* its ImageBase attribute, XP_BASE when there is none */
     int nlines, unsupported, bad;
     char why[XP_WHY_MAX]; /* the first problem, in words ("" = none) */
 };
 struct xp_line {
     char type[16];
-    uint32_t addr; /* as written (the eboot at 0x400000) */
+    uint32_t addr; /* the eboot at 0x400000: xp_next_line gives it as written, xp_entry_line moved by the ImageBase */
     uint32_t len;
     uint8_t bytes[XP_LINE_MAX];
 };
@@ -346,8 +350,26 @@ static int xp_next_line(const char *buf, size_t end, size_t *pos, struct xp_line
     return XP_LINE_UNSUPPORTED;
 }
 
+/* the next line of entry e from *pos, as xp_next_line, with its address moved from e's ImageBase to the usual base
+ * (XP_BASE). A line that does not fit there (below the ImageBase, or past 4 GiB) is bad. With no ImageBase, or
+ * ImageBase 0x400000, the address stays as written. */
+static int xp_entry_line(const struct xp_entry *e, const char *buf, size_t *pos, struct xp_line *l, char *why,
+                         size_t why_cap) {
+    const int r = xp_next_line(buf, e->body_end, pos, l, why, why_cap);
+    if ((r != XP_LINE_OK && r != XP_LINE_UNSUPPORTED) || e->imagebase == XP_BASE)
+        return r;
+    const uint64_t a = (uint64_t)l->addr + XP_BASE;
+    if (l->addr < e->imagebase || a - e->imagebase > 0xffffffffull) {
+        snprintf(why, why_cap, "a line's address %#x is below its ImageBase %#x", l->addr, e->imagebase);
+        return XP_LINE_BAD;
+    }
+    l->addr = (uint32_t)(a - e->imagebase);
+    return r;
+}
+
 /* the next <Metadata> entry from *pos: 1 (e filled, *pos past it), 0 none left. Lines are checked (and hashed into
- * e->id) here; xp_next_line on [e->body, e->body_end) gives them again for the writes. */
+ * e->id, at the usual base: an entry without ImageBase keeps the id it always had) here; xp_entry_line on
+ * [e->body, e->body_end) gives them again for the writes. */
 static int xp_next_entry(const char *buf, size_t len, size_t *pos, struct xp_entry *e) {
     static struct xp_line l; /* 4 KiB: not on the stack */
     const char *end = buf + len;
@@ -368,6 +390,19 @@ static int xp_next_entry(const char *buf, size_t len, size_t *pos, struct xp_ent
     xp_attr_text(t, te, "AppElf", e->appelf, sizeof(e->appelf));
     if (!e->name[0])
         snprintf(e->name, sizeof(e->name), "(no name)");
+    e->imagebase = XP_BASE;
+    {
+        const char *bs, *bse;
+        uint64_t v = 0;
+        if (xp_attr_raw(t, te, "ImageBase", &bs, &bse)) {
+            if (xp_number(bs, bse, &v) && v <= 0xffffffffull)
+                e->imagebase = (uint32_t)v;
+            else {
+                snprintf(e->why, sizeof(e->why), "its ImageBase is not a number");
+                e->bad = 1;
+            }
+        }
+    }
     e->body = e->body_end = (size_t)(te + 1 - buf);
     if (te[-1] != '/') { /* not self-closed: up to </Metadata> */
         const char *close = xp_find(te + 1, end, "</Metadata>");
@@ -387,7 +422,7 @@ static int xp_next_entry(const char *buf, size_t len, size_t *pos, struct xp_ent
     size_t lp = e->body;
     for (;;) {
         char why[XP_WHY_MAX] = "";
-        const int r = xp_next_line(buf, e->body_end, &lp, &l, why, sizeof(why));
+        const int r = xp_entry_line(e, buf, &lp, &l, why, sizeof(why));
         if (r == XP_LINE_NONE)
             break;
         e->nlines++;

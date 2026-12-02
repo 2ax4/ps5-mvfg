@@ -126,7 +126,7 @@ static int up_known_crash(const char *b, const struct xp_entry *e) {
     static struct xp_line l;
     size_t pos = e->body;
     char lwhy[XP_WHY_MAX];
-    while (xp_next_line(b, e->body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+    while (xp_entry_line(e, b, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
         if (up_overlaps(l.addr, l.len, UP_WEATHER_HOOK, 7u))
             return 1;
     return 0;
@@ -285,7 +285,7 @@ static int up_wants_site(uint32_t addr, uint32_t len) {
             continue;
         size_t pos = u->e.body;
         char lwhy[XP_WHY_MAX];
-        while (xp_next_line(up_files[u->file].buf, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+        while (xp_entry_line(&u->e, up_files[u->file].buf, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
             if (up_overlaps(l.addr, l.len, addr, len))
                 return 1;
     }
@@ -303,7 +303,7 @@ static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
             continue;
         size_t pos = u->e.body;
         char lwhy[XP_WHY_MAX];
-        while (m < cap && xp_next_line(up_files[u->file].buf, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+        while (m < cap && xp_entry_line(&u->e, up_files[u->file].buf, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
             if (l.addr >= GP_BASE) {
                 va[m] = l.addr - GP_BASE;
                 len[m] = l.len;
@@ -342,7 +342,7 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
         uint32_t undo_need = 0; /* bytes the lines that change something will overwrite */
         char lwhy[XP_WHY_MAX] = "";
         u->why[0] = 0;
-        for (int r; !u->why[0] && (r = xp_next_line(b, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy))) != XP_LINE_NONE;
+        for (int r; !u->why[0] && (r = xp_entry_line(&u->e, b, &pos, &l, lwhy, sizeof(lwhy))) != XP_LINE_NONE;
              line++) {
             if (r != XP_LINE_OK) {
                 snprintf(u->why, sizeof(u->why), "line %d: %s", line + 1, lwhy);
@@ -398,7 +398,10 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
         int n = 0, failed = 0;
         uint32_t nundo = 0, undo_off = 0;
         out("your patch \"%s\" (%s, %d line%s):\n", u->e.name, up_files[u->file].name, line, line == 1 ? "" : "s");
-        while (!failed && xp_next_line(b, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK) {
+        if (u->e.imagebase != XP_BASE)
+            out("  (its ImageBase is %#x: the addresses below are moved to the usual base %#x)\n", u->e.imagebase,
+                XP_BASE);
+        while (!failed && xp_entry_line(&u->e, b, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK) {
             const uint32_t va = l.addr - GP_BASE;
             char was[24], now[24];
             n++;

@@ -152,6 +152,12 @@ static int first_line(const char *xml, struct xp_line *l, char *why) {
     size_t lp = e.body;
     return xp_next_line(xml, e.body_end, &lp, l, why, XP_WHY_MAX);
 }
+static int first_entry_line(const char *xml, struct xp_entry *e, struct xp_line *l, char *why) {
+    if (!one_entry(xml, e))
+        return -1;
+    size_t lp = e->body;
+    return xp_entry_line(e, xml, &lp, l, why, XP_WHY_MAX);
+}
 #define ENTRY(attrs, lines) "<Patch><Metadata " attrs "><PatchList>" lines "</PatchList></Metadata></Patch>"
 static void test_edges(void) {
     struct xp_entry e;
@@ -220,6 +226,39 @@ static void test_edges(void) {
     CHECK(a.id == c.id, "the note does not change the id");
     one_entry(ENTRY("Name=\"x\"", "<Line Type=\"bytes\" Address=\"0x500000\" Value=\"91\"/>"), &c);
     CHECK(a.id != c.id, "a changed value changes the id");
+    /* ImageBase (PS Patch System files that give addresses relative to 0): moved to the usual base 0x400000 */
+    CHECK(first_entry_line(ENTRY("Name=\"ib\" ImageBase=\"0x00000000\"",
+                                 "<Line Type=\"bytes\" Address=\"0x00a724cd\" Value=\"90\"/>"),
+                           &e, &l, why) == XP_LINE_OK &&
+              e.imagebase == 0 && l.addr == 0x00e724cdu && !e.bad,
+          "ImageBase 0: %#x (imagebase %#x)", l.addr, e.imagebase);
+    CHECK(first_line(ENTRY("Name=\"ib\" ImageBase=\"0x00000000\"",
+                           "<Line Type=\"bytes\" Address=\"0x00a724cd\" Value=\"90\"/>"),
+                     &l, why) == XP_LINE_OK &&
+              l.addr == 0x00a724cdu,
+          "xp_next_line still gives the address as written");
+    one_entry(ENTRY("Name=\"ib\" ImageBase=\"0x0\"", "<Line Type=\"bytes\" Address=\"0x00a724cd\" Value=\"90\"/>"), &a);
+    one_entry(ENTRY("Name=\"ib\"", "<Line Type=\"bytes\" Address=\"0x00e724cd\" Value=\"90\"/>"), &c);
+    CHECK(a.id == c.id, "the same patch with ImageBase 0 has the id of the one at the usual base");
+    one_entry(ENTRY("Name=\"x\" ImageBase=\"0x400000\"", "<Line Type=\"bytes\" Address=\"0x500000\" Value=\"90\"/>"),
+              &c);
+    one_entry(ENTRY("Name=\"x\"", "<Line Type=\"bytes\" Address=\"0x500000\" Value=\"90\"/>"), &a);
+    CHECK(a.id == c.id && c.imagebase == XP_BASE && a.imagebase == XP_BASE,
+          "ImageBase 0x400000 is the same as none (ids %08x %08x)", a.id, c.id);
+    CHECK(first_entry_line(ENTRY("Name=\"ib\" ImageBase=\"0x800000\"",
+                                 "<Line Type=\"bytes\" Address=\"0x00500000\" Value=\"90\"/>"),
+                           &e, &l, why) == XP_LINE_BAD &&
+              strstr(why, "below its ImageBase") && e.bad,
+          "an address below its ImageBase: %s", why);
+    CHECK(first_entry_line(ENTRY("Name=\"ib\" ImageBase=\"0x0\"",
+                                 "<Line Type=\"bytes\" Address=\"0xfffff000\" Value=\"90\"/>"),
+                           &e, &l, why) == XP_LINE_BAD &&
+              e.bad,
+          "an address moved past 4 GiB");
+    CHECK(one_entry(ENTRY("Name=\"ib\" ImageBase=\"zz\"", "<Line Type=\"bytes\" Address=\"0x500000\" Value=\"90\"/>"),
+                    &e) == 1 &&
+              e.bad && strstr(e.why, "ImageBase"),
+          "ImageBase that is not a number: %s", e.why);
     CHECK(one_entry("<Patch><Metadata Name=\"u\"><PatchList><Line Type=\"bytes\" Address=\"0x500000\" Value=\"90\"/>",
                     &e) == 1 &&
               e.bad,
@@ -269,6 +308,9 @@ static void test_apply(const char *repo_xml) {
     const int nb = gp_index("noblur");
     char blur[160];
     snprintf(blur, sizeof(blur), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"ffff\"/>", GP_PATCHES[nb].lines[0].addr);
+    char blur0[160]; /* the same line at ImageBase 0 */
+    snprintf(blur0, sizeof(blur0), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"ffff\"/>",
+             GP_PATCHES[nb].lines[0].addr - GP_BASE);
     char cave[160];
     snprintf(cave, sizeof(cave), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"cc\"/>", FP_CAVE_VA + GP_BASE + 0x10);
     /* long lines (v0.5.1): a 200-byte code line plus a jump, and an entry whose 100-byte line fails mid-write */
@@ -286,7 +328,7 @@ static void test_apply(const char *repo_xml) {
              "<Line Type=\"bytes\" Address=\"0x00900000\" Value=\"aa\"/>"
              "<Line Type=\"bytes\" Address=\"0x00900100\" Value=\"%s\"/></PatchList></Metadata>\n",
              hex200, hex100);
-    char a[6144];
+    char a[8192];
     snprintf(a, sizeof(a),
              "<Patch><TitleID><ID>PPSA38500</ID></TitleID>\n"
              "<Metadata Name=\"Good\" AppVer=\"01.002.001\" AppElf=\"eboot.bin\"><PatchList>"
@@ -307,6 +349,10 @@ static void test_apply(const char *repo_xml) {
              "<Line Type=\"bytes\" Address=\"0x045ec831\" Value=\"9090909090909090\" />"
              "<Line Type=\"bytes\" Address=\"0x04373ef3\" Value=\"9090909090909090\" />"
              "<Line Type=\"bytes\" Address=\"0x0afab4a0\" Value=\"3ec3ae39\" /></PatchList></Metadata>\n"
+             /* ImageBase 0 (addresses relative to 0): written 0x400000 higher than written, and checked there */
+             "<Metadata Name=\"Base zero\" AppVer=\"01.002.001\" ImageBase=\"0x00000000\"><PatchList>"
+             "<Line Type=\"bytes\" Address=\"0x00a80000\" Value=\"77\"/></PatchList></Metadata>\n"
+             "<Metadata Name=\"Base zero blur\" AppVer=\"01.002.001\" ImageBase=\"0x0\"><PatchList>%s</PatchList></Metadata>\n"
              "<Metadata Name=\"Other elf\" AppVer=\"01.002.001\" AppElf=\"libfoo.prx\"><PatchList>"
              "<Line Type=\"bytes\" Address=\"0x00700000\" Value=\"55\"/></PatchList></Metadata>\n"
              "%s"
@@ -315,7 +361,7 @@ static void test_apply(const char *repo_xml) {
              "<Line Type=\"bytes\" Address=\"0x0936a400\" Value=\"803d49c9820400\"/>"
              "<Line Type=\"bytes\" Address=\"0x0191bf25\" Value=\"e9d6e4a407cccc\"/></PatchList></Metadata>\n"
              "</Patch>\n",
-             cave, blur, longs);
+             cave, blur, blur0, longs);
     char p[400];
     snprintf(p, sizeof(p), "%s/a.xml", g_ours);
     put(p, a);
@@ -325,7 +371,7 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 9 + 12, "entries %d (9 + 12: the duplicate once, Weather included)", up_n);
+    CHECK(up_n == 11 + 12, "entries %d (11 + 12: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
     /* v0.6 TEST 3: the Weather fix (its hook at 0x0191bf25) is unavailable by default, with the reason */
     CHECK(find("Weather") && find("Weather")->state == UP_NA && strcmp(find("Weather")->why, UP_CRASH_WHY) == 0,
           "Weather: unavailable by default (%d \"%s\")", find("Weather") ? find("Weather")->state : -1,
@@ -336,19 +382,19 @@ static void test_apply(const char *repo_xml) {
     CHECK(find("Other elf") && find("Other elf")->state == UP_NA, "another elf is unavailable");
     CHECK(up_want == 0, "nothing switched on yet");
     const char *on[] = {"Good", "Cave", "Blur clash", "Overlap good", "Old version", "Mask", "Outside", "Noop", "60 FPS",
-                        "Long", "Fails", "Weather"};
+                        "Long", "Fails", "Weather", "Base zero", "Base zero blur"};
     for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++)
         switch_on(on[i]);
     up_load();
-    CHECK(up_want == 9, "switched on and usable: %d (9 expected)", up_want);
+    CHECK(up_want == 11, "switched on and usable: %d (11 expected)", up_want);
     /* the allow switch makes the Weather fix usable again (it is switched on above), and gone again without it */
     mkdir(g_allow, 0777);
     up_load();
-    CHECK(find("Weather") && find("Weather")->state == UP_WANT && up_want == 10, "Weather: usable with the allow switch (%d, want %d)",
+    CHECK(find("Weather") && find("Weather")->state == UP_WANT && up_want == 12, "Weather: usable with the allow switch (%d, want %d)",
           find("Weather") ? find("Weather")->state : -1, up_want);
     rmdir(g_allow);
     up_load();
-    CHECK(find("Weather") && find("Weather")->state == UP_NA && up_want == 9, "Weather: unavailable again (want %d)", up_want);
+    CHECK(find("Weather") && find("Weather")->state == UP_NA && up_want == 11, "Weather: unavailable again (want %d)", up_want);
     /* 0.6: a switched-on frame-rate entry ("60 FPS" writes the game's frame step) keeps "40 LOCK" from going on by
      * itself with 120 Hz FORCED (patches.inc) */
     CHECK(up_wants_site(0x0afab4a0u, 4) == 1, "the frame step is written by a switched-on entry");
@@ -379,6 +425,15 @@ static void test_apply(const char *repo_xml) {
     }
     u = find("Blur clash");
     CHECK(u->state == UP_SKIPPED && strstr(u->why, "built-in"), "Blur clash: %d %s", u->state, u->why);
+    /* ImageBase 0: written at its real place (0x400000 above the number in the file), not 4 MiB below it, and its
+     * lines meet the same checks there (the built-in motion-blur patch is on) */
+    u = find("Base zero");
+    CHECK(u->state == UP_APPLIED && g_mem[0xa80000] == 0x77 && g_mem[0x680000] == 0, "Base zero: %d %s (at %02x, 4 MiB below %02x)",
+          u->state, u->why, g_mem[0xa80000], g_mem[0x680000]);
+    CHECK(strstr(g_out, "its ImageBase is 0: the addresses below are moved to the usual base 0x400000"),
+          "the log says the addresses were moved");
+    u = find("Base zero blur");
+    CHECK(u->state == UP_SKIPPED && strstr(u->why, "built-in"), "Base zero blur: %d %s", u->state, u->why);
     u = find("Overlap good");
     CHECK(u->state == UP_SKIPPED && strstr(u->why, "overlaps your \"Good\"") && g_mem[0x100002] == 0x33,
           "Overlap good: %d %s", u->state, u->why);
