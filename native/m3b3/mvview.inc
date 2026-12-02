@@ -412,7 +412,10 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
                             w[2] == g_mv_ui_words[2] && w[3] == g_mv_ui_words[3];
             fclose(f);
             if (ok)
+            {
                 memcpy(g_mv_ui_words, w, sizeof(w));
+                __atomic_store_n(&g_uiauto_state, 2, __ATOMIC_RELEASE); /* manual file overrides auto-discovery */
+            }
             flog(L, "mvview: /data/ps5-fg-uidesc.txt %s (UI layer %#llx)\n", ok ? "taken" : "IGNORED (not 8 words of a 3840x2160 view)",
                  (unsigned long long)(((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8));
         }

@@ -690,6 +690,30 @@ static void mvfg_poll(void)
 {
     /* phase 2: the switch and the UI layer's mapping (a GPU read of unmapped memory is far worse than no masks) */
     {
+        static bool logged = false;
+        if (__atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 1)
+        {
+            const bool changed = memcmp(g_mv_ui_words, g_uiauto_words, sizeof(g_mv_ui_words)) != 0;
+            memcpy(g_mv_ui_words, g_uiauto_words, sizeof(g_mv_ui_words));
+            __atomic_store_n(&g_uiauto_state, 2, __ATOMIC_RELEASE);
+            const uint64_t abase = ((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8;
+            flog("/data/ps5-worker.txt",
+                 "uimask: auto-discovered UI layer %#llx (%08x %08x %08x %08x %08x %08x %08x %08x) "
+                 "in %llu us (%u links, try %u)%s\n",
+                 (unsigned long long)abase, g_mv_ui_words[0], g_mv_ui_words[1], g_mv_ui_words[2], g_mv_ui_words[3],
+                 g_mv_ui_words[4], g_mv_ui_words[5], g_mv_ui_words[6], g_mv_ui_words[7],
+                 (unsigned long long)g_uiauto_us, g_uiauto_links, g_uiauto_tries,
+                 changed ? " -> updated" : " (matches built-in)");
+            if (changed)
+            {
+                logged = false;
+                if (g_fg_uimask_on)
+                {
+                    g_fg_uimask_on = false;
+                    g_fg_uimask_reset = true;
+                }
+            }
+        }
         const bool want = !sw_on("/data/ps5-fg-nouimask");
         const uint64_t base = ((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8;
         void *start = nullptr, *end = nullptr;
@@ -715,7 +739,6 @@ static void mvfg_poll(void)
                 covered = (uint64_t)(uintptr_t)e2, spans++;
         }
         mapped = mapped && covered >= need_end;
-        static bool logged = false;
         if (want != g_fg_uimask_want || mapped != g_fg_ui_mapped || !logged)
         {
             flog("/data/ps5-worker.txt",
