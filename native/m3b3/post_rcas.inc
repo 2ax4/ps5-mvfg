@@ -366,7 +366,9 @@ static void post_rcas_poll(void)
     {
         g_post_tried = true;
         flog("/data/ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
+        lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
         post_rcas_init(g_post_dev, g_post_alloc);
+        lsfg_heap_scope(-1);
     }
     if (rcas != g_post_rcas || color != g_post_color)
     {
@@ -427,10 +429,11 @@ static bool post_rcas_record(VkCommandBuffer cmd, uint64_t seq, int ring_idx, ui
     post_dispatch(cmd, POST_P_RCAS, g_post_set_real[ring_idx][t], pc);
 
     /* 2. Generated frames: OutputView(g, t) -> g_post_tmp -> OutputView(g, t) */
-    for (uint32_t g = 0; g < ng; g++)
+    for (uint32_t g = 0; g < ng && !FG_PROF(6); g++)
     {
         post_dispatch(cmd, POST_P_RCAS, g_post_set_gen[g][t], pc);
-        post_dispatch(cmd, POST_P_COPY, g_post_set_copy[g][t], pc);
+        if (!FG_PROF(7))
+            post_dispatch(cmd, POST_P_COPY, g_post_set_copy[g][t], pc);
     }
 
     if (save_inst)

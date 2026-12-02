@@ -115,6 +115,20 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_test_noresolve = false;
+/* dev builds only (G6_PROF=1 in front of build-m3b3c.sh): /data/ps5-fg-prof-<name> leaves one part of the block out,
+ * live, so its GPU time shows in the counters (real fps, marker wait). The picture is wrong while one is on. */
+#ifndef G6_PROF
+#define G6_PROF 0
+#endif
+#if G6_PROF
+static const char *const FG_PROF_NAMES[] = {"guard-noapply", "guard-norec", "guard-nomask", "nopyr",     "noscatter",
+                                            "noprep",        "post-nogen",  "post-nocopy",  "nohudchk",  "guard-apply1"};
+#define FG_PROF_N ((int)(sizeof(FG_PROF_NAMES) / sizeof(FG_PROF_NAMES[0])))
+static volatile uint32_t g_fg_prof = 0;
+#define FG_PROF(bit) (((g_fg_prof) >> (bit)) & 1u)
+#else
+#define FG_PROF(bit) 0u
+#endif
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 /* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
@@ -267,6 +281,8 @@ struct fg_writer
     void commit(VkDevice device) { vkUpdateDescriptorSets(device, n, w, 0, nullptr); }
 };
 
+extern "C" void lsfg_heap_dump(const char *title); /* heap.cpp: the chunks and blocks into /data/ps5-heap.txt */
+extern "C" void lsfg_heap_scope(int delta);        /* heap.cpp: +1 / -1 around building pipelines (its arena) */
 static void mvfg_init(VkDevice device, VmaAllocator allocator)
 {
     const char *const L = "/data/ps5-worker.txt";
@@ -280,10 +296,22 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
                            t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST};
     const uint64_t c0 = tsc();
+#if G6_PROF
+    lsfg_heap_dump("before MOTION's pipelines");
+#endif
+#if G6_PROF
+    bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
+              fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2);
+    lsfg_heap_dump("before MOTION's pass 6");
+    ok = ok && fg_pass(device, 6, t6, 7);
+    lsfg_heap_dump("after MOTION's pass 6");
+    ok = ok && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) && fg_pass(device, 9, t6, 7);
+#else
     const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
                     fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) &&
                     fg_pass(device, 9, t6, 7);
+#endif
     flog(L, "mvfg: 10 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
@@ -486,6 +514,24 @@ static bool fsr3_active(void); /* fsr3.inc (included after this file): FSR3 sele
 #endif
 static void mvfg_poll(void)
 {
+#if G6_PROF
+    {
+        uint32_t p = 0;
+        for (int i = 0; i < FG_PROF_N; i++)
+        {
+            char path[64];
+            snprintf(path, sizeof(path), "/data/ps5-fg-prof-%s", FG_PROF_NAMES[i]);
+            if (sw_on(path))
+                p |= 1u << i;
+        }
+        if (p != g_fg_prof)
+        {
+            g_fg_prof = p;
+            flog("/data/ps5-worker.txt", "live: PROFILING switches %#x (parts of the block left out; the picture is wrong)\n",
+                 (unsigned)p);
+        }
+    }
+#endif
     const bool mask = !sw_on("/data/ps5-fg-nohudmask");
     if (mask != g_fg_hud_mask)
     {
@@ -662,12 +708,24 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
     const uint32_t tgt = target & 1u;
     pc.half_ = 0;
     fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, 1, 1);
-    pc.half_ = 1;
-    fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
-    pc.half_ = 2;
-    fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+    if (!FG_PROF(2))
+    {
+        pc.half_ = 1;
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+        pc.half_ = 2;
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW / 8u, FG_RH / 8u);
+    }
+    /* v0.8: the per-pixel tests once per render pixel and block (the keys buffer's second half), not once per 4K
+     * pixel and generated frame */
+    if (!FG_PROF(1))
+    {
+        pc.half_ = 4;
+        fg_dispatch(cmd, 8, g_fg_set_resolve[r][0][tgt], pc, FG_RW, FG_RH);
+    }
     for (uint32_t g = 0; g < gens; g++)
     {
+        if (FG_PROF(0) || (FG_PROF(9) && g != 0))
+            continue;
         pc.half_ = 3;
         pc.t = g == 0 ? pc.t0 : pc.t1;
         fg_dispatch(cmd, 8, g_fg_set_resolve[r][g][tgt], pc, FG_OW, FG_OH);
@@ -737,10 +795,14 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_blocks++;
     if (!can)
         return false;
-    fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
-    fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
-    fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
-    for (uint32_t h = 0; h < gens; h++)
+    if (!FG_PROF(5))
+        fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
+    if (!FG_PROF(4))
+    {
+        fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
+        fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
+    }
+    for (uint32_t h = 0; h < gens && !FG_PROF(3); h++)
     {
         for (int l = 0; l < FG_LEVELS; l++)
             fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
@@ -748,7 +810,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
-    if (pc.hud_mask & 1u)
+    if ((pc.hud_mask & 1u) && !FG_PROF(8))
     {
         /* twice: half_ 0 - one invocation: the votes' reset and, unless the boxes are always on (bit 4), the minimap /
          * compass check; half_ 1 - the HUD elements' votes, one grid point per invocation (FG_HUD_GROUPS groups) */

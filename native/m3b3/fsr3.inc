@@ -627,7 +627,9 @@ static void fsr3_poll(void)
         g_fsr3_tried = true;
         flog("/data/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
                                      "meanwhile)\n");
+        lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
         fsr3_init(g_fsr3_dev, g_fsr3_alloc);
+        lsfg_heap_scope(-1);
         if (!g_fsr3_ready)
             flog("/data/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
     }

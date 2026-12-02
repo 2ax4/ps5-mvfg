@@ -183,6 +183,44 @@ bool on_compass(ivec2 q, bool compass_up)
     return compass_up && q.x >= 1320 && q.x < 2520 && q.y >= 30 && q.y < 170;
 }
 
+/* 2026-12-02, the compass with 8-bit buffers, per pixel (mvfg.comp's in_compass / ui_opaque_at / like_near with the
+ * whole story: keep the two in step). Opaque UI - the centre disc, the markers - by the game's alpha; the letters,
+ * see-through, by colour and alpha: a pixel with nothing like it around the place the world's motion gives it in the
+ * other frame is not the world. Before, every sample that landed in the box was thrown out: the world behind the compass
+ * was held (a rectangle in a fast pan) and at the box's ends letters and markers were half overwritten. */
+bool ui_opaque_at(sampler2D s, vec2 q, ivec2 hi)
+{
+    ivec2 i = ivec2(floor(q - 0.5));
+    return fetch_col(s, i, hi).a >= 200.0 || fetch_col(s, i + ivec2(1, 0), hi).a >= 200.0 ||
+           fetch_col(s, i + ivec2(0, 1), hi).a >= 200.0 || fetch_col(s, i + ivec2(1, 1), hi).a >= 200.0;
+}
+
+/* is there a pixel like c somewhere around q in s - its colour within thr and its alpha within 10 (a see-through
+ * letter raises the alpha of the world behind it by 25 or more)? The place itself, 3 and 6 px along the axes, 5 px
+ * diagonally. Offsets computed, not a table (dbg_col below: a dynamically indexed local array crashed the console's
+ * compiler once). */
+bool like_near(sampler2D s, vec4 c, ivec2 q, ivec2 hi, float thr)
+{
+    for (int k = 0; k < 13; ++k)
+    {
+        ivec2 d = ivec2(0);
+        if (k >= 9)
+            d = ivec2(((k - 9) & 1) == 0 ? 5 : -5, k < 11 ? 5 : -5);
+        else if (k >= 1)
+        {
+            int r = k < 5 ? 3 : 6, j = (k - 1) & 3;
+            d = ivec2(j == 0 ? r : (j == 1 ? -r : 0), j == 2 ? r : (j == 3 ? -r : 0));
+        }
+        vec4 v = fetch_col(s, q + d, hi);
+        if (max3(abs(v.rgb - c.rgb)) <= thr && abs(v.a - c.a) <= 10.0)
+            return true;
+    }
+    return false;
+}
+
+/* the bar's fixed line (rows 65..76): see-through, so a sample from its rows carries its veil */
+bool on_compass_line(ivec2 q) { return q.y >= 64 && q.y < 78 && q.x >= 1340 && q.x < 2500; }
+
 ivec2 to_m720(vec2 pos4K, ivec2 hiM)
 {
     return clamp(ivec2(pos4K * (1.0 / S_MV)), ivec2(0), hiM);
@@ -443,6 +481,7 @@ void main()
     }
 
     bool hudBoth = false;
+    bool cmp8 = compass_up && !is_10bit(); /* the compass per pixel (ui_opaque_at above), as one box with 10-bit buffers */
     bool panelA = map_up && on_minimap(qA, 2.0);
     bool panelB = map_up && on_minimap(qB, 2.0);
     if (panelA) visA = false;
@@ -454,9 +493,9 @@ void main()
          * highway sign, a window) lost all its samples there and was held still: garbled letters, a window split at the
          * box's edge. The phone panel is frosted glass (its pixels follow the blurred world), so its whole box. */
         ivec2 iqA = ivec2(qA), iqB = ivec2(qB);
-        bool hA = inA && (on_compass(iqA, compass_up) || in_phone_box(iqA, phone_up) ||
+        bool hA = inA && (on_compass(iqA, compass_up && !cmp8) || in_phone_box(iqA, phone_up) ||
                           (in_up_box(iqA, money_up, bars_up, popup_up, false, notif_up) && still_at(iqA, hiPx, 10.0)));
-        bool hB = inB && (on_compass(iqB, compass_up) || in_phone_box(iqB, phone_up) ||
+        bool hB = inB && (on_compass(iqB, compass_up && !cmp8) || in_phone_box(iqB, phone_up) ||
                           (in_up_box(iqB, money_up, bars_up, popup_up, false, notif_up) && still_at(iqB, hiPx, 10.0)));
         if (hA) visA = false;
         if (hB) visB = false;
@@ -473,6 +512,38 @@ void main()
     vec3 holdCol = (du < 10.0) ? u0 : near0;
 
     bool sameSurfO = same_surface_z(zA0, zB0, zP);
+
+    if (cmp8 && m2 > 4.0 && ((inA && on_compass(ivec2(qA), true)) || (inB && on_compass(ivec2(qB), true))))
+    {
+        /* a sample that read an opaque piece of the bar (a marker, the centre disc) carries it: thrown out. Only
+         * where the two samples differ: a blown-out sky is 255 too, and the same in both */
+        bool differ = dw > 24.0 || !inA || !inB;
+        bool sA = differ && inA && on_compass(ivec2(qA), true) && ui_opaque_at(frameA, qA, hiPx);
+        bool sB = differ && inB && on_compass(ivec2(qB), true) && ui_opaque_at(frameB, qB, hiPx);
+        /* the letters: where the two samples disagree (colour, or alpha), one that has nothing like it around the
+         * other's place is not the world; neither found: nothing to warp from, the nearer real frame */
+        if (!sA && !sB && inA && inB)
+        {
+            vec4 tA = vec4(cA, fetch_col(frameA, ivec2(qA), hiPx).a);
+            vec4 tB = vec4(cB, fetch_col(frameB, ivec2(qB), hiPx).a);
+            if (differ || abs(tA.a - tB.a) > 10.0)
+            {
+                sA = !like_near(frameB, tA, ivec2(qB), hiPx, 24.0);
+                sB = !like_near(frameA, tB, ivec2(qA), hiPx, 24.0);
+            }
+        }
+        /* the fixed line's veil does not belong on a pixel that is not on the line (a second, shifted line). After
+         * the letters' test, not instead of it (mvfg.comp) */
+        if (!on_compass_line(o))
+        {
+            sA = sA || (inA && on_compass_line(ivec2(qA)));
+            sB = sB || (inB && on_compass_line(ivec2(qB)));
+        }
+        if (sA) visA = false;
+        if (sB) visB = false;
+        if ((sA && sB) || (sA && !visB) || (sB && !visA))
+            hudBoth = true;
+    }
 
     // Unlisted UI source & destination protection:
     // Uses 2D X+Y still_edge_2d in 10-bit HDR so 1D horizons, wires, and poles never false-trigger!
@@ -645,7 +716,36 @@ void main()
 
     if (hudOn)
     {
-        if (on_compass(o, compass_up) || in_up_box(o, money_up, bars_up, popup_up, phone_up, notif_up))
+        if (cmp8 && on_compass(o, true))
+        {
+            /* the nearer real frame's opaque UI by its alpha; the fixed line where the samples come from other rows
+             * (see-through: a sample from its own rows carries it, one from above or below does not); a letter by
+             * its colour (mvfg.comp's compass branch) */
+            vec4 n0 = vec4(near0, (t < 0.5) ? pxA0.a : pxB0.a);
+            bool held = false;
+            if (m2 > 4.0)
+            {
+                if (on_compass_line(o) && abs(mGame.y) * max(t, 1.0 - t) > 0.75)
+                    held = true;
+                else
+                {
+                    vec2 qo = (t < 0.5) ? c - mGame : c + mGame;
+                    vec3 other0 = (t < 0.5) ? sample_col(frameB, qo, invFsz, hiPx).rgb
+                                            : sample_col(frameA, qo, invFsz, hiPx).rgb;
+                    float otherA = (t < 0.5) ? fetch_col(frameB, ivec2(qo), hiPx).a : fetch_col(frameA, ivec2(qo), hiPx).a;
+                    bool otherColour = max3(abs(near0 - other0)) > 24.0;
+                    /* opaque by its alpha - unless the world's motion explains it (a blown-out sky is 255 too) */
+                    if (n0.a >= 200.0)
+                        held = otherColour;
+                    else if (otherColour || abs(n0.a - otherA) > 10.0)
+                        held = (t < 0.5) ? !like_near(frameB, n0, ivec2(qo), hiPx, 24.0)
+                                         : !like_near(frameA, n0, ivec2(qo), hiPx, 24.0);
+                }
+            }
+            if (held)
+                outRgb = near0, dbg = 13;
+        }
+        else if (on_compass(o, compass_up) || in_up_box(o, money_up, bars_up, popup_up, phone_up, notif_up))
         {
             vec3 other0 = (t < 0.5) ? sample_col(frameB, c - mGame, invFsz, hiPx).rgb
                                     : sample_col(frameA, c + mGame, invFsz, hiPx).rgb;
@@ -660,7 +760,10 @@ void main()
                 still = still_at(q, hiPx, 3.0);
             }
             bool unexplained = (max3(abs(near0 - other0)) > 24.0) || (dw > 36.0);
-            if ((still && unexplained) || (in_phone_box(o, phone_up) && du < 12.0 && unexplained))
+            /* 2026-12-02: the compass's letters and markers slide - never "still", so near the box's ends (one sample
+             * from outside the box) they were half overwritten by the world. In the compass box unexplained alone. */
+            if ((still && unexplained) || (on_compass(o, compass_up) && unexplained) ||
+                (in_phone_box(o, phone_up) && du < 12.0 && unexplained))
                 outRgb = near0, dbg = 13;
         }
         else if (map_up && on_minimap(c, 34.0))

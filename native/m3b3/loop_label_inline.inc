@@ -1559,6 +1559,47 @@ static void refresh_track(void)
              (double)g_tsc_hz / (double)g_period_ticks);
     }
 }
+/* 2026-12-02: a job module_start hands to the frame worker and waits for - for the worker's 8 MiB stack. On 13.00 under
+ * the backport shim the driver cannot start its own 32 MiB compile thread during start-up (no room for that stack in
+ * the heap's one chunk: /data/ps5-heap.txt), so a pipeline built in module_start is compiled on module_start's own
+ * thread, whose stack is whatever the loader's thread was given. MOTION's resolve is the largest shader built at
+ * start-up and the compiler recurses over its control flow (fifteen levels of nir_opt_copy_prop_vars in a klog
+ * backtrace): it is built where there is room. (That backtrace's crash itself was the game's heap running out, not
+ * the stack - heap.cpp's arena.) The worker only idles until the flip hook is installed. */
+static void *volatile g_worker_job = nullptr; /* a void (*)(void *) */
+static void *volatile g_worker_job_arg = nullptr;
+static volatile uint32_t g_worker_job_done = 0;
+/* true: fn(arg) has run on the worker. false: the worker did not take it within timeout_ms - the caller runs it */
+static bool worker_run(void (*fn)(void *), void *arg, uint32_t timeout_ms)
+{
+    __atomic_store_n(&g_worker_job_done, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_worker_job_arg, arg, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_worker_job, (void *)fn, __ATOMIC_RELEASE);
+    const uint64_t t0 = tsc();
+    bool taken = false; /* past the time limit and the worker holds it: wait for as long as it takes */
+    while (!__atomic_load_n(&g_worker_job_done, __ATOMIC_ACQUIRE))
+    {
+        if (!taken && TSC_NS(t0, tsc()) > (uint64_t)timeout_ms * 1000000ull)
+        {
+            void *expect = (void *)fn;
+            if (__atomic_compare_exchange_n(&g_worker_job, &expect, (void *)nullptr, false, __ATOMIC_ACQ_REL,
+                                            __ATOMIC_ACQUIRE))
+                return false;
+            taken = true;
+        }
+        usleep(500);
+    }
+    return true;
+}
+static void worker_take_job(void)
+{
+    void *job = __atomic_load_n(&g_worker_job, __ATOMIC_ACQUIRE);
+    if (!job || !__atomic_compare_exchange_n(&g_worker_job, &job, (void *)nullptr, false, __ATOMIC_ACQ_REL,
+                                             __ATOMIC_ACQUIRE))
+        return;
+    ((void (*)(void *))job)(__atomic_load_n(&g_worker_job_arg, __ATOMIC_ACQUIRE));
+    __atomic_store_n(&g_worker_job_done, 1u, __ATOMIC_RELEASE);
+}
 static void *frame_worker(void *arg)
 {
     (void)arg;
@@ -1575,6 +1616,7 @@ static void *frame_worker(void *arg)
     uint64_t idle_since = 0;
     for (;;)
     {
+        worker_take_job(); /* module_start's (worker_run above): before any frame flows */
         const uint64_t now = tsc();
         /* build 29: the switches are polled right after a frame's work is done (below), when the worker has the most
          * time before the next frame. Polled here, at any moment, the poll (some twenty stat() calls, ~2.5 ms) now and
