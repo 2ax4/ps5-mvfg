@@ -6,8 +6,14 @@ Scaling's frame generation. Research code.
 
 The 120 builds use the motion-vector generator by default, in SDR and HDR (before v0.5 SDR started on Lossless
 Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generator** row switches live between
-`MOTION`, `LSFG` (`/data/ps5-fg-lsfg`), and `FSR3` (`/data/ps5-fg-fsr3`, AMD FidelityFX FSR 3.1 Optical Flow + Frame
-Interpolation — see `docs/fsr3.md`).
+`MOTION`, `LSFG` (`/data/ps5-fg-lsfg`), `FSR3` (`/data/ps5-fg-fsr3`, AMD FidelityFX FSR 3.1 Optical Flow + Frame
+Interpolation — see `docs/fsr3.md`) and `HYBRID` (`/data/ps5-fg-fsr3` + `/data/ps5-fg-hybrid`: FSR3's generated frame
+with LSFG's HUD and menu pixels kept over it; SDR only, in HDR it runs as FSR3).
+
+**Character guard** (MOTION and LSFG, SDR; on unless `/data/ps5-fg-noguard`): after generation, the player is taken
+from the real frame inside their outline - the depth where the player stands, an upright near shape, the same motion,
+far background close by - shifted by their own motion, so no ghost trails around them. The method is LPZ Framegen's
+Guard (Lilpez, GPL-3.0), written here as pass 8 of `native/m3b3/mvfg.comp`.
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
@@ -41,9 +47,11 @@ Built and tested against one title so far (PPSA38500). Moving to another game me
 Not tied to the game: the Vulkan driver (`driver/`), the Lossless Scaling port, the frame pacing and the presentation loop.
 
 **The code fingerprint is a report, not a gate** (2026-11-30). A different build or backport logs which regions differ and
-then continues: every write site is verified against its own original bytes and skipped when they do not match, and the
-code cave must still be empty. Backports (PSSR on/off, patched eboots baked into a PKG) therefore run without
-regenerating `fingerprint.h`; a genuinely different game build writes nothing, because no site matches.
+then continues: every write site is verified against its own original bytes and skipped when they do not match.
+Backports (PSSR on/off, patched eboots baked into a PKG) therefore run without regenerating `fingerprint.h`; a genuinely
+different game build writes nothing, because no site matches. Since v0.6 frame generation's own code goes around
+anything already in the game's code padding (`native/one/cave.inc`, `cave_layout.h`: known mod pieces by their full
+length, other used bytes with a margin) instead of refusing when that padding is not empty.
 
 ## What is tied to the firmware
 
@@ -97,13 +105,15 @@ vectors then come from PSSR's apply, which reads the same 1440p colour, depth an
 13.00 backport build of the game takes PSSR's system call out (its import slot points at a function that always
 answers "no PSSR"), and the payload says so and leaves PSSR off. A base PS5 has no PSSR.
 
-**Your own XML patches** (the **Overlay & patches** page > **Your XML patches**): patches in the PS Patch System's XML
+**Your own XML patches** (the menu's **Game patches** > **Your XML patches**): patches in the PS Patch System's XML
 format, from its own file `/data/user/patches/xml_prospero/PPSA38500.xml` and from every `*.xml` in
 `/data/ps5-fg-patches/`. At each launch the payload lists what it found in `/data/ps5-fg-xml-list.txt`; the page shows
 that list, and an entry switched on (`/data/ps5-fg-xml-<id>`; the id is a hash of its name and lines, so an edited
 entry starts off again) is applied at the next launch, in the same stop as the built-in patches. An XML line carries
 no original bytes, so the payload is strict about where it writes:
 - only entries for this build (`AppVer` 01.002.001, `AppElf` eboot.bin), and only when the game's code is that build's;
+- an entry's `ImageBase` is honoured: its addresses are moved to the usual base (`0x400000`), so files written with
+  `ImageBase="0x0"` and virtual addresses work too;
 - line types `bytes`, `bytes8/16/32/64`, `float32/64` and `utf8` (an entry with any other type is shown as unavailable);
 - an entry is applied whole or not at all, and is skipped when a line would change one of frame generation's own sites
   (hooks, code cave, the upscaler the motion vectors come from, the PSSR check), a built-in patch switched on at that
@@ -117,19 +127,52 @@ generation interpolates, so edges around the player and cars come out cleaner. T
 as applied by LPZ Framegen.
 
 **In-game menu** (120 build): hold **L1 + R1 and click the touchpad**. Up / Down select, Left / Right / Cross change,
-Circle closes; the game gets no input while it is open. Every item is one of the `/data/ps5-fg-*` switches, written
-at once and kept for the next launch (the LSFG flow scale applies at the next launch). Text: DejaVu Sans
-(`third_party/dejavu-fonts/LICENSE`). To see it on a PC with the console's own drawing code:
+Circle goes back a page (and closes the menu on the main page); the game gets no input while it is open. Every row is
+one or more of the `/data/ps5-fg-*` switches, written at once and kept for the next launch; a row whose switches were
+set by hand to a mix no value stands for shows OTHER / MIXED and leaves them alone until it is changed. Three pages,
+each showing only the rows that apply now:
+- **Main:** Preset, Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`: frame generation, the frame-rate patch and
+  120 Hz output in one row; the frame rate applies at the next launch), Generator, Sharpness (RCAS), Color & contrast.
+- **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
+  Character guard, LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
+- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML patches.
+
+**Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
+Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Four are built in
+and worked out for the console (base or Pro, by its direct memory) and the screen (120 Hz offered or not): **AUTO**
+(Pro + 120 Hz screen: 40 → 120, otherwise 30 → 60; MOTION, Guard, sharpening LOW on a Pro, no motion blur; HUD
+ALWAYS in HDR), **SHARP** (FSR3 on a Pro, MOTION on a base PS5, sharpening MED, colour SUBTLE), **CLEAN UI** (HYBRID)
+and **LIGHT** (LSFG at half flow, no sharpening). Your own are `.txt` files of `key=value` lines in
+`/data/ps5-fg-presets/` (the payload lists the first 10 at launch; Save as preset writes `my-preset-<n>.txt`):
+
+```
+name=Night drive
+mode=40-120          # 40-120 | 60-120 | 30-60 | unlocked | off
+generator=fsr3       # motion | lsfg | fsr3 | hybrid
+sharpness=med        # off | low | med | high
+color=cinema         # off | subtle | vivid | cinema
+blur=off             # on | off
+hud=detect           # detect | always | soft
+scenes=real          # real | blend
+guard=on             # on | off
+flow=auto            # auto | 50 | 75 | 100
+```
+
+A key left out leaves that row alone; `key=auto` takes what AUTO picks on that console. The Preset row shows the preset
+the rows match, CUSTOM when they match none, STOCK at the shipped defaults. Text: DejaVu Sans
+(`third_party/dejavu-fonts/LICENSE`). To see the menu on a PC with the console's own drawing code:
 `python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
 
-**Stats overlay** (the menu's **Overlay & patches** page): small text in the top-left corner - real and total fps (our
+**Stats overlay** (the menu's **Game patches** > **Overlay**): small text in the top-left corner - real and total fps (our
 own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan
 duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
 game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
 
-**Game patches without the PS Patch System** (the menu's **Overlay & patches** page): frame rate (OFF / UNLOCKED /
-40 LOCK / FULL), 120 Hz output, motion blur, the game's FPS counter, GPU memory -1 GiB, skip intro logos
-(ZiZc3's patch) and the close game fix (Eizovoid's patch: no hang / CE-108255-1 closing after a save). The payload applies
+**Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
+UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), motion blur, the game's FPS counter, skip intro logos (ZiZc3's
+patch), GPU memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
+(Eizovoid's patch: no hang / CE-108255-1 closing after a save; on by default since v0.7, `/data/ps5-fg-patch-closefix-off`
+turns it off). The payload applies
 the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
 as `patches/PPSA38500.xml` (`native/one/game_patches.h`, written by `patches/make_xml.py`) and only where the game still
 holds the original bytes; a patch the PS Patch System already applied is left alone. They apply at the next launch.
@@ -183,7 +226,8 @@ This project is built on its contributors' work. Thank you:
 - **[@ljk1291](https://github.com/ljk1291)**: LSFG with 10-bit (HDR) display buffers (#29, opt-in), and finding that
   `mvfg_spv.h` no longer matched `mvfg.comp` - the basis of the HDR packing fix.
 - **[@hadobedo](https://github.com/hadobedo)**: the Lossless.dll-free 40 -> 120 build, base PS5 on 4.51 / 6.02 / 8.00
-  and VI-Patch support (#19, in review), and showing that packed HDR output is the correct one.
+  and VI-Patch support (#19, in review), showing that packed HDR output is the correct one, and no `/data` file I/O on
+  the worker thread (#93).
 - **[@newHeath](https://github.com/newHeath)**: mvfg disocclusion and shadow tuning, the live near plane and render
   size, and the Zen 2 copy (#22, being evaluated).
 - **[@XarquiZ](https://github.com/XarquiZ)**: base PS5 and 13.60 MVFG-only work and the early patcher (#24, in
@@ -194,8 +238,14 @@ This project is built on its contributors' work. Thank you:
 - **[@Aznracer](https://github.com/Aznracer)**: 13.60 Pro tuning of the motion-vector resolve, a live tuning tool, and
   confirming packed HDR output on 13.60 (#34, in review).
 - **[@Lilpez](https://github.com/Lilpez)** ([LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen), GPL-3.0): the
-  motion-blur-off patch as applied there, the launch-time GPU-memory cut approach and its base PS5 13.60 results, and
-  ideas this project is adopting (launcher, crash fallback, in-game menu, Guard).
+  motion-blur-off patch as applied there, the launch-time GPU-memory cut approach and its base PS5 13.60 results, the
+  Guard method behind the character guard, and ideas this project adopted (launcher, crash fallback, in-game menu).
+- **[@arctco](https://github.com/arctco)**: AMD FidelityFX FSR 3.1 frame generation with HUD protection for this game,
+  and the HUD-safe RCAS sharpening and colour / contrast pass (#128).
+- **[@unsuns06](https://github.com/unsuns06)**: base PS5 on 5.50 and the vblank fit by vblank count (#100).
+- **[@iliyanpetevpetrov](https://github.com/iliyanpetevpetrov)**: firmware 13.40 and waiting for the hook's result (#130).
+- **[@emoose](https://github.com/emoose)**: payloads that name themselves, so a newer copy replaces an older one (#110).
+- **[@dilalej](https://github.com/dilalej)**: the auto-launcher judging a frame-generation-OFF session correctly (#71).
 - **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (from their
   FPS unlocker; no code included).
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"

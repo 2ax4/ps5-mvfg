@@ -548,6 +548,9 @@ static bool mp_parse(const char *file, mp_preset &p)
         if (!*t || *t == '#' || !eq)
             continue;
         *eq = 0;
+        char *hash = strchr(eq + 1, '#'); /* a comment after the value */
+        if (hash)
+            *hash = 0;
         char *key = mp_trim(t), *val = mp_trim(eq + 1);
         for (char *c = key; *c; c++)
             *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);

@@ -2,7 +2,7 @@
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5); closefix is
- *   on unless /data/ps5-fg-patch-closefix-off (v0.6 TEST 5: no menu row).
+ *   on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -201,7 +201,7 @@ int one_patch_game(int pid) {
                 out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
                     "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
         }
-        /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.6 TEST 5 - it only fixes
+        /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
         if (strcmp(id, "closefix") == 0 && !want[i] && !gp_on("closefix-off")) {
             want[i] = 1;
