@@ -177,6 +177,28 @@ the rows match, CUSTOM when they match none, STOCK at the shipped defaults. Text
 (`third_party/dejavu-fonts/LICENSE`). To see the menu on a PC with the console's own drawing code:
 `python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
 
+**Upscaler** (`/data/ps5-fg-upscaler-taa`): every launch starts native, as main: `OFF`, the
+game's upscaler exactly as shipped (the payload hooks nothing in it), at its own 1440p (render and output 2560x1440).
+At launch the payload clears this switch and the Output and Render resolution switches below, so nothing about
+upscaling is remembered across launches. `GAME TAA` puts the hook for the output and the render resolution in while
+the game runs; the choices last until the game closes. Back to `OFF` while it runs: when 4K or a lower render runs,
+first back to the game's own 1440p (through the game's reset, below), then the game's own code back. If that reset
+does not take (three tries), the hook stays in, passing the current sizes through, until the game closes.
+
+**Output** (`/data/ps5-fg-output-4k`, used with Upscaler `GAME TAA`): 1440p (the default) or 4K, changed
+while the game runs. The game always launches at its own 1440p; at 4K the payload's hook sets the upscaler's output
+scale to 1.0 (3840x2160: post effects and HUD at 4K) and the render to 1080p or 720p, through the game's reset like
+the render resolution below. No game code is patched for it. The post chain at 4K costs GPU time (about 30 fps on a
+base PS5). Not while PSSR is kept live.
+
+**Render resolution** (`/data/ps5-fg-render-1080` / `/data/ps5-fg-render-720`, used with
+Upscaler `GAME TAA`): the game renders below its output and its own TAA upscales, changed while it runs (1440p, 1080p
+or 720p at 1440p output; 1080p or 720p at 4K). The payload asks for the game's own device reset (the one a change of
+HDR makes): at its next safe point the game sizes its frame again, re-initialises its upscaler (its upscaling TAA
+shader when render != output) and re-creates its render targets; a short hitch, and frame generation treats the frame
+as a camera cut. Never a render above the one the game launched with (some targets are sized once at launch). Only
+with the non-PSSR upscaler. Base PS5 only so far (13.60); untested on a PS5 Pro.
+
 **MOTION and FSR3 at the render size** (always on): each frame they take the render size from the game's motion
 texture (2560x1440, 1920x1080 or 1280x720; the motion scale to 4K becomes 1.5, 2 or 3), and after a change they show
 real frames until their history holds the new size only. Motion vectors that are NaN or infinite are replaced by the

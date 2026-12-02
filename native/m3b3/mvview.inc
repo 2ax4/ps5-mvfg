@@ -105,6 +105,8 @@ static inline void mv_desc_size(uint32_t d1, uint32_t d2, uint32_t *w, uint32_t 
     *h = ((d2 >> 14) & 0x3fffu) + 1u;
 }
 
+#include "upscale_live.inc" /* the output and render, live: slot 10 hook, the game's own reset, the size-change cut */
+
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
  * use of xmm0 is a load), so forwarding the six integer registers is the whole call */
 static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
@@ -131,6 +133,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         __atomic_store_n(&g_mv_seq, s + 2, __ATOMIC_RELEASE);
         g_mv_calls++;
         const bool flag = ((g_mv_in[7] >> 40) & 0xffu) != 0; /* +0x3d */
+        const bool resized = ul_apply_before(b); /* upscale_live.inc: a reset re-made the images at another size */
         bool fov_jump = false;
         if (b == MV_OBJ_FALLBACK && mv_plausible(b))
         {
@@ -146,7 +149,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         }
         g_mv_cuts_flag += flag;
         g_mv_cuts_fov += (fov_jump && !flag);
-        g_mv_cuts += (flag || fov_jump);
+        g_mv_cuts += (flag || fov_jump || resized);
         /* publish (a sequence lock: odd while writing) */
         volatile struct mv_pub *pub = (volatile struct mv_pub *)(uintptr_t)MV_PUB_ADDR;
         const uint64_t ps = pub->seq;
@@ -161,7 +164,9 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         __atomic_thread_fence(__ATOMIC_RELEASE);
         pub->seq = (ps | 1u) + 1u;
     }
-    return ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    ul_apply_after(a, b);
+    return r;
 }
 
 /* the latest descriptors, consistent (false: none yet, or one of them missing) */
@@ -463,6 +468,7 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
     }
     if (!mv_install_hook())
         return;
+    ul_install(); /* upscale_live.inc: the Upscaler's slot-10 hook (the fallback upscaler only) */
     cal_init(device, allocator);
     mv_start_writer();
     g_mv_ready = true;
@@ -494,6 +500,7 @@ static void mvview_poll(void)
     }
     g_mv_flag_seen = want;
     cal_poll();
+    ul_poll(); /* upscale_live.inc */
 }
 
 /* the worker, between Record and vkEndCommandBuffer: one dispatch into this frame's chain */
