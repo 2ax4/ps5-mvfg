@@ -13,8 +13,11 @@
 
 #define CAL_N 5
 #define CAL_TRIES 12
-#define CAL_W 2560u
-#define CAL_H 1440u
+/* the game's render size: 1344x756 with PSSR at 35 % (== mvfg.inc's FG_RW / FG_RH; was 2560x1440). Also what the frame
+ * capture's staging costs: 4 motion buffers of this size sit beside its 4 frames - at 2560x1440 they took 118 MiB and
+ * with PSSR live the staging did not fit ("capture NOT armed"). */
+#define CAL_W 1344u
+#define CAL_H 756u
 #define CAL_MV_BYTES ((size_t)CAL_W * CAL_H * 8u)
 #define CAL_FLIPS 16
 
