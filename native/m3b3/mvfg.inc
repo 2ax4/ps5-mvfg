@@ -122,7 +122,8 @@ static volatile bool g_fg_test_noresolve = false;
 #endif
 #if G6_PROF
 static const char *const FG_PROF_NAMES[] = {"guard-noapply", "guard-norec", "guard-nomask", "nopyr",     "noscatter",
-                                            "noprep",        "post-nogen",  "post-nocopy",  "nohudchk",  "guard-apply1"};
+                                            "noprep",        "post-nogen",  "post-nocopy",  "nohudchk",  "guard-apply1",
+                                            "post-legacy"};
 #define FG_PROF_N ((int)(sizeof(FG_PROF_NAMES) / sizeof(FG_PROF_NAMES[0])))
 static volatile uint32_t g_fg_prof = 0;
 #define FG_PROF(bit) (((g_fg_prof) >> (bit)) & 1u)
@@ -152,6 +153,15 @@ static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
 static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
 static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
+/* the same sets with the sharpened real frames in place of the ring's (post_rcas.inc, "sharpened once"): made with
+ * the sharpening pass; the resolves and the Guard's last step read them in the blocks that pass says so */
+static VkDescriptorSet g_fg_set_resolve_post[3][2][2];
+static bool g_fg_post_sets = false; /* they exist */
+static bool g_fg_post_pre = false;  /* this block reads them */
+static inline VkDescriptorSet fg_resolve_set(uint32_t r, uint32_t g, uint32_t t)
+{
+    return g_fg_post_pre ? g_fg_set_resolve_post[r][g][t] : g_fg_set_resolve[r][g][t];
+}
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
@@ -448,6 +458,46 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
          sets ? "READY" : "not available");
 }
 
+/* the resolve sets over the sharpening pass's three pictures (post_rcas.inc calls this once they exist) */
+static bool mvfg_post_sets(VkDevice device, VkDescriptorPool pool, const VkImageView post_view[3])
+{
+    if (!g_fg_ready || !g_backend)
+        return false;
+    const VkDescriptorType ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const size_t rn = (size_t)FG_RW * FG_RH;
+    const VkDeviceSize snap_bytes = rn * 8u * 3u, keys_bytes = rn * 4u * 2u;
+    fg_writer w;
+    bool ok = true;
+    for (int r = 0; r < 3; r++)
+        for (int g = 0; g < 2; g++)
+            for (int target = 0; target < 2; target++)
+            {
+                const VkImageView out = g_backend->OutputView((uint32_t)g, (uint32_t)target);
+                VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                ai.descriptorPool = pool;
+                ai.descriptorSetCount = 1;
+                ai.pSetLayouts = &g_fg_dsl[6];
+                VkDescriptorSet set = VK_NULL_HANDLE;
+                if (!out || vkAllocateDescriptorSets(device, &ai, &set) != VK_SUCCESS || !set)
+                {
+                    ok = false;
+                    continue;
+                }
+                g_fg_set_resolve_post[r][g][target] = set;
+                w.begin(set);
+                w.image(CS, post_view[(r + 2) % 3], g_fg_sampler); /* frame count - 1, sharpened */
+                w.image(CS, post_view[r], g_fg_sampler);           /* frame count, sharpened */
+                w.image(ST, g_fg_lvl[g][0]);
+                w.buffer(g_fg_keys, keys_bytes);
+                w.buffer(g_fg_snap, snap_bytes);
+                w.buffer(g_fg_tags, 64);
+                w.image(ST, out);
+                w.commit(device);
+            }
+    g_fg_post_sets = ok;
+    return ok;
+}
+
 /* with the live switches (the worker thread) */
 /* the reghook's view of the registrations, for the worker log at every format event (what the game did, if anything) */
 static void mvfg_log_reg(const char *why)
@@ -728,7 +778,7 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
             continue;
         pc.half_ = 3;
         pc.t = g == 0 ? pc.t0 : pc.t1;
-        fg_dispatch(cmd, 8, g_fg_set_resolve[r][g][tgt], pc, FG_OW, FG_OH);
+        fg_dispatch(cmd, 8, fg_resolve_set(r, g, tgt), pc, FG_OW, FG_OH); /* her pixels from the frame the resolve read */
     }
     if (++g_fg_guard_blocks == 1)
         flog("/data/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated)\n", who, pc.seq,
@@ -825,7 +875,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     {
         pc.t = g == 0 ? pc.t0 : pc.t1;
         pc.half_ = g;
-        fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
+        fg_dispatch(cmd, 6, fg_resolve_set((uint32_t)(count % 3), g, target & 1u), pc, FG_OW, FG_OH);
     }
     /* the Guard after the resolves (its scratch is the keys buffer: the resolves have read it, pass 1 clears it again) */
     if (!g_fg_test_noresolve)

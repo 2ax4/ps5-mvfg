@@ -1005,7 +1005,7 @@ struct frame_job
     uint32_t target;
     const void *frame;  /* LSFG's ring image with this frame (the real one) */
     bool chained;       /* a block was built for it (its slot holds the decision) */
-    bool post_real;     /* the block ran post_rcas into g_post_real[target] */
+    int post_slot;      /* the block sharpened the real frame into this picture of post_rcas.inc's (-1: it did not) */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -1090,8 +1090,8 @@ static void present_frame_job(const frame_job &j)
     cal_after_present(j.seq, chain_ran, j.frame);
 #endif
 #if G6_MVFG
-    const bool use_post = chain_ran && j.post_real && g_post_real_mapped[j.target & 1u] != nullptr;
-    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_real_mapped[j.target & 1u] : j.frame, use_post});
+    const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
+    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame, use_post});
 #else
     present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false});
 #endif
@@ -1248,7 +1248,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #endif
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
-    bool post_real = false;
+    int post_slot = -1;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     /* item 50: this block's own command buffer, so its tables outlive the next recordings until it has run */
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[seq % CMD_RING] : g_cmd;
@@ -1273,6 +1273,15 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             if (hy_lsfg && g_hybrid_noadv)
                 hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, false);
         }
+        /* the sharpening pass, once (post_rcas.inc): the real frame's dispatch before the generator's, which then
+         * builds its frames from the sharpened pictures. FSR3 without the hybrid, or MOTION. */
+        {
+            const chain_slot &ps = g_slots[(seq - 1) % 3];
+            const bool prev_ran = ps.seq == seq - 1 && __atomic_load_n(&ps.state, __ATOMIC_ACQUIRE) == SLOT_CALLED;
+            const bool gen_fsr3 = g_fsr3_on && g_fsr3_ready;
+            post_slot = post_rcas_once(cmd, seq, ring_idx, gen_fsr3 && !hybrid,
+                                       !gen_fsr3 && g_fg_on && g_fg_ready && !g_fg_copy, prev_ran);
+        }
         const bool has_gens = (g_fsr3_on && g_fsr3_ready)
                                   ? (fsr3_record(cmd, seq, gens, target) && (g_fg_copy || lh_ok))
                                   : (g_fg_ready && g_fg_copy
@@ -1286,6 +1295,11 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         if (!(g_fsr3_on && g_fsr3_ready) && !(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
 #else
+        {
+            const chain_slot &ps = g_slots[(seq - 1) % 3];
+            const bool prev_ran = ps.seq == seq - 1 && __atomic_load_n(&ps.state, __ATOMIC_ACQUIRE) == SLOT_CALLED;
+            post_slot = post_rcas_once(cmd, seq, ring_idx, false, g_fg_on && g_fg_ready && !g_fg_copy, prev_ran);
+        }
         const bool has_gens = g_fg_ready && g_fg_copy
                                   ? mvfg_record(cmd, seq, gens, target)
                                   : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
@@ -1293,7 +1307,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         if (!(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
 #endif
-        post_real = post_rcas_record(cmd, seq, ring_idx, has_gens ? gens : 0u, target);
+        g_fg_post_pre = false; /* the generator has recorded: nothing after it reads the sharpened pictures */
+#if G6_FSR3
+        g_fsr3_post_pre = false;
+#endif
+        if (post_slot < 0)
+            post_slot = post_rcas_record(cmd, seq, ring_idx, has_gens ? gens : 0u, target);
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
 #endif
@@ -1368,7 +1387,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
-    queue_frame_job(frame_job{f, seq, target, frame, built, post_real});
+    queue_frame_job(frame_job{f, seq, target, frame, built, post_slot});
 
     if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
         flog("/data/ps5-timing.txt",
