@@ -787,7 +787,7 @@ void main()
      * at the least. Bit 8: no depth / motion visibility test on A. */
     if ((pc.hud_mask & 128u) != 0u)
     {
-        imageStore(outImg, p, bytes(mix(cA, cB, pc.t).rgb, cB.a));
+        imageStore(outImg, p, (cA + cB) / 510.0); /* 8-bit buffers only: a measuring switch */
         return;
     }
     bool visA = inA;
