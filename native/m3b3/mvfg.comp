@@ -785,14 +785,15 @@ void main()
     const bool nearhud = p.y < 300 || (p.x < 850 && p.y > 1600);
     /* cost switches (mvfg.inc). Bit 7, "floor": the two warped samples blended and nothing else - what the pass costs
      * at the least. Bit 8: no depth / motion visibility test on A. */
-    if ((pc.hud_mask & 128u) != 0u)
+    const uint stage = pc.hud_mask & 384u; /* 128: stop here; 256: after the weights; 384: before the HUD boxes */
+    if (stage == 128u)
     {
         imageStore(outImg, p, (cA + cB) / 510.0); /* 8-bit buffers only: a measuring switch */
         return;
     }
     bool visA = inA;
     const uint prev = pc.seq - 1u;
-    if (visA && (pc.hud_mask & 256u) == 0u && (tags.tag[slot_of(prev)] & ~CUT) == prev)
+    if (visA && (tags.tag[slot_of(prev)] & ~CUT) == prev)
     {
         /* is the point hidden in A by something nearer? (frame j-1's depth, snapshotted two blocks ago) */
         const ivec2 ra = ivec2(qA / S);
@@ -951,6 +952,11 @@ void main()
     else if (rejA && rejB)
         hudBoth = true;
     vec4 o = cA * wA + cB * (1.0 - wA);
+    if (stage == 256u)
+    {
+        imageStore(outImg, p, o / 255.0);
+        return;
+    }
     /* the HUD: the same at the same place in A and B while the scene moves under it -> keep it in place */
     const vec4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
     const vec4 nr = pc.t < 0.5 ? a0 : b0; /* the nearer real frame at this pixel (once, not at every use) */
@@ -996,6 +1002,11 @@ void main()
     }
     if (panelA && panelB)
         o = nr;
+    if (stage == 384u)
+    {
+        imageStore(outImg, p, o / 255.0);
+        return;
+    }
     /* the HUD's fixed overlays, never interpolated while they are up (owner 2026-11-28: the minimap still ghosted
      * looking left/right - its map moves, so no per-pixel rule can tell it from the world): the nearer real frame, so
      * the map updates at the game's own rate, sharp. The minimap box is its panel's own rounded rectangle (owner

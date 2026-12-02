@@ -607,8 +607,10 @@ static void mvfg_poll(void)
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
         g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
         {
-            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill"), c = sw_on("/data/ps5-fg-test-floor");
-            g_fg_test_novis = sw_on("/data/ps5-fg-test-novis");
+            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill");
+            bool c = sw_on("/data/ps5-fg-test-floor");
+            g_fg_test_novis = sw_on("/data/ps5-fg-test-stage2") || sw_on("/data/ps5-fg-test-stage3");
+            c = c || sw_on("/data/ps5-fg-test-stage3");
             if (a != g_fg_test_nop8 || b != g_fg_test_nofill || c != g_fg_test_lite)
                 flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: cost switches - pass 8 %s, border fill %s, resolve %s\n", a ? "OFF" : "on",
                      b ? "OFF" : "on", c ? "FLOOR" : "full");
