@@ -112,7 +112,7 @@ static uint64_t g_cmd_ring_switches = 0;
  * it: a hitch, or "worker too far behind" and a pause). The housekeeping thread stats every switch seen so far every
  * 250 ms, writes the ones the menu set, and writes the counters file; the worker only reads the cache. A switch looked
  * up for the first time is stat'ed once, right there. */
-#define SW_MAX 64
+#define SW_MAX 192 /* ~54 fixed switches + one for each usable XML patch entry (menu.inc: MX_MAX 64) + room */
 struct sw_ent
 {
     char path[64];
