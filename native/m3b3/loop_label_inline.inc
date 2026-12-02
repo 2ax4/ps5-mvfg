@@ -70,6 +70,12 @@ static volatile bool g_gate_on = false;
 static bool g_gate_wanted = false;
 /* the live generation count: /data/ps5-fg-gens0|gens1 override measure_refresh's choice (g_gens_auto) */
 static uint32_t g_gens_auto = 1;
+/* test19: 30 -> 60 live on a 120 Hz output. Mode 30 -> 60 picked while the output runs at 120 Hz and the game's frame
+ * step is patched (it measures its frame time, so 30 fps is its right speed): one generated frame per real one, each
+ * frame held for 2 vblanks (VideoOut's flip rate 1), the limiter at 4 vblanks - an even 60 on screen with no new
+ * output mode and no game code rewritten. Back to any other mode: flip rate 0 and the usual period. */
+static volatile bool g_hold2 = false;
+static uint64_t g_hold2_changes = 0;
 static uint64_t g_gens_changes = 0;
 extern "C" void ps5vk_ps5_set_flags(VkDevice device, uint32_t flags); /* patch_driver_ps5flags.py */
 static uint32_t g_driver_flags = 0;
@@ -496,6 +502,11 @@ static uint64_t period_for(uint32_t gens, uint64_t vb)
     const uint64_t k = game_vblanks(vb);
     return vb * (k > gens + 1 ? k : (uint64_t)gens + 1);
 }
+/* the limiter's period as it runs now: 4 vblanks while 30 -> 60 is held on a 120 Hz output (g_hold2) */
+static uint64_t live_period(uint32_t gens, uint64_t vb)
+{
+    return g_hold2 ? vb * 4u : period_for(gens, vb);
+}
 static void measure_refresh(int32_t handle)
 {
     int32_t rc = 0;
@@ -581,10 +592,24 @@ static void poll_live_switches(void)
         want = 0;
     else if (sw_on("/data/ps5-fg-gens1"))
         want = 1;
+    /* test19: Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
+    const bool out120 = g_vblank_ticks && (double)g_tsc_hz / (double)g_vblank_ticks >= 100.0;
+    const bool hold = out120 && g_game_step == GT_STEP_PATCHED && g_ival[IT_MODE] == MODE_30_60;
+    if (hold)
+        want = 1;
+    if (hold != g_hold2)
+    {
+        g_hold2 = hold;
+        g_hold2_changes++;
+        g_period_ticks = live_period(want, g_vblank_ticks);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "live: 30 -> 60 at 120 Hz %s (each frame %u vblank%s, limiter %.2f fps base)\n", hold ? "ON" : "off",
+             hold ? 2u : 1u, hold ? "s" : "", g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
+    }
     if (want != g_gens)
     {
         const uint32_t was = g_gens;
-        g_period_ticks = period_for(want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
+        g_period_ticks = live_period(want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
         g_gens = want;
         g_gens_changes++;
         if (was == 0 && g_backend)
@@ -708,7 +733,8 @@ static void label_counters_append(void)
          (unsigned long long)(g_flush_ns / 1000000ull), (unsigned long long)(g_ntcopy_ns / 1000000ull));
     flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "multi: gens %u vblank_us %llu period_ticks %llu refresh_rc 0x%08x restore_rate %d | made by gens: 0:%llu 1:%llu "
-         "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu\n"
+         "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu | 30->60 at 120 Hz %s "
+         "(changes %llu, flip rate rc 0x%08x)\n"
          "pacing: tsc_hz %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu guard_waits %llu "
          "guard_timeouts %llu flip_retries %llu vo_flips %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
@@ -719,7 +745,8 @@ static void label_counters_append(void)
          (unsigned long long)g_gen_made[0], (unsigned long long)g_gen_made[1], (unsigned long long)g_gen_made[2],
          g_gens < 2 ? "n/a" : (g_gate_on ? "on" : "off (cooling down)"), (unsigned long long)g_gate_waits,
          (unsigned long long)(g_gate_wait_ns / 1000000ull), (unsigned long long)g_gate_timeouts,
-         (unsigned long long)g_gate_rearms, (unsigned long long)g_gens_changes,
+         (unsigned long long)g_gate_rearms, (unsigned long long)g_gens_changes, g_hold2 ? "ON" : "off",
+         (unsigned long long)g_hold2_changes, (unsigned)g_rate_rc,
          (unsigned long long)g_tsc_hz, (long long)(g_handle >= 0 ? vo_pending((int32_t)g_handle) : -9),
          (long long)g_pending_max, (unsigned long long)g_bp_waits, (unsigned long long)(g_bp_wait_ns / 1000000ull),
          (unsigned long long)g_guard_waits, (unsigned long long)g_guard_timeouts, (unsigned long long)g_flip_retries,
@@ -1360,7 +1387,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     {
         /* every vblank on the handle while we run (the hook holds the game at its base rate) */
         g_handle = (int64_t)h;
-        g_rate_rc = sceVideoOutSetFlipRate(h, 0);
+        g_rate_rc = sceVideoOutSetFlipRate(h, g_hold2 ? 1 : 0); /* test19: 2 vblanks a flip while 30 -> 60 is held */
         g_rate_calls++;
     }
     const uint32_t gens = g_gens;
@@ -1735,7 +1762,7 @@ static void refresh_track(void)
         return;
     const uint64_t nv = (cur * 3 + vb) / 4; /* a quarter of the way: steady against one noisy reading */
     g_vblank_ticks = nv;
-    g_period_ticks = period_for(g_gens, nv);
+    g_period_ticks = live_period(g_gens, nv);
     if (logged < 12)
     {
         logged++;
