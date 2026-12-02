@@ -105,6 +105,11 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_test_noresolve = false;
+/* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
+ * additions can be left out live, to measure what it costs. /data/ps5-fg-test-nop8: no pass 8 (the hole motion
+ * check); -nofill: pass 5 without the fill from the hole's border (hud_mask bit 6); -lite: the resolve without the
+ * motion check on A, the thin-object test and the 16-tap UI test (bit 7). */
+static volatile bool g_fg_test_nop8 = false, g_fg_test_nofill = false, g_fg_test_lite = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 /* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
@@ -601,6 +606,13 @@ static void mvfg_poll(void)
         /* diagnostic (build 13): /data/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
         g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
+        {
+            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill"), c = sw_on("/data/ps5-fg-test-lite");
+            if (a != g_fg_test_nop8 || b != g_fg_test_nofill || c != g_fg_test_lite)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: cost switches - pass 8 %s, border fill %s, resolve %s\n", a ? "OFF" : "on",
+                     b ? "OFF" : "on", c ? "LITE" : "full");
+            g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
+        }
     }
     if (want == g_fg_on)
         return;
@@ -668,7 +680,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
      * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
+                  (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
@@ -700,7 +713,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         /* pass 8: a hole A does not show with its filled motion takes the background's (mvfg.comp) */
         pc.t = h == 0 ? pc.t0 : pc.t1;
         pc.half_ = h;
-        fg_dispatch(cmd, 8, g_fg_set_hole[h], pc, FG_RW, FG_RH);
+        if (!g_fg_test_nop8)
+            fg_dispatch(cmd, 8, g_fg_set_hole[h], pc, FG_RW, FG_RH);
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if (pc.hud_mask & 1u)
