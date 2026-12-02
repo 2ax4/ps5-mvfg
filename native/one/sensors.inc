@@ -7,7 +7,7 @@
 #include <sys/stat.h>
 
 #define STATS_FLAG "/data/ps5-fg-stats"
-#define SENSORS_PATH "/data/ps5-fg-sensors.txt"
+#define SENSORS_PATH "/data/ps5-framegen-logs/ps5-fg-sensors.txt"
 #define SENSORS_AUTO_LOCK "/data/ps5-fg-auto.pid" /* the auto-launcher's lock: it samples when it runs */
 
 typedef struct {

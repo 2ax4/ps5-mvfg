@@ -35,7 +35,7 @@ static uint64_t g_label_fallbacks = 0;
 static int32_t g_last_real_rc = 0;
 static uint64_t g_arms = 1, g_pauses = 0, g_real_fallback_flips = 0;
 /* diagnostic (final-1160 build 11): a trace of the pacing anomalies behind the dropped frames, with times, in
- * /data/ps5-fg-events.txt (at most 4000 lines a session; nothing is written while all is well) */
+ * /data/ps5-framegen-logs/ps5-fg-events.txt (at most 4000 lines a session; nothing is written while all is well) */
 static uint64_t g_ev_n = 0, g_late_blocks = 0;
 static uint64_t ev_ms(void) { return g_loop_start_tsc ? TSC_NS(g_loop_start_tsc, tsc()) / 1000000ull : 0; }
 #define EV(...)                                                                                                        \
@@ -44,7 +44,7 @@ static uint64_t ev_ms(void) { return g_loop_start_tsc ? TSC_NS(g_loop_start_tsc,
         if (g_ev_n < 4000)                                                                                             \
         {                                                                                                              \
             g_ev_n++;                                                                                                  \
-            flog("/data/ps5-fg-events.txt", __VA_ARGS__);                                                              \
+            flog("/data/ps5-framegen-logs/ps5-fg-events.txt", __VA_ARGS__);                                                              \
         }                                                                                                              \
     } while (0)
 
@@ -78,9 +78,19 @@ static uint32_t g_driver_flags = 0;
 static volatile bool g_hide_gens = false;
 /* the frame capture: when /data/ps5-fg-capture appears, the present thread writes everything it shows for the next
  * CAPTURE_FRAMES frames (gen 1/3, gen 2/3, real - as tiled 64KB_R_X RGBA8, the display layout) to
- * /data/ps5-cap-NN-<seq>-<kind>.raw, with /data/ps5-cap-index.txt; native/tools/detile_frames.py turns them
+ * /data/ps5-cap-NN-<seq>-<kind>.raw, with /data/ps5-framegen-logs/ps5-cap-index.txt; native/tools/detile_frames.py turns them
  * into PNGs. Once per appearance of the flag (remove it and make it again for another capture). */
 #define CAPTURE_FRAMES 3
+/* 2026-12-01: the capture is staged. Written straight to /data from the present thread, each image stalled the loop
+ * for about a second, the blocks after the first came out real-only, and a set (real j-1, the two generated frames,
+ * real j) was rarely complete. Now the four images are copied into the calibration capture's frame buffers
+ * (mvcalib.inc: allocated once, on the first capture) as they are shown, and written only when the set is complete.
+ * CAPTURE_TRIES: blocks to wait for a block with two generated frames after a real one before giving up. */
+#define CAPTURE_TRIES 200
+static int g_cap_have = 0;        /* images of the set so far: 1 = real j-1, 2/3 = + gen 1/2, 4 = complete */
+static uint64_t g_cap_seq0 = 0;   /* j-1 */
+static uint64_t g_cap_set_seq = 0; /* the complete set handed to the writer thread: j, its gens and target */
+static uint32_t g_cap_set_gens = 0, g_cap_set_target = 0;
 static volatile int g_capture_left = 0;
 static bool g_capture_flag_seen = false;
 static uint64_t g_capture_index = 0;
@@ -250,7 +260,7 @@ static void start_hk_thread(void)
                 (void)unlink(g_sw[i].path);
         }
     }
-    flog("/data/ps5-worker.txt", "inline: housekeeping thread %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "inline: housekeeping thread %s\n",
          g_hk_ok ? "on (switches cached, the counters file written there)"
                  : "FAILED - the worker reads and writes the switches and the counters file itself");
 }
@@ -266,7 +276,7 @@ static void start_hk_thread(void)
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #include "post_rcas.inc" /* FidelityFX RCAS sharpening + optional color/contrast polish (SDR + 10-bit HDR) */
 #endif
-#include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-fg-pad.txt) */
+#include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-framegen-logs/ps5-fg-pad.txt) */
 
 static int64_t vo_pending(int32_t handle)
 {
@@ -513,16 +523,16 @@ static void measure_refresh(int32_t handle)
         g_game_flip_rate = (int32_t)(iv > 3 ? 2 : iv ? iv - 1 : 0);
     }
     if (g_game_fps)
-        flog("/data/ps5-worker.txt", "game frame rate: %u fps (step %08x) - %s\n", g_game_fps, g_game_step,
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "game frame rate: %u fps (step %08x) - %s\n", g_game_fps, g_game_step,
              g_game_fps_why);
     else
-        flog("/data/ps5-worker.txt", "game frame rate: free (step %08x) - %s\n", g_game_step, g_game_fps_why);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "game frame rate: free (step %08x) - %s\n", g_game_step, g_game_fps_why);
     if (g_game_fps && game_vblanks(g_vblank_ticks) > (uint64_t)gens + 1)
-        flog("/data/ps5-worker.txt",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
              "game frame rate: %u fps does not fill %.2f Hz with %u generated per real frame - the game is kept at %u "
              "(its right speed) and some frames stay on screen longer; Frame rate -> 40 LOCK gives an even 40 -> 120\n",
              g_game_fps, hz, gens, g_game_fps);
-    flog("/data/ps5-worker.txt",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "refresh: handle %d wait rc 0x%08x vblank %.3f ms (%.2f Hz) -> %u generated per real frame, base %.2f fps, "
          "limiter %llu ticks, restore flip rate %d\n",
          (int)handle, (unsigned)rc, vb ? (double)vb * 1000.0 / (double)g_tsc_hz : 0.0, hz, gens,
@@ -573,7 +583,7 @@ static void poll_live_switches(void)
         g_gens_changes++;
         if (was == 0 && g_backend)
             g_backend->Reset();
-        flog("/data/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
              was, want, (unsigned long long)g_period_ticks,
              g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
     }
@@ -585,23 +595,35 @@ static void poll_live_switches(void)
         if (flags != g_driver_flags && g_vkdevice)
         {
             ps5vk_ps5_set_flags(g_vkdevice, flags);
-            flog("/data/ps5-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
                  (flags & 1u) ? "OFF" : "on", (flags & 2u) ? "OFF" : "on");
             g_driver_flags = flags;
         }
     }
     {
+        /* (not before the calibration capture is set up - cal_init, from mvview_init: this poll first runs earlier in
+         * the bring-up, and a capture folder left on the console from the session before made cal_alloc run without
+         * an allocator: the game closed while the module started, twice, 11.60, 2026-12-01. A folder that is there at
+         * the start counts as seen: a capture starts when it APPEARS.) */
         const bool cap = sw_on("/data/ps5-fg-capture");
-        if (cap && !g_capture_flag_seen)
+        if (g_cal_allocator == VK_NULL_HANDLE)
+            g_capture_flag_seen = cap;
+        else if (cap && !g_capture_flag_seen && !g_cap_write_req)
         {
             g_capture_index = 0;
-            int fd = open("/data/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            int fd = open("/data/ps5-framegen-logs/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
-            __atomic_store_n(&g_capture_left, CAPTURE_FRAMES, __ATOMIC_RELEASE);
-            flog("/data/ps5-worker.txt", "live: capture armed (%d frames)\n", CAPTURE_FRAMES);
+            if (!g_cal_alloc_tried)
+                g_cal_alloc_ok = cal_alloc(); /* the staging buffers */
+            g_cap_have = 0;
+            __atomic_store_n(&g_capture_left, g_cal_alloc_ok ? CAPTURE_TRIES : 0, __ATOMIC_RELEASE);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", g_cal_alloc_ok ? "live: capture armed (one set of 4 images, staged)\n"
+                                                                  : "live: capture NOT armed (no staging buffers)\n");
+            g_capture_flag_seen = cap;
         }
-        g_capture_flag_seen = cap;
+        else
+            g_capture_flag_seen = cap;
     }
     {
         const bool ring = !sw_on("/data/ps5-fg-onecmd");
@@ -609,7 +631,7 @@ static void poll_live_switches(void)
         {
             g_cmd_ring_on = ring;
             g_cmd_ring_switches++;
-            flog("/data/ps5-worker.txt", "live: %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
                  ring ? "command buffer ring ON (each block keeps its own tables)"
                       : "ONE command buffer (the old way: a block runs with the next block's tables)");
         }
@@ -619,7 +641,7 @@ static void poll_live_switches(void)
         if (hide != g_hide_gens)
         {
             g_hide_gens = hide;
-            flog("/data/ps5-worker.txt", "live: generated frames %s\n", hide ? "HIDDEN (chains still inline)" : "shown");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: generated frames %s\n", hide ? "HIDDEN (chains still inline)" : "shown");
         }
     }
     const bool gate = sw_on("/data/ps5-fg-gate");
@@ -629,7 +651,7 @@ static void poll_live_switches(void)
         g_gate_on = gate;
         g_gate_run = 0;
         g_gate_off_until = 0;
-        flog("/data/ps5-worker.txt", "live: gate %s\n", gate ? "on" : "off");
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: gate %s\n", gate ? "on" : "off");
     }
 #if G6_MVVIEW
     mvview_poll();
@@ -670,7 +692,7 @@ static void inline_counters_append(void); /* the inline pipeline's line (defined
 static void label_counters_append(void)
 {
     inline_counters_append();
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
          g_present_thread_ok ? "on" : "OFF", (unsigned long long)g_present_jobs, (unsigned long long)g_torn_skips,
@@ -678,7 +700,7 @@ static void label_counters_append(void)
          (unsigned long long)g_queue_max, (unsigned long long)g_direct_frames,
          (unsigned long long)(g_present_last_ns / 1000), (unsigned long long)g_copies,
          (unsigned long long)(g_flush_ns / 1000000ull), (unsigned long long)(g_ntcopy_ns / 1000000ull));
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "multi: gens %u vblank_us %llu period_ticks %llu refresh_rc 0x%08x restore_rate %d | made by gens: 0:%llu 1:%llu "
          "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu\n"
          "pacing: tsc_hz %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu guard_waits %llu "
@@ -771,6 +793,54 @@ static bool submit_gate_wait(VkCommandBuffer cmd, uint64_t seq)
 extern "C" uint32_t ps5vk_ps5_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
                                             const void *wait_address, uint32_t wait_value, uint32_t *marker,
                                             uint32_t marker_value); /* patch_driver_ps5inline.py */
+#if G6_MVFG
+/* the early snapshot's block for `frame` (mvfg.inc), built by the worker right after the chain of frame - 2: one
+ * dispatch, no wait, its own marker */
+static void es_build(uint64_t frame)
+{
+    static bool said_built = false, said_hit = false;
+    if (!g_es_on || !g_es_hooked || !g_es_cmds_ok || g_es_marker == nullptr)
+        return;
+    if (!said_hit && g_es_hits != 0)
+    {
+        said_hit = true;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "early snapshot: running in the game's stream before PSSR (first frame %llu; built %llu, missed %llu)\n",
+             (unsigned long long)g_es_last_hit, (unsigned long long)g_es_built, (unsigned long long)g_es_misses);
+    }
+    es_slot &s = g_es_slots[frame % ES_RING];
+    __atomic_store_n(&s.state, ES_NONE, __ATOMIC_RELEASE);
+    VkCommandBuffer const cmd = g_es_cmds[frame % ES_RING];
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    if (vkResetCommandBuffer(cmd, 0) != VK_SUCCESS || vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS)
+    {
+        g_es_build_fails++;
+        return;
+    }
+    const bool rec = es_record(cmd, frame);
+    if (vkEndCommandBuffer(cmd) != VK_SUCCESS || !rec)
+    {
+        g_es_build_fails += rec;
+        return;
+    }
+    const uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, ES_MAX_WORDS, nullptr, 0, (uint32_t *)g_es_marker, (uint32_t)frame);
+    if (n == 0)
+    {
+        g_es_build_fails++;
+        return;
+    }
+    s.frame = frame;
+    s.words = n;
+    __atomic_store_n(&s.state, ES_READY, __ATOMIC_RELEASE);
+    g_es_built++;
+    if (!said_built)
+    {
+        said_built = true;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "early snapshot: first block built (frame %llu, %u words)\n",
+             (unsigned long long)frame, n);
+    }
+}
+#endif
 /* weak: if the loader could not resolve it, the address is 0 and nothing is inlined (real frames only) */
 extern "C" uint32_t *sceAgcCbNop(void *cb, uint32_t dwords) __attribute__((weak));
 /* the AGC command buffer's head (ps5vk_private.h, struct ps5vk_agc_command_buffer) */
@@ -862,7 +932,7 @@ static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
 
 static void inline_counters_append(void)
 {
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "inline: %s cmd_ring %s (switches %llu) calls %llu misses %llu bad %llu build_fails %llu avg_words %llu "
          "nop_delta %lld | marker_wait_ms %llu marker_timeouts %llu | copy_flag %llu chain_marker %u\n",
          g_inline_on ? "on" : "OFF", g_cmd_ring_ok && g_cmd_ring_on ? "on" : "OFF",
@@ -872,7 +942,7 @@ static void inline_counters_append(void)
          (unsigned long long)(g_marker_wait_ns / 1000000ull), (unsigned long long)g_marker_timeouts,
          (unsigned long long)(g_copy_flag ? *g_copy_flag : 0), g_chain_marker ? (unsigned)*g_chain_marker : 0u);
 #if G6_MVFG
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
          "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu | "
          "display %s, ours registered %s, format pauses %llu%s\n",
@@ -887,7 +957,7 @@ static void inline_counters_append(void)
          g_fg_fmt_block ? " (PAUSED now)" : "");
     lsfg_hdr_counters_append();
 #if G6_FSR3
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "fsr3: %s (%s) ready %d fi_ready %d switches %llu blocks %llu generating %llu | luma %ux%u levels %d\n",
          g_fsr3_on ? "ON" : "off", g_fsr3_fi_ready ? "FI+OF" : "OF-only",
          (int)g_fsr3_ready, (int)g_fsr3_fi_ready, (unsigned long long)g_fsr3_switches,
@@ -914,7 +984,7 @@ static volatile uint64_t g_present_started = 0; /* the last seq whose chain is o
 static void capture_image(const void *image, uint64_t seq, const char *kind, uint32_t gens, uint32_t target)
 {
     char path[96];
-    snprintf(path, sizeof(path), "/data/ps5-cap-%02llu-%llu-%s.raw", (unsigned long long)g_capture_index,
+    snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-cap-%02llu-%llu-%s.raw", (unsigned long long)g_capture_index,
              (unsigned long long)seq, kind);
     const uint64_t t0 = tsc();
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -936,7 +1006,7 @@ static void capture_image(const void *image, uint64_t seq, const char *kind, uin
         }
         close(fd);
     }
-    flog("/data/ps5-cap-index.txt", "%02llu seq %llu %s gens %u target %u bytes %lld write_ms %llu\n",
+    flog("/data/ps5-framegen-logs/ps5-cap-index.txt", "%02llu seq %llu %s gens %u target %u bytes %lld write_ms %llu\n",
          (unsigned long long)g_capture_index, (unsigned long long)seq, kind, gens, target, (long long)written,
          (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     g_capture_index++;
@@ -963,8 +1033,12 @@ static void present_now(const present_job &j)
         }
         else
             g_last_rc = -1;
-        if (capture) /* after show(): its copy flushed the output's CPU cache lines, so these bytes are fresh */
-            capture_image(out, j.seq, g == 0 ? "gen1of3" : "gen2of3", j.gens, j.target);
+        /* after show(): its copy flushed the output's CPU cache lines, so these bytes are fresh */
+        if (capture && j.gens == 2 && g_cap_have == 1 + (int)g && j.seq == g_cap_seq0 + 1)
+        {
+            memcpy(g_cal_frame[1 + g], out, (size_t)g_buf_bytes);
+            g_cap_have = 2 + (int)g;
+        }
     }
     g_gen_made[shown < 3 ? shown : 2]++;
     if (shown)
@@ -977,7 +1051,24 @@ static void present_now(const present_job &j)
         int32_t rc = 0;
         (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         if (capture)
-            capture_image(j.real, j.seq, "real", j.gens, j.target);
+        {
+            if (g_cap_have == 3 && j.seq == g_cap_seq0 + 1)
+            {
+                memcpy(g_cal_frame[3], j.real, (size_t)g_buf_bytes);
+                g_cap_have = 4;
+            }
+            /* this real frame may be the j-1 of the next block - only out of a block that had its two generated
+             * frames itself: the block after a real-only one shows its real frame three times (seen in two captured
+             * sets: both generated frames equal to real j), which says nothing about the picture in normal running */
+            else if (j.gens == 2 && shown == 2)
+            {
+                memcpy(g_cal_frame[0], j.real, (size_t)g_buf_bytes);
+                g_cap_seq0 = j.seq;
+                g_cap_have = 1;
+            }
+            else
+                g_cap_have = 0;
+        }
         g_last_real_rc = rc;
         g_real_flips++;
         if (rc != 0)
@@ -992,9 +1083,38 @@ static void present_now(const present_job &j)
     g_present_last_ns = TSC_NS(t0, tsc());
     g_copyout_ns += g_present_last_ns;
     g_present_jobs++;
-    if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
-        flog("/data/ps5-worker.txt", "live: capture done (%llu images)\n", (unsigned long long)g_capture_index);
+    if (capture && g_cap_have == 4)
+    {
+        /* the set is complete: the slow part - 134 MB to /data - goes to mvview's writer thread, so that presentation
+         * goes on (without it: written right here, as before) */
+        g_cap_have = 0;
+        g_cap_set_seq = j.seq;
+        g_cap_set_gens = j.gens;
+        g_cap_set_target = j.target;
+        __atomic_store_n(&g_capture_left, 0, __ATOMIC_RELEASE); /* no further copies into the buffers being written */
+        if (g_mv_writer_ok)
+            g_cap_write_req = true;
+        else
+            cap_write_set();
+    }
+    else if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
+    {
+        g_cap_have = 0;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture gave up (no block with two generated frames in %d)\n", CAPTURE_TRIES);
+    }
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
+}
+
+/* the four staged images of a complete set to /data, then the line the test scripts wait for (the writer thread) */
+static void cap_write_set(void)
+{
+    const uint64_t t0 = tsc();
+    capture_image(g_cal_frame[0], g_cap_seq0, "real", 0, g_cap_set_target);
+    capture_image(g_cal_frame[1], g_cap_set_seq, "gen1of3", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cal_frame[2], g_cap_set_seq, "gen2of3", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cal_frame[3], g_cap_set_seq, "real", g_cap_set_gens, g_cap_set_target);
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture done (%llu images, written in %llu ms off the present thread)\n",
+         (unsigned long long)g_capture_index, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
 }
 
 /* the jobs the worker queues for the present thread: a frame, its ring image, and its chain slot */
@@ -1150,13 +1270,28 @@ static void start_present_thread(void)
         ai.commandBufferCount = CMD_RING;
         const VkResult r = g_vkdevice && g_pool ? vkAllocateCommandBuffers(g_vkdevice, &ai, g_cmds) : VK_ERROR_UNKNOWN;
         g_cmd_ring_ok = r == VK_SUCCESS;
-        flog("/data/ps5-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
              g_cmd_ring_ok ? "each block keeps its own tables" : "single command buffer");
     }
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
-    flog("/data/ps5-worker.txt", "inline: present thread setstack %d create %d; copy flag %p, chain marker %p\n",
+#if G6_MVFG
+    {
+        /* the early snapshot (mvfg.inc): its own command buffers (a block's tables must outlive it) and marker */
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = g_pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = ES_RING;
+        g_es_cmds_ok = g_vkdevice && g_pool && vkAllocateCommandBuffers(g_vkdevice, &ai, g_es_cmds) == VK_SUCCESS;
+        g_es_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 192);
+        if (g_es_cmds_ok)
+            es_install();
+        else
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "early snapshot: no command buffers - off\n");
+    }
+#endif
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "inline: present thread setstack %d create %d; copy flag %p, chain marker %p\n",
          rc_set, rc_create, (void *)g_copy_flag, (void *)g_chain_marker);
 }
 
@@ -1331,13 +1466,16 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                 __atomic_store_n(&s.state, SLOT_READY, __ATOMIC_RELEASE);
                 built = true;
                 if (g_flips < 8)
-                    flog("/data/ps5-worker.txt", "inline: frame %llu block %u words (gens %u)\n",
+                    flog("/data/ps5-framegen-logs/ps5-worker.txt", "inline: frame %llu block %u words (gens %u)\n",
                          (unsigned long long)seq, n, s.gens);
             }
             else
                 g_build_fails++;
         }
     }
+#if G6_MVFG
+    es_build(seq + 2); /* after this frame's chain: recorded in the order they run (chain seq, then frame seq+2's snapshot) */
+#endif
 
     /* 2. the game rendered it: into the ring - this frame's ring image was frame seq-3's, so chain seq-2 (which
      *    samples it) must be over and present seq-3 (which shows it) done (normally long since) */
@@ -1390,7 +1528,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     queue_frame_job(frame_job{f, seq, target, frame, built, post_slot});
 
     if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
-        flog("/data/ps5-timing.txt",
+        flog("/data/ps5-framegen-logs/ps5-timing.txt",
              "frame %llu gens %u built %d: ring-wait %llu us, copyin %llu us | inline calls %llu misses %llu bad %llu "
              "build fails %llu avg words %llu | marker wait %llu ms timeouts %llu | queue max %llu shown %llu real-only "
              "%llu\n",
@@ -1536,6 +1674,9 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 mvview_on_flip(n); /* frame n's inputs (its apply ran earlier in this frame), for the calibration */
 #endif
                 __atomic_store_n(&g_flip_seq, n, __ATOMIC_RELEASE);
+#if G6_MVFG
+                g_es_next_frame = n + 1; /* what the game records from here on is frame n+1 (the early snapshot) */
+#endif
                 g_hook_calls++;
                 return (uint64_t)(uintptr_t)done;
             }
@@ -1573,7 +1714,7 @@ static void refresh_track(void)
     if (logged < 12)
     {
         logged++;
-        flog("/data/ps5-worker.txt", "refresh: tracked %.4f ms (%.3f Hz), limiter now %.4f fps\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "refresh: tracked %.4f ms (%.3f Hz), limiter now %.4f fps\n",
              (double)vb * 1000.0 / (double)g_tsc_hz, (double)g_tsc_hz / (double)vb,
              (double)g_tsc_hz / (double)g_period_ticks);
     }
@@ -1668,7 +1809,7 @@ static void *frame_worker(void *arg)
                 next_poll = p0 + NS_TO_TSC(500000000ull);
                 g_poll_ns += TSC_NS(p0, tsc());
                 if (++g_polls == 40)
-                    flog("/data/ps5-worker.txt", "worker: a switches poll takes %llu us on average (40 polls)\n",
+                    flog("/data/ps5-framegen-logs/ps5-worker.txt", "worker: a switches poll takes %llu us on average (40 polls)\n",
                          (unsigned long long)(g_poll_ns / 40ull / 1000ull));
             }
             continue;
