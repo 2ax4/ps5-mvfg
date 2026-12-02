@@ -258,6 +258,10 @@ alignas(0x4000) static uint8_t g_mv_writer_stack[128u * 1024u];
  * trace (/data/ps5-framegen-logs/ps5-fg-events.txt) showed nearly every burst of dropped frames starting on the frame after that write
  * (frame 120 k + 1): the file I/O held the worker past the next flip, its block was missed, and the misses cascaded. */
 static volatile bool g_counters_req = false;
+/* the frame capture's four staged images, written here and not on the present thread (2026-12-02: the 134 MB write
+ * held presentation for one to four seconds per capture - a visible hitch in every set of a test run) */
+static volatile bool g_cap_write_req = false;
+static void cap_write_set(void); /* loop_label_inline.inc */
 static void refresh_track(void); /* loop_label_inline.inc: keeps the limiter in step with the display */
 static void *mv_writer(void *arg)
 {
@@ -272,6 +276,12 @@ static void *mv_writer(void *arg)
         if (__atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE) == CAL_SAVING)
         {
             cal_save();
+            continue;
+        }
+        if (g_cap_write_req)
+        {
+            cap_write_set();
+            g_cap_write_req = false;
             continue;
         }
         if (__atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) != MV_SAVING)

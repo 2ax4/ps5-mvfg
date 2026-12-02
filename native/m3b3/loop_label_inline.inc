@@ -89,6 +89,8 @@ static volatile bool g_hide_gens = false;
 #define CAPTURE_TRIES 200
 static int g_cap_have = 0;        /* images of the set so far: 1 = real j-1, 2/3 = + gen 1/2, 4 = complete */
 static uint64_t g_cap_seq0 = 0;   /* j-1 */
+static uint64_t g_cap_set_seq = 0; /* the complete set handed to the writer thread: j, its gens and target */
+static uint32_t g_cap_set_gens = 0, g_cap_set_target = 0;
 static volatile int g_capture_left = 0;
 static bool g_capture_flag_seen = false;
 static uint64_t g_capture_index = 0;
@@ -606,7 +608,7 @@ static void poll_live_switches(void)
         const bool cap = sw_on("/data/ps5-fg-capture");
         if (g_cal_allocator == VK_NULL_HANDLE)
             g_capture_flag_seen = cap;
-        else if (cap && !g_capture_flag_seen)
+        else if (cap && !g_capture_flag_seen && !g_cap_write_req)
         {
             g_capture_index = 0;
             int fd = open("/data/ps5-framegen-logs/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -1035,14 +1037,17 @@ static void present_now(const present_job &j)
     g_present_jobs++;
     if (capture && g_cap_have == 4)
     {
-        /* the set is complete: now the slow part, with nothing left to disturb */
-        capture_image(g_cal_frame[0], g_cap_seq0, "real", 0, j.target);
-        capture_image(g_cal_frame[1], j.seq, "gen1of3", j.gens, j.target);
-        capture_image(g_cal_frame[2], j.seq, "gen2of3", j.gens, j.target);
-        capture_image(g_cal_frame[3], j.seq, "real", j.gens, j.target);
+        /* the set is complete: the slow part - 134 MB to /data - goes to mvview's writer thread, so that presentation
+         * goes on (without it: written right here, as before) */
         g_cap_have = 0;
-        __atomic_store_n(&g_capture_left, 0, __ATOMIC_RELEASE);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture done (%llu images)\n", (unsigned long long)g_capture_index);
+        g_cap_set_seq = j.seq;
+        g_cap_set_gens = j.gens;
+        g_cap_set_target = j.target;
+        __atomic_store_n(&g_capture_left, 0, __ATOMIC_RELEASE); /* no further copies into the buffers being written */
+        if (g_mv_writer_ok)
+            g_cap_write_req = true;
+        else
+            cap_write_set();
     }
     else if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
     {
@@ -1050,6 +1055,18 @@ static void present_now(const present_job &j)
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture gave up (no block with two generated frames in %d)\n", CAPTURE_TRIES);
     }
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
+}
+
+/* the four staged images of a complete set to /data, then the line the test scripts wait for (the writer thread) */
+static void cap_write_set(void)
+{
+    const uint64_t t0 = tsc();
+    capture_image(g_cal_frame[0], g_cap_seq0, "real", 0, g_cap_set_target);
+    capture_image(g_cal_frame[1], g_cap_set_seq, "gen1of3", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cal_frame[2], g_cap_set_seq, "gen2of3", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cal_frame[3], g_cap_set_seq, "real", g_cap_set_gens, g_cap_set_target);
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture done (%llu images, written in %llu ms off the present thread)\n",
+         (unsigned long long)g_capture_index, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
 }
 
 /* the jobs the worker queues for the present thread: a frame, its ring image, and its chain slot */
