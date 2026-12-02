@@ -14,6 +14,7 @@
  *
  * Success = call_result 42 + the marker file, i.e. "a real PIE with relocations loads and runs inside the game".
  */
+#include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -45,7 +46,7 @@
 #define VA_DATA 0xe7c7000u
 #define VA_EBOOT_END 0xe7c8000u
 #define THREAD_ENTRY_OFF 0x200u
-#define MARKER_PATH "/data/ps5-m3b2b-ran.txt"
+#define MARKER_PATH "/data/ps5-framegen-logs/ps5-m3b2b-ran.txt"
 #define MARKER_MSG "M3b2b: marker written by the loaded PIE\n"
 
 /* --- minimal ELF64 definitions (little-endian x86_64, as built by build-testpie.sh) --- */
@@ -226,6 +227,7 @@ static uintptr_t lib_sym(pid_t pid, const char *const *libs, int nlibs, const ch
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
     out("m3b2b: load a real PIE into the game and run its entry\n");
     raise_rights();
     const pid_t pid = find_game();

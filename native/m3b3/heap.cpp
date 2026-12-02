@@ -91,7 +91,7 @@ static char *put_u(char *o, unsigned long long v)
 static void heap_write(const char *b, size_t n)
 {
     const int first = g_heap_notes++ == 0;
-    const int fd = open("/data/ps5-heap.txt", O_WRONLY | O_CREAT | (first ? O_TRUNC : O_APPEND), 0666);
+    const int fd = open("/data/ps5-framegen-logs/ps5-heap.txt", O_WRONLY | O_CREAT | (first ? O_TRUNC : O_APPEND), 0666);
     if (fd >= 0) {
         (void)!write(fd, b, n);
         close(fd);

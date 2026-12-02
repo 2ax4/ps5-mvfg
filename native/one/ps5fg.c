@@ -11,8 +11,9 @@
  *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
- * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
+ * Progress: stdout/klog ("ps5-fg:") and /data/ps5-framegen-logs/ps5-fg-loader.txt.
  */
+#include <sys/stat.h>
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -52,8 +53,8 @@ int m3b3c_main(void);
 #define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
-#define LOG_PATH "/data/ps5-fg-loader.txt"
-#define LOG_PREV "/data/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
+#define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-loader.txt"
+#define LOG_PREV "/data/ps5-framegen-logs/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
                                                    * loaded leaves its code-area lines there) */
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
@@ -287,6 +288,7 @@ static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our c
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
+#include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or once) */
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif
@@ -515,7 +517,7 @@ static int switch_is_normal(const char *sw) {
                                        "nohudmask", "lsfg-hdr", "stats", "nosuspend", "patches", "loader.txt",
                                        "auto.txt", "auto.pid", "autoarm", "armed.pid", "events.txt", "sensors.txt",
                                        "m2inj.txt"};
-    static const char *const START[] = {"flow", "patch-", "xml-"};
+    static const char *const START[] = {"flow", "patch-", "xml-", "profile-"};
     for (size_t i = 0; i < sizeof(SAME) / sizeof(SAME[0]); i++)
         if (!strcmp(sw, SAME[i]))
             return 1;
@@ -549,11 +551,16 @@ static void report_switches(void) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
+    {
+        int64_t mib = 0;
+        fg_profiles(gp_model(&mib), kernel_get_fw_version()); /* before the switches are read and reported */
+    }
     report_switches();
 #if ONE_TESTER
     if (!tester_dll_ok()) {

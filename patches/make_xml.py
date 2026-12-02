@@ -21,6 +21,35 @@ def flip(rate):  # sceVideoOutSetFlipRate(handle, interval-1) -> (handle, rate) 
 # the PSSR availability check's PLT stub -> "xor eax,eax; ret": what the 13.00 backport writes (found from its
 # fingerprint with native/tools/fp_solve.c). The game then uses the fallback upscaler the frame generation reads.
 pssr_off = [(0x09367550, "ff250a", "31c0c3")]
+# PSSR's internal picture as a fixed fraction of the output: the function at eboot 0x62e6b90 picks PSSR's render size
+# (4K output, quality mode 3: 2240x1260; else output x a table's factor). "mov eax, 0.35f; vmovd xmm0, eax; jmp" in
+# place of the 4K special case -> 1344x756 at 4K (from the "Native 60 / PSSR %" presets by NBT, Criminal, HSgod, ZiZc3,
+# EizoVoid, leomars32012-cyber; _exports/pssr-scale-notes.md)
+pssr_35 = [(0x066e6bc5, "4181f870080000751a81f9", "b83333b33ec5f96ec0eb37")]
+# VI-Patch's "PS5 preset on PS5 Pro with PSSR" (Criminal, Raul): 22 places that read the game's "is this a Pro" byte
+# (eboot 0xe0e7650) read a zero instead - the game loads the base console's graphics configuration
+ps5_preset = [(0x01471014, "3866070d", "c05bc208"),
+              (0x02096653, "f90f450c", "81050008"),
+              (0x03909c44, "07dabd0a", "8fcf7806"),
+              (0x03ce6abd, "8f0b800a", "17013b06"),
+              (0x0420fb6b, "e07a2d0a", "6870e805"),
+              (0x04371ee0, "6c57170a", "f44cd205"),
+              (0x045c5882, "ca1df209", "5213ad05"),
+              (0x048a46e3, "692fc409", "f1247f05"),
+              (0x0499bcad, "9fb9b409", "27af6f05"),
+              (0x0499d560, "eca0b409", "74966f05"),
+              (0x067ef6b0, "9b7fcf07", "23758a03"),
+              (0x07356c17, "340a1907", "bcffd302"),
+              (0x08828de8, "63e8cb05", "ebdd8601"),
+              (0x08828e05, "46e8cb05", "cedd8601"),
+              (0x08828ec5, "86e7cb05", "0edd8601"),
+              (0x08828ee2, "69e7cb05", "f1dc8601"),
+              (0x0882a875, "d6cdcb05", "5ec38601"),
+              (0x0882a892, "b9cdcb05", "41c38601"),
+              (0x0882a956, "f5cccb05", "7dc28601"),
+              (0x0882a973, "d8cccb05", "60c28601"),
+              (0x0891ca7b, "d0abbc05", "58a17701"),
+              (0x08f6eab8, "948b5705", "1c811201")]
 # base PS5: the game reserves its GPU memory as ONE 6236 MiB (0x185c00000) direct-memory block, and the size is an
 # imm64 at exactly 10 places, all comparing it with one "used" counter (going over budget only raises a soft per-frame
 # flag). A base PS5 has ~76 MiB left after it - too little for the frame generation's 4 display buffers and memory -
@@ -56,6 +85,8 @@ variants = [
   ("Built-in FPS counter", "The game's own FPS / CPU / GPU counter at the bottom of the screen, with its FPS and CPU fields fixed. Uses 36 bytes at 0x09369480 in the code's free tail: check other patches you combine it with do not use that range.", "ps5-mvfg", fps_counter),
   ("Motion blur off (cleaner generated frames)", "Turns the game's motion blur off at both places it is read: the blur smears what frame generation interpolates (fewer smeared edges around the player and cars). Sites from leomars32012-cyber's FPS unlocker, as used by LPZ Framegen (Lilpez). Can be combined with the other patches.", "leomars32012-cyber / LPZ Framegen", motion_blur_off),
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
+  ("PSSR scale 35 % (1344x756 at 4K)", "PS5 Pro with PSSR: PSSR renders 1344x756 and upscales to 4K. Needs a frame generation build made for that size.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
+  ("PS5 preset on PS5 Pro with PSSR", "The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
 ]
@@ -85,7 +116,8 @@ print("wrote", OUT)
 if len(sys.argv) > 3:
     ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
-           "Skip intro": "skipintro", "Close game fix": "closefix"}
+           "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
+           "PS5 preset": "ps5-preset"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

@@ -57,7 +57,7 @@
 #define UL_FLAG_OUT4K "/data/ps5-fg-output-4k"
 #define UL_POST_1440 0x3f2aaaabu /* 2/3: the game's own post-chain scale */
 #define UL_POST_4K 0x3f800000u   /* 1.0 */
-#define UL_LOG "/data/ps5-worker.txt"
+#define UL_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
 #define UL_MAX_TRIES 3
 
 enum

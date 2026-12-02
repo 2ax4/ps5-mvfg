@@ -45,7 +45,7 @@ static void report_inputs(pid_t pid, uintptr_t base) {
     }
     if (!ok) {
         out("upscaler inputs: nothing published after %d s - frame generation has not started yet. It can still start "
-            "later; if it never does, please send /data/ps5-worker.txt\n", waited);
+            "later; if it never does, please send /data/ps5-framegen-logs/ps5-worker.txt\n", waited);
         return;
     }
     out("upscaler inputs after %d s, at call %lu (camera cuts so far %lu), upscaler %#lx:\n", waited,
