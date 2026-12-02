@@ -808,7 +808,13 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
     g_fg_cuts_seen = cuts;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    /* PASS 0: the active render size, as mvfg_record passes it - without it a lower render resolution (the Render
+     * resolution row, an XML patch) is read as 2560x1440 and the Guard's outline lands ~1.3x too large */
+    uint32_t mv_rw = FG_RW, mv_rh = FG_RH;
+    mv_render_dims(words, &mv_rw, &mv_rh);
+    pc.half_ = (mv_rh << 16) | (mv_rw & 0xffffu);
     fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
+    pc.half_ = 0;
     if (!generated || g_backend->Count() == 0)
         return;
     pc.ntimes = gens;
