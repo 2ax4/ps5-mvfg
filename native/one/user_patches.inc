@@ -313,6 +313,36 @@ static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
     return m;
 }
 
+/* the lines in [lo, hi) (VA) of every entry for this build in the PS Patch System's own file, switched on in this
+ * payload or not. The PS Patch System writes the entries switched on in ITS settings itself, after m2inj's launch hook
+ * has placed our code (base PS5 at 11.40: its "PSSR off" was not written yet at the game check), so they are not in
+ * the padding yet when cave.inc looks and up_written_ranges does not know them. The VI-Patch file has had the Weather
+ * fix at 0x8f6a400..0x8f6a5b8 (on the launch hook's usual place); its newer one puts the Weather fix, First person, No
+ * clothing and Mandy replaces Lucia in 0x8f692e0..0x8f69fe7, up against it. Written over our code, the game crashes.
+ * cave.inc keeps clear of these when there is room. Returns how many were filled. */
+__attribute__((unused)) /* the host tests include this file without cave.inc */
+static int up_psp_padding_ranges(uint32_t *va, uint32_t *len, int cap, uint32_t lo, uint32_t hi) {
+    static struct xp_line l;
+    int m = 0;
+    for (int k = 0; k < up_n && m < cap; k++) {
+        const struct up_ent *u = &up_ents[k];
+        if (strcmp(up_files[u->file].name, "xml_prospero/" TITLE_ID ".xml") != 0 || u->e.bad ||
+            (u->e.appver[0] && strcmp(u->e.appver, UP_APPVER) != 0) ||
+            (u->e.appelf[0] && strcasecmp(u->e.appelf, "eboot.bin") != 0))
+            continue; /* not written to this build's eboot by the PS Patch System either */
+        size_t pos = u->e.body;
+        char lwhy[XP_WHY_MAX];
+        int r;
+        while (m < cap && (r = xp_entry_line(&u->e, up_files[u->file].buf, &pos, &l, lwhy, sizeof(lwhy))) != XP_LINE_NONE)
+            if (r == XP_LINE_OK && l.addr >= GP_BASE && l.addr - GP_BASE < hi && l.addr - GP_BASE + l.len > lo) {
+                va[m] = l.addr - GP_BASE;
+                len[m] = l.len;
+                m++;
+            }
+    }
+    return m;
+}
+
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
     if (!up_want)
         return;
