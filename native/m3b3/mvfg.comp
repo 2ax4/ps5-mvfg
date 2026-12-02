@@ -1226,7 +1226,48 @@ void main()
      * minimap and its strip keep their own rules: its map moves under the 255) */
     /* the compass strip: whatever carries the mark in the nearer real frame is shown from it (letters, icons, the
      * marker - and a bright sky behind them, which looks the same held) */
-    if ((strip || mapHold) && nr.a >= UI_A)
+    /* 2026-12-02: THE UI OVER THE GENERATED WORLD. The mark's strength is the UI's opacity blended over the world's
+     * own value: a = al * 255 + (1 - al) * a_world (console capture, 11.60, PSSR: around the money, the bars, the
+     * minimap and the game's performance counter 0.7-4.5 % of the pixels carry an in-between value, and 98-100 % of
+     * those lie above the world's value around them). So a real pixel that the UI touches is
+     *     nr = al * U + (1 - al) * W        (U: the UI's colour, W: the world behind it in the nearer real frame)
+     * and what belongs in the generated frame is al * U + (1 - al) * G = nr + (1 - al) * (G - W), with G the world
+     * generated for this place. W is not visible here, but the other real frame shows that same piece of world at
+     * c -/+ m, where no UI covers it; a_world is its alpha there. Opaque UI comes out as nr - also digits that change
+     * from frame to frame (the game's counter: they failed the "same in both frames" test of the rule below and were
+     * generated as scenery) - and soft edges, shadows and see-through panels keep the UI still while the world behind
+     * them moves at the generated rate (before: only pixels at full mark were held, the edges were warped with
+     * whatever passed behind - text shimmering over foliage, owner 2026-12-02). Not where the other frame's piece is
+     * itself marked or blown out (a slow pan: still inside the same glyph; a white sky): the rule below. One more
+     * bilinear read, on the pixels the UI touches only. /data/ps5-fg-nouiover (bit 9) leaves it out. */
+    bool ui_done = false;
+    if (marks && (pc.hud_mask & 512u) == 0u && length(m) > 2.0 && !(strip || mapHold) && nr.a > 0.5 &&
+        abs(nr.a - 85.0) > 0.5 && abs(nr.a - 170.0) > 0.5 && !(map_up && on_minimap(c, 34.0)))
+    {
+        const vec2 qo = pc.t < 0.5 ? c - m : c + m;
+        if (all(greaterThanEqual(qo, vec2(0.0))) && all(lessThan(qo, lim)))
+        {
+            /* (8-bit buffers only here - `marks` - so the hardware's own filtered read, not bilinear()'s unpacking) */
+            const vec4 ow = (pc.t < 0.5 ? textureLod(frameB, qo / fsz, 0.0) : textureLod(frameA, qo / fsz, 0.0)) * 255.0;
+            if (ow.a < 172.0 && nr.a - ow.a > 40.0)
+            {
+                const float al = clamp((nr.a - ow.a) / (255.0 - ow.a), 0.0, 1.0);
+                const bool cleanA = inA && cA.a < 172.0, cleanB = inB && cB.a < 172.0; /* a warped sample free of UI */
+                if (al > 0.97 || !(cleanA || cleanB))
+                    o = nr;
+                else
+                {
+                    const vec4 g = (cleanA && cleanB) ? cA * wA + cB * (1.0 - wA) : (cleanA ? cA : cB);
+                    o = vec4(clamp(nr.rgb + (1.0 - al) * (g.rgb - ow.rgb), vec3(0.0), vec3(255.0)), nr.a);
+                }
+                ui_done = true;
+            }
+        }
+    }
+    if (ui_done)
+    {
+    }
+    else if ((strip || mapHold) && nr.a >= UI_A)
         o = nr;
     else if (marks && all(bvec4(length(m) > 2.0, a0.a >= UI_A, b0.a >= UI_A, du < 64.0)) && !(map_up && on_minimap(c, 34.0)))
     {
