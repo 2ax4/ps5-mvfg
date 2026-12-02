@@ -78,6 +78,23 @@ void main()
     const uvec2 o = gl_GlobalInvocationID.xy;
     if (o.x >= RW || o.y >= RH)
         return;
+    /* pc.stale bit 2: tag only. The motion and depth of frame seq+1 were already copied by the early snapshot, a
+     * block of this same pass put into the game's own command stream right before its PSSR dispatch (mvfg.inc) - at
+     * the frame's end the game may have reused the motion image (with the base console's graphics configuration on a
+     * Pro it does: what was read here was noise, 2026-12-02). Only the tag's flags are left to do: a menu (STALE),
+     * or a camera cut on a frame whose early snapshot did run. */
+    if ((pc.stale & 4u) != 0u)
+    {
+        if (o.x == 0u && o.y == 0u)
+        {
+            const uint slot = slot_of(pc.seq + 1u);
+            if ((pc.stale & 1u) != 0u)
+                tags.tag[slot] = (pc.seq + 1u) | STALE;
+            else if ((pc.stale & 2u) != 0u && tags.tag[slot] == pc.seq + 1u)
+                tags.tag[slot] = (pc.seq + 1u) | CUT;
+        }
+        return;
+    }
     const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
     const float d = texelFetch(depth_tex, ivec2(o), 0).x;
     const uint slot = slot_of(pc.seq + 1u);

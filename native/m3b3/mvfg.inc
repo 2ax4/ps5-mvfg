@@ -116,6 +116,7 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_test_noresolve = false;
+static volatile bool g_es_on = true; /* the early snapshot (below); /data/ps5-fg-noearlysnap turns it off */
 static uint64_t g_fg_size_skips = 0; /* blocks not generated: the game's render size is not this build's */
 /* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
  * additions can be left out live, to measure what it costs. /data/ps5-fg-test-nop8: no pass 8 (the hole motion
@@ -653,6 +654,10 @@ static void mvfg_poll(void)
                 flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: cost switches - pass 8 %s, border fill %s, resolve %s\n", a ? "OFF" : "on",
                      b ? "OFF" : "on", c ? "FLOOR" : "full");
             g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
+            const bool es = !sw_on("/data/ps5-fg-noearlysnap");
+            if (es != g_es_on)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: early snapshot %s\n", es ? "on" : "OFF (/data/ps5-fg-noearlysnap)");
+            g_es_on = es;
         }
     }
     if (want == g_fg_on)
@@ -707,6 +712,154 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
 }
 
 /* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target */
+/* ---- the early snapshot (2026-12-02) ----
+ * The game's motion image is only sure to hold motion while its upscaler reads it. Read at the frame's end (pass 0 in
+ * the chain, as before) it was noise whenever the game ran the base console's graphics configuration on a Pro with
+ * PSSR (VI-Patch's "PS5 preset on PS5 Pro": the hardware-tier answer at eboot+0x38e6ab0) - the game reuses that
+ * memory after PSSR - and every generated frame was covered in specks. So pass 0 for frame f now runs right before
+ * PSSR's own commands, in the game's command stream:
+ *   the game's PSSR wrapper (eboot+0x43875a0) asks libScePsml_mfsr2 how many words its dispatch needs (import
+ *   ZLL31lzzxr4, GOT eboot+0xa3eb360), reserves them in its AGC command buffer and has the library write them there
+ *   (import lrJwpLjKXRc, GOT eboot+0xa3eb368: ctx, {words *, count}, parameters), then moves the write pointer on.
+ *   es_size_hook adds our block's words to the count; es_write_hook copies our block to the start of the span and
+ *   hands the library the rest. Our block is one dispatch built ahead by the worker (es_build, frame f+2 when frame
+ *   f is published: recorded and run in the same order as the chains, as the in-stream barriers need).
+ * The write hook is installed before the size hook, so a size is never raised without the words being written. A
+ * block not ready in time: no snapshot, that frame's tag does not match and it is shown without generated frames.
+ * While early snapshots arrive the chain's own pass 0 only sets the tag's flags (pc.stale bit 2); when they stop
+ * (a menu, the other upscaler) it copies again as before. /data/ps5-fg-noearlysnap (live) turns it off. */
+#define ES_GOT_SIZE (GAME_BASE + 0xa3eb360ull)
+#define ES_GOT_WRITE (GAME_BASE + 0xa3eb368ull)
+#define ES_RING 8
+#define ES_MAX_WORDS 4096u
+enum
+{
+    ES_NONE = 0,
+    ES_READY = 1,
+    ES_TAKEN = 2
+};
+struct es_slot
+{
+    volatile int state;
+    uint64_t frame;
+    uint32_t words;
+    uint32_t buf[ES_MAX_WORDS];
+};
+struct es_span
+{
+    uint32_t *ptr;
+    uint32_t words;
+};
+typedef uint64_t (*es_fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static es_slot g_es_slots[ES_RING];
+static VkCommandBuffer g_es_cmds[ES_RING] = {};
+static bool g_es_cmds_ok = false, g_es_hooked = false;
+static volatile uint64_t g_es_next_frame = 0; /* the frame the game is recording (the flip hook: its last frame + 1) */
+static volatile uint64_t g_es_last_hit = 0;   /* the last frame whose snapshot went into the game's stream */
+static volatile uint64_t g_es_hits = 0, g_es_misses = 0;
+static uint64_t g_es_built = 0, g_es_build_fails = 0, g_es_early_blocks = 0;
+static uint64_t g_es_orig_size = 0, g_es_orig_write = 0;
+static es_slot *volatile g_es_pending = nullptr;
+static volatile uint32_t *g_es_marker = nullptr;
+
+/* the game's render thread, inside its PSSR wrapper: memory only. All six integer registers are forwarded as they
+ * came (as mv_apply_hook does), and the library is called before anything of ours runs. */
+static uint64_t es_size_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+    const uint64_t rc = ((es_fn6)g_es_orig_size)(a, b, c, d, e, f);
+    uint32_t *const out = (uint32_t *)(uintptr_t)b;
+    g_es_pending = nullptr;
+    if ((uint32_t)rc == 0 && out != nullptr && g_es_on)
+    {
+        const uint64_t fr = g_es_next_frame;
+        es_slot &s = g_es_slots[fr % ES_RING];
+        int ready = ES_READY;
+        if (fr != 0 && s.frame == fr &&
+            __atomic_compare_exchange_n(&s.state, &ready, ES_TAKEN, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        {
+            *out += s.words;
+            g_es_pending = &s;
+        }
+        else
+            g_es_misses++;
+    }
+    return rc;
+}
+static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+    es_slot *const s = g_es_pending;
+    es_span *const span = (es_span *)(uintptr_t)b;
+    g_es_pending = nullptr;
+    if (s == nullptr || span == nullptr || span->ptr == nullptr || span->words <= s->words)
+        return ((es_fn6)g_es_orig_write)(a, b, c, d, e, f);
+    /* our block first in the span, the library's words after it: the library writes its part, then ours is copied */
+    uint32_t *const ours = span->ptr;
+    es_span rest = {span->ptr + s->words, span->words - s->words};
+    const uint64_t rc = ((es_fn6)g_es_orig_write)(a, (uint64_t)(uintptr_t)&rest, c, d, e, f);
+    if ((uint32_t)rc == 0) /* else the wrapper does not move its write pointer: nothing of the span is run */
+    {
+        memcpy(ours, s->buf, (size_t)s->words * sizeof(uint32_t));
+        g_es_hits++;
+        g_es_last_hit = s->frame;
+    }
+    return rc;
+}
+/* the worker thread, once: both GOT slots must already point into a system library (PSSR has run) */
+static void es_install(void)
+{
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
+    const uint64_t a = *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE, b = *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE;
+    const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
+    const bool pssr = mv_plausible(active) && *(volatile uint64_t *)(uintptr_t)active == MV_VT_PSSR;
+    if (!pssr || a < 0x800000000ull || b < 0x800000000ull || a == b)
+    {
+        flog(L, "early snapshot: not hooked (%s; the PSSR library's slots hold %#llx, %#llx)\n",
+             pssr ? "slots not bound to a system library" : "the active upscaler is not PSSR", (unsigned long long)a,
+             (unsigned long long)b);
+        return;
+    }
+    g_es_orig_size = a;
+    g_es_orig_write = b;
+    const uint64_t page = ES_GOT_SIZE & ~0x3fffull;
+    if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3) != 0)
+    {
+        flog(L, "early snapshot: mprotect refused the GOT page - not hooked\n");
+        return;
+    }
+    *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE = (uint64_t)(uintptr_t)&es_write_hook; /* first: see above */
+    *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE = (uint64_t)(uintptr_t)&es_size_hook;
+    const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
+    g_es_hooked = true;
+    flog(L, "early snapshot: hooked the PSSR library's size query (%#llx) and command write (%#llx); RELRO back rc %d\n",
+         (unsigned long long)a, (unsigned long long)b, back);
+}
+/* is frame seq+1's snapshot expected early? (one arrived for one of the last frames) */
+static bool es_early(uint64_t seq)
+{
+    const uint64_t hit = g_es_last_hit;
+    return g_es_on && g_es_hooked && hit != 0 && hit + 4 >= seq + 1;
+}
+/* pass 0 for `frame` alone, for the early block */
+static bool es_record(VkCommandBuffer cmd, uint64_t frame)
+{
+    uint32_t words[3][8];
+    uint64_t in[22];
+    if (!g_fg_ready || !mv_snapshot(words, in))
+        return false;
+    for (int t = 0; t < 2; t++)
+    {
+        const uint32_t d1 = words[t][1], d2 = words[t][2];
+        if ((((d2 & 0x3fffu) << 2) | (d1 >> 30)) + 1u != FG_RW || ((d2 >> 14) & 0xffffu) + 1u != FG_RH)
+            return false;
+    }
+    ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
+    ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
+    fg_push pc = {};
+    pc.seq = (uint32_t)(frame - 1u);
+    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
+    return true;
+}
+
 static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
     const uint64_t count = g_backend->Advance();
@@ -790,7 +943,15 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cuts_seen = cuts;
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
+    if (es_early(seq))
+    {
+        pc.stale |= 4u; /* the early snapshot copies frame seq+1's motion + depth: here only its tag's flags */
+        g_es_early_blocks++;
+        fg_dispatch(cmd, 0, g_fg_set_snap, pc, 8, 8);
+        pc.stale &= ~4u;
+    }
+    else
+        fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
     g_fg_blocks++;
@@ -861,7 +1022,14 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
     g_fg_cuts_seen = cuts;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
+    if (es_early(seq))
+    {
+        pc.stale |= 4u;
+        fg_dispatch(cmd, 0, g_fg_set_snap, pc, 8, 8);
+        pc.stale &= ~4u;
+    }
+    else
+        fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
     if (!generated || g_backend->Count() == 0)
         return;
     pc.ntimes = gens;

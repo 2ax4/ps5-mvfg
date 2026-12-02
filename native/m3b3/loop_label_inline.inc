@@ -793,6 +793,54 @@ static bool submit_gate_wait(VkCommandBuffer cmd, uint64_t seq)
 extern "C" uint32_t ps5vk_ps5_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
                                             const void *wait_address, uint32_t wait_value, uint32_t *marker,
                                             uint32_t marker_value); /* patch_driver_ps5inline.py */
+#if G6_MVFG
+/* the early snapshot's block for `frame` (mvfg.inc), built by the worker right after the chain of frame - 2: one
+ * dispatch, no wait, its own marker */
+static void es_build(uint64_t frame)
+{
+    static bool said_built = false, said_hit = false;
+    if (!g_es_on || !g_es_hooked || !g_es_cmds_ok || g_es_marker == nullptr)
+        return;
+    if (!said_hit && g_es_hits != 0)
+    {
+        said_hit = true;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "early snapshot: running in the game's stream before PSSR (first frame %llu; built %llu, missed %llu)\n",
+             (unsigned long long)g_es_last_hit, (unsigned long long)g_es_built, (unsigned long long)g_es_misses);
+    }
+    es_slot &s = g_es_slots[frame % ES_RING];
+    __atomic_store_n(&s.state, ES_NONE, __ATOMIC_RELEASE);
+    VkCommandBuffer const cmd = g_es_cmds[frame % ES_RING];
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    if (vkResetCommandBuffer(cmd, 0) != VK_SUCCESS || vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS)
+    {
+        g_es_build_fails++;
+        return;
+    }
+    const bool rec = es_record(cmd, frame);
+    if (vkEndCommandBuffer(cmd) != VK_SUCCESS || !rec)
+    {
+        g_es_build_fails += rec;
+        return;
+    }
+    const uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, ES_MAX_WORDS, nullptr, 0, (uint32_t *)g_es_marker, (uint32_t)frame);
+    if (n == 0)
+    {
+        g_es_build_fails++;
+        return;
+    }
+    s.frame = frame;
+    s.words = n;
+    __atomic_store_n(&s.state, ES_READY, __ATOMIC_RELEASE);
+    g_es_built++;
+    if (!said_built)
+    {
+        said_built = true;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "early snapshot: first block built (frame %llu, %u words)\n",
+             (unsigned long long)frame, n);
+    }
+}
+#endif
 /* weak: if the loader could not resolve it, the address is 0 and nothing is inlined (real frames only) */
 extern "C" uint32_t *sceAgcCbNop(void *cb, uint32_t dwords) __attribute__((weak));
 /* the AGC command buffer's head (ps5vk_private.h, struct ps5vk_agc_command_buffer) */
@@ -1228,6 +1276,21 @@ static void start_present_thread(void)
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
+#if G6_MVFG
+    {
+        /* the early snapshot (mvfg.inc): its own command buffers (a block's tables must outlive it) and marker */
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = g_pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = ES_RING;
+        g_es_cmds_ok = g_vkdevice && g_pool && vkAllocateCommandBuffers(g_vkdevice, &ai, g_es_cmds) == VK_SUCCESS;
+        g_es_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 192);
+        if (g_es_cmds_ok)
+            es_install();
+        else
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "early snapshot: no command buffers - off\n");
+    }
+#endif
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "inline: present thread setstack %d create %d; copy flag %p, chain marker %p\n",
          rc_set, rc_create, (void *)g_copy_flag, (void *)g_chain_marker);
 }
@@ -1391,6 +1454,9 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                 g_build_fails++;
         }
     }
+#if G6_MVFG
+    es_build(seq + 2); /* after this frame's chain: recorded in the order they run (chain seq, then frame seq+2's snapshot) */
+#endif
 
     /* 2. the game rendered it: into the ring - this frame's ring image was frame seq-3's, so chain seq-2 (which
      *    samples it) must be over and present seq-3 (which shows it) done (normally long since) */
@@ -1589,6 +1655,9 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 mvview_on_flip(n); /* frame n's inputs (its apply ran earlier in this frame), for the calibration */
 #endif
                 __atomic_store_n(&g_flip_seq, n, __ATOMIC_RELEASE);
+#if G6_MVFG
+                g_es_next_frame = n + 1; /* what the game records from here on is frame n+1 (the early snapshot) */
+#endif
                 g_hook_calls++;
                 return (uint64_t)(uintptr_t)done;
             }
