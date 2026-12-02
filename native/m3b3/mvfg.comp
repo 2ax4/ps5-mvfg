@@ -859,18 +859,22 @@ void main()
     /* 2026-12-02: a sharper read. A sample between four texels is their mean, and on fine grain (asphalt, foliage)
      * that mean is a blur: with one sample per pixel the generated frames still had 73-84 % of the real frames'
      * detail in a pan (console captures, 11.60, PSSR 35 %; 64-76 % with the two samples blended). The read position
-     * is pulled towards the nearest texel's centre - its fraction through a smoothstep, twice - so most pixels read
+     * is pulled towards the nearest texel's centre - its fraction through a smoothstep, four times - so most pixels read
      * (nearly) one texel and only those close to half-way mix two: the same single filtered read, no jagged edges.
      * Positions for the tests below (UI, depth) stay the true ones. /data/ps5-fg-blend2 (bit 5) reads as before. */
     vec2 rqA = qA, rqB = qB;
     if ((pc.hud_mask & 32u) == 0u)
     {
-        vec2 f = fract(qA - 0.5);
-        f = f * f * (3.0 - 2.0 * f);
-        rqA = floor(qA - 0.5) + 0.5 + f * f * (3.0 - 2.0 * f);
-        f = fract(qB - 0.5);
-        f = f * f * (3.0 - 2.0 * f);
-        rqB = floor(qB - 0.5) + 0.5 + f * f * (3.0 - 2.0 * f);
+        /* four times: offline on a captured real frame (driving, sharpening HIGH) a plain read keeps 67 % of the
+         * detail, twice 80 %, four times 90 %, six times 97 % - four still mixes two texels near half-way */
+        vec2 fA = fract(qA - 0.5), fB = fract(qB - 0.5);
+        for (int k = 0; k < 4; ++k)
+        {
+            fA = fA * fA * (3.0 - 2.0 * fA);
+            fB = fB * fB * (3.0 - 2.0 * fB);
+        }
+        rqA = floor(qA - 0.5) + 0.5 + fA;
+        rqB = floor(qB - 0.5) + 0.5 + fB;
     }
     const vec4 cA = bilinear(frameA, rqA, fsz);
     const vec4 cB = bilinear(frameB, rqB, fsz);
