@@ -61,6 +61,7 @@ static const struct {
     {0xa3eaa28u, 8u, "frame generation's display-buffer hook (m2inj)"},
     {0x8f69210u, 0x10u, "frame generation's flip hook (m3b3c)"},
     {0xa3eb6c0u, 8u, "frame generation's flip hook (m3b3c)"},
+    {0xa3eb480u, 8u, "the command-buffer probe's submit hook (dcbprobe.inc)"},
     {0xa3ea780u, 8u, "the menu's controller hook (menu.inc)"},
     {0x8f67550u, 0x10u, "the PSSR check (frame generation sets it)"},
     {0xa3ea860u, 8u, "the PSSR check (frame generation sets it)"},

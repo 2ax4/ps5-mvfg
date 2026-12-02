@@ -94,6 +94,10 @@ static uint32_t g_cap_set_gens = 0, g_cap_set_target = 0;
 static volatile int g_capture_left = 0;
 static bool g_capture_flag_seen = false;
 static uint64_t g_capture_index = 0;
+/* the UI-layer capture's pairs (mvview.inc, /data/ps5-ui-capture): only the real frames, armed by mvview_before_present
+ * for the frame whose UI capture ran - armed with the UI capture instead, the synchronous writes stalled the present
+ * thread and the very frame the UI capture was recorded for missed its block (seq 302 LOST, the first uicap run) */
+static volatile bool g_capture_real_only = false;
 static uint64_t g_gate_waits = 0, g_gate_wait_ns = 0, g_gate_timeouts = 0, g_gate_run = 0;
 /* 8 timeouts in a row turn the gate off for 2 s, then it tries again (run fg120-run1: it timed out on the
  * first 8 frames, while the GPU was saturated, and stayed off for the rest of the session) */
@@ -265,6 +269,7 @@ static void start_hk_thread(void)
                  : "FAILED - the worker reads and writes the switches and the counters file itself");
 }
 
+#include "dcbprobe.inc" /* one-shot dump of the game's frame command buffer (/data/ps5-fg-dcbdump; UI-free phase 0) */
 #if G6_MVVIEW
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
@@ -570,6 +575,7 @@ static void poll_live_switches(void)
 {
     struct stat st;
     menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
+    dcbp_poll(); /* dcbprobe: arm on /data/ps5-fg-dcbdump, write the dump once captured */
     uint32_t want = g_gens_auto;
     if (sw_on("/data/ps5-fg-gens0"))
         want = 0;
@@ -1208,6 +1214,11 @@ static void present_frame_job(const frame_job &j)
 #if G6_MVVIEW
     /* the calibration copies this frame's ring image BEFORE it is presented: once it is, the worker may refill it */
     cal_after_present(j.seq, chain_ran, j.frame);
+    /* a UI-layer capture that ran in this frame's chain: its real frames are captured by this present and the next */
+    mvview_before_present(j.seq, chain_ran);
+#endif
+#if G6_MVFG
+    mvfg_after_chain(j.seq, chain_ran); /* phase 2: the UI masks' self-check */
 #endif
 #if G6_MVFG
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
@@ -1560,6 +1571,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
 {
     if (g_loop_ready && !g_stopped)
     {
+        dcbp_at_flip(a, b, c); /* dcbprobe (armed only): the game's frame, before our label and chain go in */
         /* our base-rate lock (the handle's flip rate is every vblank while the loop runs) */
         const uint64_t now = tsc();
         if (g_loop_start_tsc == 0)

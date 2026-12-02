@@ -234,7 +234,7 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
     const VkDescriptorType t_mv_skeys[] = {SI, SB};
     const VkDescriptorType t_mv_swrite[] = {SI, SB, ST, ST};
     const VkDescriptorType t_mv_down4[] = {SI, ST, ST, ST, ST};
-    const VkDescriptorType t_fi_resolve[] = {CS, CS, CS, SI, SI, SI, SB, ST};
+    const VkDescriptorType t_fi_resolve[] = {CS, CS, CS, SI, SI, SI, SB, ST, SB}; /* 8: the UI masks (mvfg.inc) */
 
     const uint64_t c0 = tsc();
     const bool ok_of =
@@ -254,8 +254,8 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
         fsr3_pass(device, FSR3_P_MV_SKEYS, t_mv_skeys, 2) &&
         fsr3_pass(device, FSR3_P_MV_SWRITE, t_mv_swrite, 4) &&
         fsr3_pass(device, FSR3_P_MV_DOWN4, t_mv_down4, 5) &&
-        fsr3_pass(device, FSR3_P_FI_RESOLVE_HW, t_fi_resolve, 8) &&
-        fsr3_pass(device, FSR3_P_FI_RESOLVE_SW, t_fi_resolve, 8);
+        fsr3_pass(device, FSR3_P_FI_RESOLVE_HW, t_fi_resolve, 9) &&
+        fsr3_pass(device, FSR3_P_FI_RESOLVE_SW, t_fi_resolve, 9);
     flog(L, "fsr3: %d FSR 3.1 (OF + Fast Tiled FI HW/SW) pipelines -> OF %s, FI %s (%llu ms)\n",
          FSR3_PASSES, ok_of ? "ok" : "FAILED", ok_fi ? "ok" : "FAILED",
          (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
@@ -597,8 +597,9 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
                         w.image(SI, g_fg_lvl[g][1]);
                         w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
                         w.image(SI, g_fsr3_dm[dms]);
-                        w.buffer(g_fg_tags, 64u);
+                        w.buffer(g_fg_tags, FG_TAGS_BYTES); /* the UI masks' tags are 16.. */
                         w.image(ST, out);
+                        w.buffer(g_fg_masks, FG_MASK_BYTES);
                         w.commit(device);
                     }
     }
@@ -644,8 +645,9 @@ static bool fsr3_post_sets(VkDevice device, VkDescriptorPool pool, const VkImage
                     w.image(SI, g_fg_lvl[g][1]);
                     w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
                     w.image(SI, g_fsr3_dm[dms]);
-                    w.buffer(g_fg_tags, 64u);
+                    w.buffer(g_fg_tags, FG_TAGS_BYTES); /* the UI masks' tags are 16.. (was 64 bytes: out of range) */
                     w.image(ST, out);
+                    w.buffer(g_fg_masks, FG_MASK_BYTES); /* binding 8, as the unsharpened sets (was left unwritten) */
                     w.commit(device);
                 }
     g_fsr3_post_sets = ok;
@@ -838,6 +840,14 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                    (g_fg_hud_extra ? 32u : 0u) | (g_fg_hud_always ? 64u : 0u) | (g_fg_hdr ? 128u : 0u) |
                    (!run_of ? 256u : 0u) | (active ? 512u : 0u) | ((stale || cut) ? 8u : 0u) | (cut ? 1024u : 0u) |
                    (g_fsr3_dbg ? 2048u : 0u);
+        /* the exact UI masks (mvfg.inc phase 2): bit 12 = use them (the shader still checks both slots' tags), bit 13 =
+         * the debug tint. The mask pass and its self-check run only in an active block (below): a first / menu / cut
+         * block is too short for the game's UI to be complete when it ends. */
+        const bool uim = mvfg_uimask_can();
+        if (uim && g_fg_uimask_on)
+            pc.flags |= 4096u;
+        if (uim && g_fg_uimask_debug)
+            pc.flags |= 8192u;
 
         const uint32_t next_slot = (uint32_t)((seq + 1ull) % 3ull);
         const uint32_t curr_slot = (uint32_t)(seq % 3ull);
@@ -1063,6 +1073,12 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.dir = g;
             fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
+        }
+        /* the UI masks: B's checked, then frame seq+1's taken - last, after the 4K resolves */
+        if (uim)
+        {
+            mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1u], sw_hdr, g_fg_hdr);
+            mvfg_uimask_pass(cmd, seq);
         }
         g_fsr3_gen_blocks++;
         return true;
