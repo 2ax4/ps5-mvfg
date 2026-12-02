@@ -90,6 +90,9 @@ static bool g_mv_flag_seen = false;
 static uint32_t g_mv_ui_words[8] = {0xfbdd0800u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
                                     0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbdf06u};
 static volatile bool g_mv_ui = false; /* the armed capture is the UI layer's */
+/* the UI layer's memory is mapped, all of it (mvfg_poll's walk over the mappings, every poll): a GPU read of
+ * unmapped memory is far worse than no masks or no capture (uimocap.inc reads it too) */
+static volatile bool g_fg_ui_mapped = false;
 static bool g_mv_rec_ui = false, g_mv_ui_flag_seen = false;
 static uint64_t g_mv_spacing = MV_SPACING;
 static uint64_t g_mv_rec_seq = 0, g_mv_next_seq = 0, g_mv_index = 0, g_mv_saved = 0, g_mv_lost = 0;
@@ -314,6 +317,11 @@ static void *mv_writer(void *arg)
         {
             cap_write_set();
             g_cap_write_req = false;
+            continue;
+        }
+        if (__atomic_load_n(&g_uimo_state, __ATOMIC_ACQUIRE) == UIMO_SAVING)
+        {
+            uimo_save();
             continue;
         }
         if (__atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) != MV_SAVING)
@@ -594,6 +602,7 @@ static void mvview_poll(void)
     g_mv_ui_flag_seen = ui_want;
     cal_poll();
     ul_poll(); /* upscale_live.inc */
+    uimo_poll();
 }
 
 /* the worker, between Record and vkEndCommandBuffer: one dispatch into this frame's chain */
@@ -614,6 +623,15 @@ static void mvview_record(VkCommandBuffer cmd, uint64_t seq, uint64_t misses_now
         return;
     }
     if (cal != CAL_OFF)
+        return;
+    /* so has the UI-motion capture (uimocap.inc) */
+    const int uimo = __atomic_load_n(&g_uimo_state, __ATOMIC_ACQUIRE);
+    if (uimo == UIMO_ARMED)
+    {
+        uimo_record(cmd, seq);
+        return;
+    }
+    if (uimo != UIMO_OFF)
         return;
     if (!g_mv_ready || __atomic_load_n(&g_mv_left, __ATOMIC_ACQUIRE) <= 0 ||
         __atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) != MV_IDLE || seq < g_mv_next_seq)

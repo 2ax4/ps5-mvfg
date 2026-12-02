@@ -1214,6 +1214,7 @@ static void present_frame_job(const frame_job &j)
 #if G6_MVVIEW
     /* the calibration copies this frame's ring image BEFORE it is presented: once it is, the worker may refill it */
     cal_after_present(j.seq, chain_ran, j.frame);
+    uimo_after_present(j.seq, chain_ran); /* the UI-motion capture: did its blocks' chains run */
     /* a UI-layer capture that ran in this frame's chain: its real frames are captured by this present and the next */
     mvview_before_present(j.seq, chain_ran);
 #endif

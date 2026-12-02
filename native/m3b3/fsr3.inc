@@ -105,6 +105,8 @@ static VkDescriptorSet g_fsr3_set_of_resolve = VK_NULL_HANDLE;
 static VkDescriptorSet g_fsr3_set_mv_prep[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_skeys[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_swrite[3] = {};
+/* UI motion's tile passes on this ring's vectors (mvfg.comp PASS 12, mvfg's layout): [s] reads dm[s] */
+static VkDescriptorSet g_fsr3_set_uimo[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_down4[2][2] = {};    /* [gen 0..1][stage 0: l1->2..5, stage 1: l5->6..9] */
 static VkDescriptorSet g_fsr3_set_fi_resolve[3][3][2][2] = {}; /* [frame r 0..2][dm_slot 0..2][gen 0..1][target 0..1] */
 /* the same with the sharpened real frames in place of the ring's (post_rcas.inc, "sharpened once") */
@@ -327,9 +329,9 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
         return;
 
     {
-        VkDescriptorPoolSize ps[4] = {{SI, 384}, {SB, 256}, {ST, 256}, {CS, 256}};
+        VkDescriptorPoolSize ps[4] = {{SI, 387}, {SB, 262}, {ST, 256}, {CS, 256}}; /* + UI motion's 3 sets */
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 256;
+        ci.maxSets = 259;
         ci.poolSizeCount = 4;
         ci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(device, &ci, nullptr, &g_fsr3_pool) != VK_SUCCESS)
@@ -550,6 +552,23 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
             w.image(ST, g_fg_lvl[0][1]);
             w.image(ST, g_fg_lvl[1][1]);
             w.commit(device);
+
+            /* UI motion (FSR3 does not need it: without it the UI is held, as before) */
+            VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            ai.descriptorPool = g_fsr3_pool;
+            ai.descriptorSetCount = 1;
+            ai.pSetLayouts = &g_fg_dsl[13]; /* #163's 12 */
+            g_fsr3_set_uimo[s] = VK_NULL_HANDLE;
+            if (g_fg_dsl[13] && g_fg_masks && vkAllocateDescriptorSets(device, &ai, &g_fsr3_set_uimo[s]) == VK_SUCCESS)
+            {
+                w.begin(g_fsr3_set_uimo[s]);
+                w.buffer(g_fg_masks, FG_MASK_BYTES);
+                w.image(SI, g_fsr3_dm[s]);
+                w.buffer(g_fg_tags, FG_TAGS_BYTES);
+                w.commit(device);
+            }
+            else
+                g_fsr3_set_uimo[s] = VK_NULL_HANDLE;
         }
 
         for (int h = 0; h < 2; h++)
@@ -606,6 +625,9 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
 
     g_fsr3_ready = sets;
     g_fsr3_fi_ready = fi_sets;
+    if (fi_sets)
+        flog(L, "fsr3: UI motion sets -> %s\n",
+             g_fsr3_set_uimo[0] && g_fsr3_set_uimo[1] && g_fsr3_set_uimo[2] ? "ok" : "FAILED (UI is held, not moved)");
     flog(L, "fsr3: descriptor sets -> OF %s, FI %s; %s (/data/ps5-fg-fsr3 or menu Generator -> FSR3)\n",
          sets ? "ok" : "FAILED", fi_sets ? "ok" : "fallback-OF",
          fi_sets ? "READY (Phase 2 Fast Tiled FI+OF, barrier-batched)" : (sets ? "READY (Phase 1 OF-only)" : "not available"));
@@ -1062,6 +1084,14 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                     fsr3_dispatch_ex(cmd, FSR3_P_FI_OF_RESOLVE, g_fsr3_set_of_resolve, pc, of_gx, of_gy, 1u, true);
                 }
             }
+        }
+
+        /* UI motion (mvfg.comp PASS 12 on frame seq's vectors, dm[curr_slot]): with the exact masks on, UI that moves
+         * with the world (prompts, markers over their objects) is moved, not held - fi_resolve bit 14 */
+        if ((pc.flags & 4096u) && g_fg_uimo_on && g_fsr3_set_uimo[curr_slot])
+        {
+            mvfg_uimo_tiles(cmd, 13, g_fsr3_set_uimo[curr_slot], fpc); /* #163's 12 */
+            pc.flags |= 16384u;
         }
 
         /* Group 14: Parallel 4K FSR 3.1 Resolve (g = 0 and g = 1 run back-to-back sharing hot L1/L2 caches!) */

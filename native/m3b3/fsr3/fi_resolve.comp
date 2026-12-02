@@ -21,7 +21,8 @@ layout(push_constant) uniform PC
 {
     uint flags;      // bit 0 = SW 2:10:10:10, bit 1 = copy, bit 2 = hud_mask, bit 3 = cut/stale,
                      // bit 4 = first, bit 5 = hud_extra, bit 6 = hud_always, bit 7 = is_10bit_display,
-                     // bit 8 = disable OF fusion (live A/B), bit 12 = the exact UI masks, bit 13 = their debug tint
+                     // bit 8 = disable OF fusion (live A/B), bit 12 = the exact UI masks, bit 13 = their debug tint,
+                     // bit 14 = UI motion (mvfg.comp PASS 12 ran this block: its tiles and lists are in Masks)
     uint level;
     uint num_levels;
     uint dir;        // generation index (0 or 1)
@@ -55,6 +56,17 @@ bool uim_at(uint frame, vec2 q) /* any of the four texels a bilinear sample at q
     return uim(frame, i) || uim(frame, i + ivec2(1, 0)) || uim(frame, i + ivec2(0, 1)) || uim(frame, i + ivec2(1, 1));
 }
 bool masks_for(uint frame) { return tags.tag[UIM_TAG + frame % 3u] == frame; }
+/* UI motion (mvfg.comp PASS 11 / 12 - keep these the same as there): after the 3 slots x 2 planes and the colour
+ * samples, per 32x32 tile (120 x 68) its motion (half2, B's place minus A's) and state, then 3 lists of 8 tiles a tile
+ * (the MOVING tiles whose pixels land on it at the block's two times, and those whose pixels were on it in A) */
+const uint UIMO_TX = 120u, UIMO_TN = UIMO_TX * 68u, UIMO_TM = 6u * UI_MN + 3u * 4096u, UIMO_TL = UIMO_TM + 2u * UIMO_TN,
+           UIMO_K = 8u, UIMO_TAG = 22u, UIMO_NONE = 0xffffffffu, UIMO_MOVING = 2u;
+uint uimo_tile(ivec2 q)
+{
+    return (q.x < 0 || q.y < 0 || q.x >= int(UI_OW) || q.y >= int(UI_OH)) ? UIMO_NONE
+                                                                         : uint(q.y >> 5) * UIMO_TX + uint(q.x >> 5);
+}
+bool uimo_moving(uint tile) { return tile != UIMO_NONE && masks.w[UIMO_TM + 2u * tile + 1u] == UIMO_MOVING; }
 
 uint slot_of(uint frame) { return frame % 3u; }
 bool is_10bit() { return (pc.flags & 128u) != 0u; }
@@ -814,11 +826,54 @@ void main()
         }
     }
 
+    /* UI motion (bit 14, as mvfg.comp's resolve - 2026-12-02): a MOVING tile's UI is drawn where it is at time t, from
+     * the nearer real frame at that frame's place along the tile's motion; its place in the nearer frame is then not
+     * held (the world there is the interpolation above). Still, unsure and unlisted UI is held as before. */
+    bool drawn = false, gone = false;
+    vec3 drawnRgb = vec3(0.0);
+    if (exact && (pc.flags & 16384u) != 0u && tags.tag[UIMO_TAG] == pc.seq)
+    {
+        const uint D = uimo_tile(o);
+        /* round 0: the tile the pixel lands on in B must be the one whose motion took it there; round 1: any MOVING
+         * tile (neighbouring tiles' motions differ by tenths of a pixel: no 1-px seams) */
+        for (uint round_ = 0u; round_ < 2u && !drawn; ++round_)
+            for (uint k = 0u; k < UIMO_K && !drawn; ++k)
+            {
+                const uint T = masks.w[UIMO_TL + (min(pc.dir, 1u) * UIMO_TN + D) * UIMO_K + k];
+                if (T == UIMO_NONE)
+                    break;
+                const vec2 d = unpackHalf2x16(masks.w[UIMO_TM + 2u * T]);
+                const vec2 pB = c + (1.0 - t) * d, pA = pB - d;
+                const ivec2 iB = ivec2(floor(pB));
+                const uint tB = uimo_tile(iB);
+                if (round_ == 0u ? tB != T : !uimo_moving(tB))
+                    continue;
+                if (t < 0.5 ? uim(pc.seq - 1u, ivec2(floor(pA))) : uim(pc.seq, iB))
+                {
+                    drawn = true;
+                    drawnRgb = t < 0.5 ? sample_col(frameA, pA, invFsz, hiPx).rgb : sample_col(frameB, pB, invFsz, hiPx).rgb;
+                }
+            }
+        if (!drawn && t >= 0.5)
+            gone = uim(pc.seq, o) && uimo_moving(D);
+        else if (!drawn && uim(pc.seq - 1u, o))
+            for (uint k = 0u; k < UIMO_K && !gone; ++k)
+            {
+                const uint T = masks.w[UIMO_TL + (2u * UIMO_TN + D) * UIMO_K + k];
+                if (T == UIMO_NONE)
+                    break;
+                gone = uimo_moving(uimo_tile(ivec2(floor(c + unpackHalf2x16(masks.w[UIMO_TM + 2u * T])))));
+            }
+    }
     /* the exact UI masks: the UI itself is the nearer real frame's pixels (sharp, at the game's own rate) */
-    if (exact && uim(t < 0.5 ? pc.seq - 1u : pc.seq, o))
+    if (exact && !gone && uim(t < 0.5 ? pc.seq - 1u : pc.seq, o))
         outRgb = near0, dbg = 13;
-    /* the masks made visible (bit 13, /data/ps5-fg-uimaskdebug): the nearer frame's UI pixels magenta */
-    if ((pc.flags & 8192u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) &&
+    if (drawn)
+        outRgb = drawnRgb, dbg = 13;
+    /* the masks made visible (bit 13, /data/ps5-fg-uimaskdebug): the nearer frame's UI pixels magenta, moved UI cyan */
+    if ((pc.flags & 8192u) != 0u && drawn)
+        outRgb = mix(outRgb, is_10bit() ? vec3(0.0, 166.0, 166.0) : vec3(0.0, 255.0, 255.0), 0.6);
+    else if ((pc.flags & 8192u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) && !gone &&
         uim(t < 0.5 ? pc.seq - 1u : pc.seq, o))
         outRgb = mix(outRgb, is_10bit() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6); // HDR: ~UI paper white
 

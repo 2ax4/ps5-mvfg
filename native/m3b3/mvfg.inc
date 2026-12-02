@@ -32,9 +32,9 @@
  * the generated frame showed A and B unwarped, blended - a band of double image (real frames, 11.60, 219 px/frame:
  * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
 #define FG_LEVELS 9
-#define FG_PASSES 12 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore, 10 = the hole
-                     * motion check (#164; was pass 8 before the merge with v0.7), 11 = the UI mask (#138's pass 10,
-                     * mvfg_uimask_pass) */
+#define FG_PASSES 14 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore, 10 = the hole
+                     * motion check (#164), 11 = the UI mask (#138's 10, mvfg_uimask_pass), 12 = UI motion (#163's 11,
+                     * mvfg_record), 13 = the same on FSR3's vectors (#163's 12, fsr3_record; its sets are FSR3's) */
 /* pass 7 half_ 1 (the HUD elements' votes): work groups of 64, one grid point per invocation (mvfg.comp, which has the
  * same number as its own FG_HUD_GROUPS: keep the two equal) - the boxes
  * hold 7233 points today (114 groups); more points than invocations are still all taken, a few per invocation */
@@ -43,12 +43,19 @@
 #define FG_MW (FG_OW / 32u)
 #define FG_MASK_WORDS ((size_t)FG_MW * FG_OH)
 /* two planes (any UI, opaque UI) x 3 slots (~6 MB), then the UI colour at the self-check's 4096 grid points x 3 slots */
-#define FG_MASK_BYTES (FG_MASK_WORDS * 4u * 2u * 3u + 4096u * 4u * 3u)
+/* then UI motion (mvfg.comp PASS 11): per 32x32 tile (120 x 68) its motion + state, and 3 lists of 8 tiles a tile */
+#define FG_UIMO_TILES (120u * 68u)
+#define FG_MASK_BYTES (FG_MASK_WORDS * 4u * 2u * 3u + 4096u * 4u * 3u + FG_UIMO_TILES * (2u + 3u * 8u) * 4u)
 #define FG_TAGS_BYTES (256u * 4u) /* mvfg.comp TAGS: 0..15 the generators', 16.. the UI masks' */
 #define FG_TAG_UIM 16   /* 16..18: the mask slots */
 #define FG_TAG_UISIZE 19
 #define FG_TAG_UIRAN 20
 #define FG_TAG_UISTAMP 21
+#define FG_TAG_UIMO 22 /* 22: the block PASS 11 last ran for; 23 list overflows, 24 MOVING tiles, 25 tiles with UI,
+                       * 26 UNSURE tiles, 27 tiles held because the world under them moved < 1 px, 28 the block whose
+                       * half_ 1 ran last (its states are the previous block's to the next), 29 tiles made MOVING by
+                       * the previous block's motion or a neighbour's (counted in 24 too), 30 tiles made MOVING by the
+                       * far points or the local search (behind an obstacle; in 24 too) */
 #define FG_TAG_UISCNT 32 /* 32..63: the self-check's counts */
 #define FG_TAG_UISTAT 64 /* 64..223: its brightness sums, 5 floats per invocation (HDR's check) */
 
@@ -231,7 +238,12 @@ static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: the
 /* /data/ps5-fg-uimask-motion (live): MOTION uses #138's exact UI masks too; off (the default): bsk's HUD rules (#164)
  * stay MOTION's, as the owner asked - the masks are FSR3's either way */
 static volatile bool g_fg_uimask_motion = false;
-static volatile bool g_fg_ui_mapped = false;   /* the UI layer's memory is mapped (queried every poll) */
+/* UI motion (2026-12-02, mvfg.comp PASS 12; #163's 11): with the exact masks, UI that moves with the world (prompts, markers) is
+ * moved, not held; /data/ps5-fg-nouimotion turns it off (live) */
+static volatile bool g_fg_uimo_on = true;
+static VkDescriptorSet g_fg_set_uimo = VK_NULL_HANDLE;
+static uint64_t g_fg_uimo_blocks = 0;
+/* g_fg_ui_mapped (the UI layer's memory is mapped, queried every poll) lives in mvview.inc: uimocap reads it too */
 static volatile bool g_fg_uimask_on = false;   /* the self-check agrees: the resolves use the masks (bit 9) */
 /* The UI layer the self-check confirmed in an earlier session (2026-12-02, owner: a session started with the HUD hidden
  * never got the masks - a lone marker is 1 grid point, the check needs 8): /data/ps5-fg-uimask-ok.txt keeps one line
@@ -408,7 +420,7 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
                            t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST, SB}, t8[] = {ST, SB, SB, SB},
-                           t11[] = {SI, SB, SB};
+                           t11[] = {SI, SB, SB}, t12[] = {SB, SB, SB}, t13[] = {SB, SI, SB};
     const uint64_t c0 = tsc();
 #if G6_PROF
     lsfg_heap_dump("before MOTION's pipelines");
@@ -420,14 +432,16 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     ok = ok && fg_pass(device, 6, t6, 8);
     lsfg_heap_dump("after MOTION's pass 6");
     ok = ok && fg_pass(device, 7, t6, 8) && fg_pass(device, 8, t6, 8) && fg_pass(device, 9, t6, 8) &&
-         fg_pass(device, 10, t8, 4) && fg_pass(device, 11, t11, 3);
+         fg_pass(device, 10, t8, 4) && fg_pass(device, 11, t11, 3) && fg_pass(device, 12, t12, 3) &&
+         fg_pass(device, 13, t13, 3);
 #else
     const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
                     fg_pass(device, 6, t6, 8) && fg_pass(device, 7, t6, 8) && fg_pass(device, 8, t6, 8) &&
-                    fg_pass(device, 9, t6, 8) && fg_pass(device, 10, t8, 4) && fg_pass(device, 11, t11, 3);
+                    fg_pass(device, 9, t6, 8) && fg_pass(device, 10, t8, 4) && fg_pass(device, 11, t11, 3) &&
+                    fg_pass(device, 12, t12, 3) && fg_pass(device, 13, t13, 3);
 #endif
-    flog(L, "mvfg: 11 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
+    flog(L, "mvfg: 13 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
 
@@ -457,6 +471,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
         g_fg_tags_cpu[9] = 0; /* NaN / Inf replaced: MOTION, FSR3 */
         g_fg_tags_cpu[10] = 0;
         g_fg_tags_cpu[11] = 0; /* finite but too long, left as they are: MOTION or FSR3 (12..14: FSR3's frame tags) */
+        for (int k = FG_TAG_UIMO + 1; k <= FG_TAG_UIMO + 8; k++)
+            if (k != FG_TAG_UIMO + 6)
+                ((uint32_t *)tags_mapped)[k] = 0u; /* UI motion's counters */
         ps5vk_flush_cpu_cache(tags_mapped, FG_TAGS_BYTES);
         g_fg_tags_mapped = tags_mapped;
     }
@@ -474,9 +491,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
 
     /* descriptor sets */
     {
-        VkDescriptorPoolSize ps[4] = {{SI, 8}, {SB, 96}, {ST, 128}, {CS, 32}};
+        VkDescriptorPoolSize ps[4] = {{SI, 8}, {SB, 104}, {ST, 128}, {CS, 32}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 72;
+        ci.maxSets = 76;
         ci.poolSizeCount = 4;
         ci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(device, &ci, nullptr, &g_fg_pool) != VK_SUCCESS)
@@ -586,6 +603,17 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
         w.buffer(g_fg_tags, FG_TAGS_BYTES);
         w.commit(device);
     }
+    /* UI motion (PASS 11): the masks (its tile results and lists are in the same buffer), frame j's vectors, the tags */
+    g_fg_set_uimo = alloc_set(12); /* #163's 11 */
+    if (g_fg_set_uimo)
+    {
+        w.begin(g_fg_set_uimo);
+        w.buffer(g_fg_masks, FG_MASK_BYTES);
+        w.buffer(g_fg_snap, snap_bytes);
+        w.buffer(g_fg_tags, FG_TAGS_BYTES);
+        w.commit(device);
+    }
+    flog(L, "mvfg: UI motion set -> %s\n", g_fg_set_uimo ? "ok" : "FAILED (UI is held, not moved)");
     flog(L, "mvfg: UI mask set -> %s (layer %#llx)\n", g_fg_set_uimask ? "ok" : "FAILED (no exact UI masks)",
          (unsigned long long)(((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8));
     g_fg_ready = sets;
@@ -747,6 +775,19 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
              (unsigned long long)g_fg_uim_skip[1], (unsigned long long)g_fg_uim_skip[2],
              (unsigned long long)g_fg_uim_skip[3], (unsigned long long)g_fg_uim_partial, (unsigned long long)g_fg_uim_passes,
              (unsigned long long)g_fg_uim_check_blocks, g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_ons);
+    if ((g_fg_uim_calls % 2400) == 0 && g_fg_uimo_blocks)
+    {
+        ps5vk_flush_cpu_cache(g_fg_tags_mapped, FG_TAGS_BYTES);
+        static uint32_t last[7] = {};
+        const uint32_t now[7] = {t[FG_TAG_UIMO + 2], t[FG_TAG_UIMO + 3], t[FG_TAG_UIMO + 1], t[FG_TAG_UIMO + 4],
+                                 t[FG_TAG_UIMO + 5], t[FG_TAG_UIMO + 7], t[FG_TAG_UIMO + 8]};
+        flog(L, "uimotion: at block %llu (%s, %llu blocks with it): tiles with UI %u, moving %u (rescued %u, searched %u), "
+                "unsure %u, slow %u, list overflows %u (since the last line)\n",
+             (unsigned long long)seq, g_fg_uimo_on ? "on" : "OFF", (unsigned long long)g_fg_uimo_blocks,
+             now[1] - last[1], now[0] - last[0], now[5] - last[5], now[6] - last[6], now[3] - last[3], now[4] - last[4],
+             now[2] - last[2]);
+        memcpy(last, now, sizeof(last));
+    }
     if (g_fg_uim_passes == 0)
         return; /* the mask pass never ran (LSFG, unmapped, switched off): nothing to say */
     /* switched off (menu OFF, /data/ps5-fg-nouimask) or unmapped: a check recorded before that may still arrive -
@@ -930,6 +971,11 @@ static void mvfg_poll(void)
             logged = true;
         }
         g_fg_uimask_want = want;
+        const bool uimo = !sw_on("/data/ps5-fg-nouimotion");
+        if (uimo != g_fg_uimo_on)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: UI motion %s\n",
+                 uimo ? "on (UI that moves with the world is moved, not held)" : "OFF (/data/ps5-fg-nouimotion: all UI held)");
+        g_fg_uimo_on = uimo;
         const bool dbg = sw_on("/data/ps5-fg-uimaskdebug");
         if (dbg != g_fg_uimask_debug)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: UI mask debug view %s\n",
@@ -1265,6 +1311,17 @@ static void fg_copy_real(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint6
         pc.half_ = g;
         fg_dispatch(cmd, 6, fg_resolve_set((uint32_t)(count % 3), g, target & 1u), pc, FG_OW, FG_OH);
     }
+}
+
+/* UI motion's tile passes (mvfg.comp PASS 12 on MOTION's snapshot, PASS 13 on FSR3's vectors; #163's 11 / 12), before the resolves:
+ * half_ 0 each tile's state and motion, half_ 1 the lists the resolves read (pc: seq, ntimes, t0, t1) */
+static void mvfg_uimo_tiles(VkCommandBuffer cmd, int pass, VkDescriptorSet set, fg_push pc)
+{
+    pc.half_ = 0;
+    fg_dispatch(cmd, pass, set, pc, 120u, 68u);
+    pc.half_ = 1;
+    fg_dispatch(cmd, pass, set, pc, 120u, 68u);
+    g_fg_uimo_blocks++;
 }
 
 /* the Guard (mvfg.comp pass 8) on this block's generated frames, after the generator wrote them - LSFG's
@@ -1622,6 +1679,13 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     /* phase 2: B's mask against B's UI mark (pass 7 half_ 2: its first 32 invocations; mvfg_after_chain reads them) */
     if (uim)
         mvfg_uimask_check(cmd, seq, g_fg_set_resolve[count % 3][0][target & 1], g_fg_hdr, g_fg_hdr);
+    /* UI motion (PASS 12, #163's 11): per tile of B's UI, still or moving with the world, then the lists the resolves read - only
+     * with the exact masks on (the shader checks both mask slots and frame j's vectors itself) */
+    if ((pc.hud_mask & 512u) && g_fg_uimo_on && g_fg_set_uimo)
+    {
+        pc.hud_mask |= 4096u; /* bit 12 */
+        mvfg_uimo_tiles(cmd, 12, g_fg_set_uimo, pc); /* #163's 11 */
+    }
     if (g_fg_test_noresolve)
         pc.hud_mask |= 8u;
     for (uint32_t g = 0; g < gens; g++)
