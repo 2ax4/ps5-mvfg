@@ -20,10 +20,23 @@ layout(std430, set = 0, binding = 1) readonly buffer OfKeys { uint k[]; } ofKeys
 layout(set = 0, binding = 2, rg16f) uniform writeonly image2D ofField0;
 layout(set = 0, binding = 3, rg16f) uniform writeonly image2D ofField1;
 
-vec2 resolve_key(uint key, ivec2 hi)
+vec2 resolve_key(uint baseOff, ivec2 o, ivec2 hi)
 {
+    uint key = ofKeys.k[baseOff + uint(o.y) * pc.w + uint(o.x)];
     if (key == 0u)
-        return vec2(0.0);
+    {
+        // Fill forward-scatter holes from the highest-priority 3x3 neighbor (avoids 64 px zero-velocity taffy ramps).
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                ivec2 q = clamp(o + ivec2(dx, dy), ivec2(0), hi);
+                key = max(key, ofKeys.k[baseOff + uint(q.y) * pc.w + uint(q.x)]);
+            }
+        }
+        if (key == 0u)
+            return texelFetch(filtFlow, o, 0).xy;
+    }
     ivec2 src = ivec2(int(key & 0xffu), int((key >> 8u) & 0xffu));
     return texelFetch(filtFlow, clamp(src, ivec2(0), hi), 0).xy;
 }
@@ -36,9 +49,8 @@ void main()
 
     ivec2 hi = ivec2(int(pc.w) - 1, int(pc.h) - 1);
     uint n = pc.w * pc.h;
-    uint idx = uint(o.y) * pc.w + uint(o.x);
 
-    imageStore(ofField0, o, vec4(resolve_key(ofKeys.k[idx], hi), 0.0, 0.0));
+    imageStore(ofField0, o, vec4(resolve_key(0u, o, hi), 0.0, 0.0));
     if (pc.dir > 1u)
-        imageStore(ofField1, o, vec4(resolve_key(ofKeys.k[n + idx], hi), 0.0, 0.0));
+        imageStore(ofField1, o, vec4(resolve_key(n, o, hi), 0.0, 0.0));
 }

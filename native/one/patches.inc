@@ -159,7 +159,8 @@ static void gp_list_presets(void) {
 /* Internal render-resolution profiles (GPL-3.0; sites & mod-4 rule from HSgod/ps5-fpsunlocker-gta6 and
  * Lilpez/LPZ-Framegen). Keeps 4K (3840x2160) display buffers and scales <= 67% (no heap expansion needed):
  *   0 QUALITY  (stock): 67% (2560x1440) - eboot untouched
- *   1 BALANCED:         60% (2304x1296, 0.60f)
+ *   1 BALANCED:         58% (2240x1260, 35/60 + a hair: 0x3f155785) - not 60 % / 1296p: 2304x1296 hit permanent
+ *                       motion_tex transient-heap aliasing (1,889/1,889 mv_corrupt on Base PS5); 1260p: 0/1,529
  *   2 FAST:             55% (2112x1188, 0.55f)
  *   3 PERF:             52% (1984x1116, 31/60 + a hair: 0x3f044674) - not 50 % / 1080p: there the game puts its
  *                       1080p HUD target on the motion vectors' memory (2026-12-02 captures: 23-25 % garbage with the
@@ -180,7 +181,7 @@ struct gp_res_profile {
 };
 static const struct gp_res_profile GP_RES_PROFILES[4] = {
     {"quality", "Quality (67%, 2560x1440)", 0u, 2560u, 1440u},
-    {"balanced", "Balanced (60%, 2304x1296)", 0x3f19999au /* 0.60f */, 2304u, 1296u},
+    {"balanced", "Balanced (58%, 2240x1260)", 0x3f155785u /* (35 + 0.002) / 60 */, 2240u, 1260u},
     {"fast", "Fast (55%, 2112x1188)", 0x3f0ccccdu /* 0.55f */, 2112u, 1188u},
     {"perf", "Perf (52%, 1984x1116)", 0x3f044674u /* (31 + 0.002) / 60 */, 1984u, 1116u},
 };

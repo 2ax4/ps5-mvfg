@@ -261,7 +261,8 @@ void main()
     bool mvCorruptCur = (tags.tag[9u + slot_of(pc.seq)] >= 64u);
     bool mvCorruptPrv = (tags.tag[9u + slot_of(pc.seq - 1u)] >= 64u);
     bool copyOrFirst = ((pc.flags & (2u | 16u)) != 0u);
-    bool passthrough = copyOrFirst || mvCorruptCur || ((pc.flags & 8u) != 0u) ||
+    bool ofDisabled = ((pc.flags & 256u) != 0u);
+    bool passthrough = copyOrFirst || (mvCorruptCur && ofDisabled) || ((pc.flags & 8u) != 0u) ||
                        (tCur == (pc.seq | STALE)) || (tPrv == ((pc.seq - 1u) | STALE)) ||
                        (tCur == (pc.seq | CUT)) || (tCur != pc.seq);
     if (passthrough)
@@ -298,6 +299,70 @@ void main()
     {
         vec4 hold = t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0);
         imageStore(outImg, o, dbg_on() ? dbg_px(hold, 1) : hold);
+        return;
+    }
+
+    // Overwritten motion_tex (hurt / low-stamina vignette / weapon-wheel post-TAA2U aliasing):
+    // keep full 60/120 FPS via hole-filled FSR3 Optical Flow + depth consistency + HUD protection.
+    // Mismatched / silhouette / stationary-vignette pixels smoothly fall back to near0 (never wrongly-warped cA/cB).
+    if (mvCorruptCur)
+    {
+        vec4 rawA0 = texelFetch(frameA, o, 0);
+        vec4 rawB0 = texelFetch(frameB, o, 0);
+        vec4 pxA0  = decode_px(rawA0);
+        vec4 pxB0  = decode_px(rawB0);
+        vec3 near0 = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        float du   = max3(abs(pxA0.rgb - pxB0.rgb));
+        vec3 outRgb = near0;
+        bool onUi = hudOn && (on_compass(o, compass_up) ||
+                              in_up_box(o, money_up, bars_up, popup_up, phone_up, notif_up));
+        if (!onUi)
+        {
+            vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
+            float of2 = dot(mOF, mOF);
+            if (!any(isnan(mOF)) && !any(isinf(mOF)) && of2 > 0.25 && of2 < 360000.0)
+            {
+                vec2 qAof = c + t * mOF;
+                vec2 qBof = c - (1.0 - t) * mOF;
+                bool vA = (qAof.x >= 0.0 && qAof.y >= 0.0 && qAof.x < fsz.x && qAof.y < fsz.y) &&
+                          !(map_up && on_minimap(qAof, 2.0)) &&
+                          !(hudOn && (on_compass(ivec2(qAof), compass_up) ||
+                                      in_up_box(ivec2(qAof), money_up, bars_up, popup_up, phone_up, notif_up)));
+                bool vB = (qBof.x >= 0.0 && qBof.y >= 0.0 && qBof.x < fsz.x && qBof.y < fsz.y) &&
+                          !(map_up && on_minimap(qBof, 2.0)) &&
+                          !(hudOn && (on_compass(ivec2(qBof), compass_up) ||
+                                      in_up_box(ivec2(qBof), money_up, bars_up, popup_up, phone_up, notif_up)));
+                bool hasDepth = (tPrv == (pc.seq - 1u));
+                bool sameZ = true;
+                if (hasDepth && vA && vB)
+                {
+                    float nA = texelFetch(dmPrev, to_m720(qAof, hiM), 0).z;
+                    float nB = texelFetch(dmCurr, to_m720(qBof, hiM), 0).z;
+                    sameZ = abs(nA - nB) < 0.75;
+                }
+                float bThr = is_10bit() ? 9.0 : 14.0;
+                float sThr = is_10bit() ? 22.0 : 32.0;
+                vec3 cA = (vA && sameZ) ? sample_col(frameA, qAof, invFsz, hiPx).rgb : near0;
+                vec3 cB = (vB && sameZ) ? sample_col(frameB, qBof, invFsz, hiPx).rgb : near0;
+                if (vA && vB && sameZ)
+                {
+                    float dw = max3(abs(cA - cB));
+                    if (!(du < 3.5 && dw > bThr))
+                    {
+                        float k = clamp((dw - bThr) * (1.0 / (sThr - bThr)), 0.0, 1.0);
+                        outRgb = mix(mix(cA, cB, t), near0, k);
+                        dbg = (k < 0.5) ? 4 : 12;
+                    }
+                }
+                else if (vA && !vB && max3(abs(cA - near0)) < sThr)
+                    outRgb = cA, dbg = 6;
+                else if (vB && !vA && max3(abs(cB - near0)) < sThr)
+                    outRgb = cB, dbg = 8;
+            }
+        }
+        if (dbg_on())
+            outRgb = mix(outRgb, dbg_col(dbg), 0.5);
+        imageStore(outImg, o, encode_px(outRgb, pxB0.a));
         return;
     }
 

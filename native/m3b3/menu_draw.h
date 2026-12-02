@@ -149,7 +149,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
-    {"▦", "Render resolution", 4, {"QUALITY 1440P", "BALANCED 1296P", "FAST 1188P", "PERF 1116P"},
+    {"▦", "Render resolution", 4, {"QUALITY 1440P", "BALANCED 1260P", "FAST 1188P", "PERF 1116P"},
      "The game’s render resolution, upscaled to 4K: lower is\nfaster (GPU headroom). Applies at the next launch."},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},

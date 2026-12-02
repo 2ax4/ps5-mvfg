@@ -139,7 +139,7 @@ each showing only the rows that apply now:
   120 Hz output in one row; the frame rate applies at the next launch), Generator, Sharpness (RCAS), Color & contrast.
 - **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
   Character guard, LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
-- **Game patches:** Render resolution (`QUALITY 1440P` stock / `BALANCED 1296P` / `FAST 1188P` / `PERF 1116P`, next
+- **Game patches:** Render resolution (`QUALITY 1440P` stock / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next
   launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
