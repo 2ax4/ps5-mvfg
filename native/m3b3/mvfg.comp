@@ -436,6 +436,22 @@ const ivec2 DIRS[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, 1), ivec2(0, 
  * as UI, and the rest let the world through whenever both warped samples were world: digits and icons came out in
  * pieces in fast pans (owner, 11.60, r9: the minimap in fast pans, the money in fast vertical ones). With sixteen:
  * 95-97 %, 93-94 %, 73-98 % on four captured sets, and 0.0-0.3 % of a flat sky. */
+/* 2026-12-02: the mark, exactly. A world texel's alpha is 0, 85 or 170; anything else was touched by the UI (or is a
+ * blown-out surface, 255). A filtered read mixes four texels, so its alpha says little: one UI texel among three of
+ * the world gives a moderate value, below any threshold set for "UI" - and such samples carried a part of a digit or
+ * of an icon's ring into the scene beside the money (console captures, diagonal pan, 121 px a frame: a comma shown
+ * as a semicolon, arcs beside the icons). off_level: a filtered alpha that is not (nearly) one of the world's three;
+ * touched_at: one of the four texels under a filtered read at q carries a value the world does not. */
+bool tch(float a) { return a > 0.5 && abs(a - 85.0) > 0.5 && abs(a - 170.0) > 0.5; }
+bool off_level(float a) { return a > 2.0 && abs(a - 85.0) > 2.0 && abs(a - 170.0) > 2.0; }
+bool touched_at(sampler2D s, vec2 q, ivec2 osz)
+{
+    const ivec2 i = ivec2(floor(q - 0.5));
+    bool t = false;
+    for (int k = 0; k < 4; ++k)
+        t = t || tch(texelFetch(s, clamp(i + ivec2(k & 1, k >> 1), ivec2(0), osz - 1), 0).a * 255.0);
+    return t;
+}
 bool ui_edge_px(ivec2 q, ivec2 osz)
 {
     q = clamp(q, ivec2(0), osz - 1);
@@ -1042,10 +1058,14 @@ void main()
         const bool mk = (pc.hud_mask & 512u) == 0u;
         const float nra = pc.t < 0.5 ? texelFetch(frameA, p, 0).a * 255.0 : texelFetch(frameB, p, 0).a * 255.0;
         const float refA = inB ? cB.a : nra, refB = inA ? cA.a : nra;
-        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || ((strip || mapRej) && cA.a > 200.0) ||
-                                (mk && cA.a > 172.0 && cA.a - refA > 40.0)),
-                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || ((strip || mapRej) && cB.a > 200.0) ||
-                                (mk && cB.a > 172.0 && cB.a - refB > 40.0));
+        /* (exactly: a texel under the read that the world did not write, and more mark than the partner has) */
+        bool tA = false, tB = false;
+        if (mk && inA && off_level(cA.a) && cA.a - refA > 24.0)
+            tA = touched_at(frameA, rqA, osz);
+        if (mk && inB && off_level(cB.a) && cB.a - refB > 24.0)
+            tB = touched_at(frameB, rqB, osz);
+        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || ((strip || mapRej) && cA.a > 200.0) || tA),
+                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || ((strip || mapRej) && cB.a > 200.0) || tB);
         if (sA || sB)
         {
             visA = visA && !sA;
@@ -1290,10 +1310,10 @@ void main()
         {
             /* (8-bit buffers only here - `marks` - so the hardware's own filtered read, not bilinear()'s unpacking) */
             const vec4 ow = (pc.t < 0.5 ? textureLod(frameB, qo / fsz, 0.0) : textureLod(frameA, qo / fsz, 0.0)) * 255.0;
-            if (ow.a < 172.0 && nr.a - ow.a > 40.0)
+            if (!off_level(ow.a) && nr.a - ow.a > 40.0)
             {
                 const float al = clamp((nr.a - ow.a) / (255.0 - ow.a), 0.0, 1.0);
-                const bool cleanA = inA && cA.a < 172.0, cleanB = inB && cB.a < 172.0; /* a warped sample free of UI */
+                const bool cleanA = inA && !rejA && !off_level(cA.a), cleanB = inB && !rejB && !off_level(cB.a); /* a warped sample free of UI */
                 if (al > 0.97 || !(cleanA || cleanB))
                     o = nr;
                 else
@@ -1325,11 +1345,11 @@ void main()
             o = nr;
     }
     else if (marks && (pc.hud_mask & 512u) == 0u && length(m) > 2.0 && !(map_up && on_minimap(c, 34.0)) &&
-             all(bvec4(a0.a > 0.5, b0.a > 0.5, abs(a0.a - b0.a) < 24.0, abs(a0.a - 85.0) > 0.5)) && abs(a0.a - 170.0) > 0.5)
+             tch(a0.a) && tch(b0.a))
     {
         /* 2026-12-02: where the UI-over rule above had nothing to read (the world behind this pixel is off the screen
          * in the other frame, or under UI there too - a fast pan, the HUD near the screen's edge): UI that touches
-         * this pixel with the same strength in both real frames stays at this place. A soft edge (in-between mark):
+         * this pixel in both real frames (at any strength: it may be fading in or out) stays at this place. A soft edge (in-between mark):
          * the nearer real frame. Full mark whose colour changes (a ring filling, digits; the rule before this one
          * takes the ones that look the same): the nearer real frame when it has structure around it, as a blown-out
          * sky has none. Console captures, 156 px a frame: 4 % of the money's full-mark pixels and 6-17 % of its soft
