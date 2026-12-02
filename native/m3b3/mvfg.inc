@@ -15,8 +15,8 @@
  *   pass 6  resolve each generated frame at 4K into LSFG's output image (mvfg.comp has the details).
  * Phase 2 (2026-12-01, the exact UI masks; mvfg.comp's header): pass 8 keeps the game's UI layer (frame j+1's, live
  * when the block runs - uicap run 2) as a 1-bit 4K mask in a 3-slot ring; pass 7 half_ 2 checks B's mask against B's
- * alpha-255 UI mark, and mvfg_after_chain turns the masks on (hud_mask bit 5) only while they agree. SDR only (the
- * mark is 8-bit, and the HDR UI layer is not known), the layer's memory mapped, /data/ps5-fg-nouimask turns it off.
+ * alpha-255 UI mark, and mvfg_after_chain turns the masks on (hud_mask bit 9) only while they agree (HDR: a
+ * brightness correlation instead of the mark). Needs the layer's memory mapped; /data/ps5-fg-nouimask turns it off.
  * The GPU checks the tags itself: a frame whose snapshot never ran is shown as itself, not guessed. */
 
 #include "mvfg_spv.h"
@@ -166,7 +166,7 @@ static void *g_fg_tags_mapped = nullptr;
 static volatile bool g_fg_uimask_want = true;  /* /data/ps5-fg-nouimask turns it off (live) */
 static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: the masked pixels tinted magenta (live) */
 static volatile bool g_fg_ui_mapped = false;   /* the UI layer's memory is mapped (queried every poll) */
-static volatile bool g_fg_uimask_on = false;   /* the self-check agrees: the resolves use the masks (bit 5) */
+static volatile bool g_fg_uimask_on = false;   /* the self-check agrees: the resolves use the masks (bit 9) */
 static volatile bool g_fg_uimask_reset = false; /* the worker stopped the mask pass: the present thread starts over */
 static uint64_t g_fg_uim_passes = 0, g_fg_uim_checks = 0, g_fg_uim_few = 0, g_fg_uim_disagree = 0, g_fg_uim_ons = 0;
 static uint32_t g_fg_uim_good_run = 0, g_fg_uim_bad_run = 0, g_fg_uim_last_set = 0, g_fg_uim_last_good = 0;
@@ -174,6 +174,10 @@ static uint32_t g_fg_uim_good_run = 0, g_fg_uim_bad_run = 0, g_fg_uim_last_set =
  * stamp (the check did not run in it), [2] B had no mask, [3] the next block's check came in while reading */
 static uint64_t g_fg_uim_skip[4] = {}, g_fg_uim_calls = 0, g_fg_uim_partial = 0;
 static volatile uint64_t g_fg_uim_check_blocks = 0; /* blocks the worker recorded the check in */
+/* which recent blocks the worker recorded a check in (seq + 1 at seq % 64): a block without one (masks switched off,
+ * LSFG, a first / menu / cut block) is not a missing stamp (emoose's log: 'no stamp' counted the switched-off blocks) */
+static volatile uint64_t g_fg_uim_rec[64] = {};
+static uint64_t g_fg_uim_none = 0;
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 
 static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h)
@@ -571,16 +575,31 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         }
     };
     if ((++g_fg_uim_calls % 9600) == 0)
-        flog(L, "uimask: summary at block %llu: checks %llu (too little UI %llu, disagreed %llu), skipped: not run %llu, "
-                "no stamp %llu, no mask in B %llu, overwritten %llu, partial %llu | mask passes %llu, check blocks %llu, "
-                "masks %s (ons %llu)\n",
+        flog(L, "uimask: summary at block %llu: checks %llu (too little UI %llu, disagreed %llu), no check recorded %llu, "
+                "skipped: not run %llu, no stamp %llu, no mask in B %llu, overwritten %llu, partial %llu | mask passes %llu, "
+                "check blocks %llu, masks %s (ons %llu)\n",
              (unsigned long long)seq, (unsigned long long)g_fg_uim_checks, (unsigned long long)g_fg_uim_few,
-             (unsigned long long)g_fg_uim_disagree, (unsigned long long)g_fg_uim_skip[0],
+             (unsigned long long)g_fg_uim_disagree, (unsigned long long)g_fg_uim_none,
+             (unsigned long long)g_fg_uim_skip[0],
              (unsigned long long)g_fg_uim_skip[1], (unsigned long long)g_fg_uim_skip[2],
              (unsigned long long)g_fg_uim_skip[3], (unsigned long long)g_fg_uim_partial, (unsigned long long)g_fg_uim_passes,
              (unsigned long long)g_fg_uim_check_blocks, g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_ons);
     if (g_fg_uim_passes == 0)
-        return; /* the mask pass never ran (not MVFG, HDR, unmapped, switched off): nothing to say */
+        return; /* the mask pass never ran (LSFG, unmapped, switched off): nothing to say */
+    /* switched off (menu OFF, /data/ps5-fg-nouimask) or unmapped: a check recorded before that may still arrive -
+     * it must not count towards turning the masks back on (emoose's log: ON logged right after the switch-off, then
+     * OFF again). The streaks start over when they are wanted again. */
+    if (!mvfg_uimask_can())
+    {
+        g_fg_uim_good_run = g_fg_uim_bad_run = 0;
+        g_fg_uim_none++;
+        return;
+    }
+    if (g_fg_uim_rec[seq & 63u] != seq + 1)
+    {
+        g_fg_uim_none++; /* the worker recorded no check in this block */
+        return;
+    }
     ps5vk_flush_cpu_cache(g_fg_tags_mapped, FG_TAGS_BYTES); /* the GPU wrote them: drop the CPU's (clean) lines */
     if (!ran)
     {
@@ -953,11 +972,12 @@ static void mvfg_uimask_check(VkCommandBuffer cmd, uint64_t seq, VkDescriptorSet
     fg_push pc = {};
     pc.seq = (uint32_t)seq;
     pc.half_ = 2;
-    /* bit 1: fetch() unpacks 2:10:10:10 itself (not when FSR3's hardware 10-bit views do it); bit 7: HDR output (the
+    /* bit 1: fetch() unpacks 2:10:10:10 itself (not when FSR3's hardware 10-bit views do it); bit 11: HDR output (the
      * brightness correlation's PQ-shaped curve) */
-    pc.hud_mask = (sw_hdr ? 2u : 0u) | (hdr_out ? 128u : 0u);
+    pc.hud_mask = (sw_hdr ? 2u : 0u) | (hdr_out ? 2048u : 0u);
     fg_dispatch(cmd, 7, resolve_set, pc, 1, 1);
     g_fg_uim_check_blocks++;
+    g_fg_uim_rec[seq & 63u] = seq + 1;
 }
 
 /* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target */
@@ -1022,9 +1042,9 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
      * rules). The raw words go on mvview's colour view just before the dispatch; they are taken when it is recorded. */
     const bool uim = mvfg_uimask_can();
     if (uim && g_fg_uimask_on)
-        pc.hud_mask |= 32u; /* bit 5: the exact UI masks (the shader still checks both slots' tags) */
+        pc.hud_mask |= 512u; /* bit 9: the exact UI masks (the shader still checks both slots' tags) */
     if (uim && g_fg_uimask_debug)
-        pc.hud_mask |= 64u; /* bit 6: the debug tint */
+        pc.hud_mask |= 1024u; /* bit 10: the debug tint */
     fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;

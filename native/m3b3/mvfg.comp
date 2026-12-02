@@ -19,7 +19,7 @@
 // display buffer last (dcbprobe 7/8; display = ui.rgb + scene * (1 - ui.a), checked exactly on real frames). When block
 // j runs (after the game's frame j+1) the layer holds frame j+1's UI (uicap run 2: 3 of 3 captures matched real frame
 // j+1 exactly), so PASS 10 keeps it as frame j+1's mask; the resolve of block j+1 / j+2 reads it as B's / A's. With both
-// masks there (hud_mask bit 5, tags), a warped sample on its frame's UI is thrown out and the UI pixels are the nearer
+// masks there (hud_mask bit 9, tags), a warped sample on its frame's UI is thrown out and the UI pixels are the nearer
 // real frame's - every hand-made HUD rule below (boxes, the minimap rim, still edges, the alpha mark) is skipped.
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -39,7 +39,9 @@ layout(push_constant) uniform PC
     uint hud_mask; // resolve: bit 0 = the fixed HUD rectangles are not interpolated (/data/ps5-fg-nohudmask turns it
                    //   off); bit 1 = the display buffers are 10-bit (HDR output): see px(); bit 3 = copy mode;
                    //   bit 4 = the boxes are always on (/data/ps5-fg-hudalways; off by default), the
-                   //   minimap's with its full rectangle, and pass 7's minimap / compass check is skipped
+                   //   minimap's with its full rectangle, and pass 7's minimap / compass check is skipped;
+                   //   the UI masks (phase 2) use bits 9..11 (5..8 are other PRs': #107, #75): bit 9 = the exact
+                   //   masks, bit 10 = their debug tint, bit 11 = HDR output (pass 7's self-check)
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
 } pc;
@@ -488,7 +490,7 @@ void main()
         /* HDR: the display's alpha is 3 everywhere - no UI mark. Instead the UI layer's brightness and the display's,
          * at the opaque points, must rise and fall together (the CPU's correlation of these sums; the layer's luma
          * raised to 0.45 for HDR's PQ curve: offline 0.995+ for the right layer, 0.80 at most for a shifted one) */
-        const float gam = (pc.hud_mask & 128u) != 0u ? 0.45 : 1.0;
+        const float gam = (pc.hud_mask & 2048u) != 0u ? 0.45 : 1.0;
         float sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0, sxy = 0.0;
         for (uint k = 0u; have && k < 128u; ++k)
         {
@@ -641,8 +643,8 @@ void main()
     /* pass 7's answer for this block (another block's, or none: no boxes). Bit 4 (the default): the minimap and
      * compass boxes always on, as before the check - in a console test the check missed the minimap in SDR and the
      * minimap was warped */
-    /* phase 2: the exact UI masks for A and B (bit 5, and both slots hold their frames): the HUD rules are skipped */
-    const bool exact = (pc.hud_mask & 32u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u);
+    /* phase 2: the exact UI masks for A and B (bit 9, and both slots hold their frames): the HUD rules are skipped */
+    const bool exact = (pc.hud_mask & 512u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u);
     const uint hm = exact ? (pc.hud_mask & ~(1u | 4u | 16u)) : pc.hud_mask;
     const uint hud = tags.tag[3];
     const bool always = (hm & 17u) == 17u;
@@ -904,9 +906,9 @@ void main()
      * appearing / leaving at the midpoint; the scene behind see-through UI is that frame's too (~0.1 % of pixels). */
     if (exact && uim(pc.t < 0.5 ? pc.seq - 1u : pc.seq, p))
         o = pc.t < 0.5 ? a0 : b0;
-    /* the masks made visible (bit 6, /data/ps5-fg-uimaskdebug): the nearer real frame's UI pixels tinted magenta in the
+    /* the masks made visible (bit 10, /data/ps5-fg-uimaskdebug): the nearer real frame's UI pixels tinted magenta in the
      * generated frames - with the masks on or not, whenever both slots hold their frames */
-    if ((pc.hud_mask & 64u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) &&
+    if ((pc.hud_mask & 1024u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) &&
         uim(pc.t < 0.5 ? pc.seq - 1u : pc.seq, p))
         o.rgb = mix(o.rgb, hdr() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6); /* HDR: ~the UI's paper white, not 10000 nits */
     imageStore(outImg, p, bytes(o.rgb, b0.a));
