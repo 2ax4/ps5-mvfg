@@ -10,11 +10,13 @@ Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generat
 Interpolation, ported to this game by [@arctco](https://github.com/arctco) — see `docs/fsr3.md`) and `HYBRID` (`/data/ps5-fg-fsr3` + `/data/ps5-fg-hybrid`: FSR3's generated frame
 with LSFG's HUD and menu pixels kept over it; SDR only, in HDR it runs as FSR3).
 
-**Character guard** (MOTION and LSFG, SDR; on unless `/data/ps5-fg-noguard`): after generation, the player is taken
+**Character guard** (MOTION in SDR, LSFG in SDR and HDR; on unless `/data/ps5-fg-noguard`): after generation, the player is taken
 from the real frame inside their outline - the depth where the player stands, an upright near shape, the same motion,
 far background close by - shifted by their own motion, so no ghost trails around them. The method is LPZ Framegen's
 Guard (Lilpez, GPL-3.0), written here as pass 8 of `native/m3b3/mvfg.comp`. It leaves the HUD alone: the compass bar,
-and everything the game marks as opaque UI.
+and everything the game marks as opaque UI (in HDR, where that mark is missing: the exact UI masks). On the outline itself and around the player, the generated pixel is checked
+as LPZ's v1.2.1 does ("cleaner head"): where it exists in neither real frame (a head or hair ghost), the real frame
+moved by the game's motion takes its place. Not under your car; LSFG only, `/data/ps5-fg-noheadfix` turns it off.
 
 **A fast camera pan** (since v0.8). MOTION fills the band a moving outline uncovers from the one real frame that shows
 it; before, the other frame's pixel was blended in and the player stood beside themselves a second time, see-through.
@@ -153,7 +155,8 @@ each showing only the rows that apply now:
 - **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
   Character guard, LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
 - **Game patches:** Render resolution (`QUALITY 1440P` stock / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next
-  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML patches.
+  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather,
+  Your XML patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
 Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Four are built in
@@ -189,7 +192,9 @@ game process may not call them. No GPU-usage reading is exposed, so the GPU cloc
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
 UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the render resolution (`/data/ps5-fg-profile-balanced|fast|perf`:
 60 / 55 / 50 % of 4K instead of the game's 67 %, the display buffers stay 4K; sites from HSgod's fps unlocker and
-LPZ Framegen, GPL-3.0), motion blur, the game's FPS counter, skip intro logos (ZiZc3's patch), GPU memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
+LPZ Framegen, GPL-3.0), motion blur, the game's FPS counter, skip intro logos (ZiZc3's patch), dynamic weather
+(HSgod's `weather_fix`, experimental: the calendar forecast is skipped so the weather follows the regional cycle -
+rain, clouds, storms - instead of staying sunny; `/data/ps5-fg-patch-weather`), GPU memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
 (Eizovoid's patch: no hang / CE-108255-1 closing after a save; on by default since v0.7, `/data/ps5-fg-patch-closefix-off`
 turns it off). The payload applies
 the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
@@ -271,6 +276,8 @@ This project is built on its contributors' work. Thank you:
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
   patch.
 - **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
+- **[@HSgod](https://github.com/HSgod)** ([ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6),
+  GPL-3.0): the "Dynamic weather" patch site (its `weather_fix`; no code included).
 - **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
   overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
 - **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):

@@ -77,4 +77,9 @@
       <Line Type="bytes" Address="0x069743b2" Value="01" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Dynamic weather" Note="Experimental. Skips the calendar forecast so the weather follows the regional dynamic cycle (rain, clouds, storms) instead of staying sunny." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x057bb0f0" Value="31c0c3" />
+    </PatchList>
+  </Metadata>
 </Patch>

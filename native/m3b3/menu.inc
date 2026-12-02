@@ -729,6 +729,7 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+    g_ival[IT_WEATHER] = flag_on("patch-weather") ? 1 : 0;
     g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
     mp_load_user();
 }
@@ -787,6 +788,7 @@ static void menu_write_switches(void)
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
+    flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
     /* the render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
     flag_set("profile-balanced", g_ival[IT_RES] == 1);
     flag_set("profile-fast", g_ival[IT_RES] == 2);
@@ -1597,9 +1599,9 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
-         "guard %d flow %d lsfghdr %d | overlay %d noblur %d skipintro %d resolution %d | your XML patches on %d of %d)\n",
+         "guard %d flow %d lsfghdr %d | overlay %d noblur %d skipintro %d weather %d resolution %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_UIMASK], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW],
-         g_ival[IT_LSFGHDR], g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_RES], mx_count_on(),
-         g_mx_n);
+         g_ival[IT_LSFGHDR], g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_WEATHER], g_ival[IT_RES],
+         mx_count_on(), g_mx_n);
 }

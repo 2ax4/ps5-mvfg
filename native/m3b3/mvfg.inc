@@ -69,6 +69,10 @@ static volatile bool g_fg_hud_extra = true;
 /* the LSFG Guard (2026-12-02, mvfg.comp pass 8): with LSFG generating, the player is taken from the real frame inside
  * her outline (the game's depth and motion). On by default in SDR; /data/ps5-fg-noguard turns it off (live, for A/B) */
 static volatile bool g_fg_guard_on = true;
+/* the Guard's head fix (mvfg.comp pass 8, hud_mask bit 14: LPZ's per-pixel check on her outline and around her), with
+ * LSFG only. On unless /data/ps5-fg-noheadfix (live, for A/B) */
+static volatile bool g_fg_headfix_on = true;
+#define FG_GUARD_HEADFIX (1u << 14)
 static uint64_t g_fg_guard_blocks = 0;
 /* the hybrid (2026-12-02, mvfg.comp pass 9): with Generator FSR3 and /data/ps5-fg-hybrid (live), LSFG generates first
  * and its UI pixels are kept over FSR3's frame. g_hybrid_noadv: FSR3 takes the frame count LSFG's Record used instead
@@ -899,6 +903,16 @@ static void mvfg_poll(void)
             flog("/data/ps5-worker.txt", "live: Guard %s\n",
                  guard ? "on (LSFG and MOTION: the player from the real frame inside her outline; SDR)" : "off (/data/ps5-fg-noguard)");
         }
+        const bool headfix = !sw_on("/data/ps5-fg-noheadfix");
+        static bool hf_logged = false;
+        if (headfix != g_fg_headfix_on || !hf_logged)
+        {
+            g_fg_headfix_on = headfix;
+            hf_logged = true;
+            flog("/data/ps5-worker.txt", "live: Guard head fix %s\n",
+                 headfix ? "on (LSFG: invented pixels on her outline and around her from the real frame)"
+                         : "off (/data/ps5-fg-noheadfix)");
+        }
     }
     {
         const bool hybrid = sw_on("/data/ps5-fg-hybrid");
@@ -1034,10 +1048,13 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
 
 /* the Guard (mvfg.comp pass 8) on this block's generated frames, after the generator wrote them - LSFG's
  * (lsfg_guard_record) or MOTION's resolves (mvfg_record): the player from the real frame inside her outline. r = the
- * frame count % 3 the frames belong to; pc carries seq and the times. SDR only; /data/ps5-fg-noguard turns it off. */
-static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t gens, uint32_t target, const char *who)
+ * frame count % 3 the frames belong to; pc carries seq and the times. MOTION: SDR only; LSFG (hdr_ok): HDR too, its
+ * frames unpacked in the shader (hud_mask bit 1) and the HUD kept clear by the exact UI masks (bit 9).
+ * /data/ps5-fg-noguard turns it off. */
+static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t gens, uint32_t target, const char *who,
+                           bool hdr_ok)
 {
-    if (!g_fg_guard_on || g_fg_hdr || gens < 1 || gens > 2)
+    if (!g_fg_guard_on || (g_fg_hdr && !hdr_ok) || gens < 1 || gens > 2)
         return;
     const uint32_t tgt = target & 1u;
     pc.half_ = 0;
@@ -1065,8 +1082,9 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
         fg_dispatch(cmd, 8, fg_resolve_set(r, g, tgt), pc, FG_OW, FG_OH); /* her pixels from the frame the resolve read */
     }
     if (++g_fg_guard_blocks == 1)
-        flog("/data/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated)\n", who, pc.seq,
-             r, gens);
+        flog("/data/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated, %s%s)\n", who,
+             pc.seq, r, gens, g_fg_hdr ? "HDR" : "SDR",
+             g_fg_hdr ? ((pc.hud_mask & 512u) ? ", UI masks" : ", no UI masks yet: compass box only") : "");
 }
 
 /* phase 2, shared by mvfg_record and fsr3_record: frame seq+1's UI mask (pass 10) - recorded LAST in a block that
@@ -1209,7 +1227,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     }
     /* the Guard after the resolves (its scratch is the keys buffer: the resolves have read it, pass 1 clears it again) */
     if (!g_fg_test_noresolve)
-        guard_dispatch(cmd, pc, (uint32_t)(count % 3), gens, target, "MOTION");
+        guard_dispatch(cmd, pc, (uint32_t)(count % 3), gens, target, "MOTION", false);
     if (uim)
         mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
     g_fg_gen_blocks++;
@@ -1218,8 +1236,12 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
 /* the LSFG Guard (mvfg.comp pass 8), recorded by the worker right after LSFG's own passes (loop_label_inline.inc):
  * MOTION's snapshot (pass 0: the game's motion and depth of the next frame into its slot, the same bookkeeping as
- * mvfg_record) every block, then - with the Guard on, SDR and LSFG's frames written - its four steps. LSFG's Record
- * used the frame count Count() - 1, so the resolve sets of that count bind exactly its two frames and output images. */
+ * mvfg_record) every block, then - with the Guard on and LSFG's frames written - its steps. LSFG's Record used the
+ * frame count Count() - 1, so the resolve sets of that count bind exactly its two frames and output images.
+ * 2026-12-02 (owner: "lsfg head wobble still there", playing in HDR): the Guard and the head fix run in HDR too. The
+ * game's opaque-UI mark is not there in 10-bit, so in HDR these blocks also record MOTION's UI mask self-check and the
+ * mask pass (frame seq+1's mask, last in the block), and the Guard leaves the masked UI alone. */
+static bool lsfg_hdr_hw(void); /* lsfg_hdr.inc (included after this file) */
 static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target, bool generated)
 {
     if (!g_fg_ready || !g_backend)
@@ -1253,7 +1275,23 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     pc.ntimes = gens;
     pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
     pc.t1 = 2.0f / 3.0f;
-    guard_dispatch(cmd, pc, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, "LSFG");
+    const uint32_t r = (uint32_t)((g_backend->Count() - 1) % 3);
+    /* HDR: the UI masks stand in for the game's alpha mark (the Guard's only use of them; SDR keeps the mark) */
+    const bool uim = g_fg_guard_on && g_fg_hdr && gens >= 1 && gens <= 2 && mvfg_uimask_can();
+    /* LSFG's 10-bit path (lsfg_hdr.inc) puts 2_10_10_10 descriptors on the very views the resolve sets bind: the
+     * hardware decodes them, and a second, software unpack turned the player into coloured noise (owner's capture,
+     * 2026-12-02). Software unpack only where the views are still plain bytes. */
+    const bool sw10 = g_fg_hdr && !lsfg_hdr_hw();
+    /* the head fix (pass 8): LSFG's guess on her outline and around her is the head / hair ghost; bit 1: unpack
+     * 2:10:10:10 in the shader; bit 11: HDR output (no alpha UI mark); bit 9: the exact UI masks (the shader still
+     * checks both frames' tags) */
+    pc.hud_mask = (g_fg_headfix_on ? FG_GUARD_HEADFIX : 0u) | (sw10 ? 2u : 0u) | (g_fg_hdr ? 2048u : 0u) |
+                  (uim && g_fg_uimask_on ? 512u : 0u);
+    if (uim)
+        mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1], sw10, g_fg_hdr);
+    guard_dispatch(cmd, pc, r, gens, target, "LSFG", true);
+    if (uim)
+        mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
 }
 
 /* the hybrid's two halves (mvfg.comp pass 9), on the resolve sets of frame count % 3 = r: restore = false saves LSFG's

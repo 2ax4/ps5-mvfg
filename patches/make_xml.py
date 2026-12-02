@@ -48,6 +48,10 @@ skip_intro = [(0x04877f43, "cccccccccccccccccc", "c7470801000000eb0f"),
 # the hang / CE-108255-1 when the game is closed from the PS menu after a save was loaded: one flag byte.
 # Eizovoid's patch (the PS Patch System XML), byte as published.
 close_fix = [(0x069743b2, "20", "01")]
+# dynamic weather: the calendar forecast lookup (CWeatherForecast::GetForecastForDate) becomes "xor eax,eax; ret", so the
+# weather follows the game's regional random cycle (rain, clouds, storms) instead of staying sunny. HSgod's weather_fix
+# (ps5-fpsunlocker-gta6, GPL-3.0; RVA 0x53bb0f0 + the 0x400000 base); site and bytes as published, no code copied.
+weather_fix = [(0x057bb0f0, "554157", "31c0c3")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -58,6 +62,7 @@ variants = [
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
+  ("Dynamic weather", "Experimental. Skips the calendar forecast so the weather follows the regional dynamic cycle (rain, clouds, storms) instead of staying sunny.", "HSgod", weather_fix),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -85,7 +90,7 @@ print("wrote", OUT)
 if len(sys.argv) > 3:
     ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
-           "Skip intro": "skipintro", "Close game fix": "closefix"}
+           "Skip intro": "skipintro", "Close game fix": "closefix", "Dynamic weather": "weather"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

@@ -65,6 +65,9 @@ static uint64_t g_lh_blocks = 0, g_lh_check_blocks = 0, g_lh_switches = 0, g_lh_
 static uint64_t g_lh_pending = 0; /* opted-in blocks hidden while the 10-bit detector had a change pending */
 /* mvfg.inc's fallback: the 10-bit path cannot work here -> HDR selects mvfg, as without /data/ps5-fg-lsfg-hdr */
 static bool lsfg_hdr_unavailable(void) { return g_lh_state < 0; }
+/* this block's LSFG views carry the 2_10_10_10 words: whatever samples / stores them (the Guard, the UI mask
+ * self-check) gets decoded colours from the hardware, not packed bytes (mvfg.inc lsfg_guard_record) */
+static bool lsfg_hdr_hw(void) { return g_lh_fmt == LH_FMT_2101010; }
 
 /* the 8 words ps5vk_write_image_descriptor writes for one of LSFG's 4K images, with format word fmt */
 static void lh_words(uintptr_t addr, uint32_t fmt, uint32_t w[8])

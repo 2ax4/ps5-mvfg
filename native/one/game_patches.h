@@ -131,6 +131,11 @@ static const uint8_t gp_n8_0[] = {0x01};
 static const struct gp_line gp_l8[] = {
     {0x069743b2, 1, gp_o8_0, gp_n8_0},
 };
+static const uint8_t gp_o9_0[] = {0x55, 0x41, 0x57};
+static const uint8_t gp_n9_0[] = {0x31, 0xc0, 0xc3};
+static const struct gp_line gp_l9[] = {
+    {0x057bb0f0, 3, gp_o9_0, gp_n9_0},
+};
 static const struct gp_patch GP_PATCHES[] = {
     {"fps-unlock", "60 FPS", 3, gp_l0},
     {"fps-full", "Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", 6, gp_l1},
@@ -141,5 +146,6 @@ static const struct gp_patch GP_PATCHES[] = {
     {"fps-40", "Locked 40 FPS (120 Hz)", 6, gp_l6},
     {"skipintro", "Skip intro logos", 2, gp_l7},
     {"closefix", "Close game fix", 1, gp_l8},
+    {"weather", "Dynamic weather", 1, gp_l9},
 };
-#define GP_COUNT 9
+#define GP_COUNT 10
