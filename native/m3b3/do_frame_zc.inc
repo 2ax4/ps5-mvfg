@@ -252,7 +252,7 @@ static void do_frame(const label_slot &f, int mode)
         g_total_max = total;
     g_total_acc += total;
     if (g_flips <= 60)
-        flog("/data/ps5-timing.txt",
+        flog("/data/ps5-framegen-logs/ps5-timing.txt",
              "frame %llu label %u mode %d made %d zc %d: guard+copyin %llu us, chain %llu us, present %llu us, "
              "real_rc %d, guard_waits %llu\n",
              (unsigned long long)g_flips, f.label, mode, made ? 1 : 0, g_zero_copy ? 1 : 0,

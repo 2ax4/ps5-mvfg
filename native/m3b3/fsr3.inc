@@ -196,13 +196,13 @@ static bool fsr3_pass(VkDevice device, int pass, const VkDescriptorType *types, 
     ci.layout = g_fsr3_playout[pass];
     const VkResult rc = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_fsr3_pipe[pass]);
     if (rc != VK_SUCCESS)
-        flog("/data/ps5-worker.txt", "fsr3: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
     return rc == VK_SUCCESS;
 }
 
 static void fsr3_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     if (!g_backend)
     {
         flog(L, "fsr3: needs g_backend\n");
@@ -625,11 +625,11 @@ static void fsr3_poll(void)
     if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE)
     {
         g_fsr3_tried = true;
-        flog("/data/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "
                                      "meanwhile)\n");
         fsr3_init(g_fsr3_dev, g_fsr3_alloc);
         if (!g_fsr3_ready)
-            flog("/data/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: could not be built - MOTION stays on (see the fsr3: lines above)\n");
     }
     /* the diagnostic switches only while FSR3 can run: three stat() calls less per poll for everyone else */
     if (g_fsr3_ready && flag)
@@ -638,21 +638,21 @@ static void fsr3_poll(void)
         if (noof != g_fsr3_noof)
         {
             g_fsr3_noof = noof;
-            flog("/data/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
                  noof ? "OFF (FI resolve only)" : "ON");
         }
         const bool allb = sw_on("/data/ps5-fg-fsr3-allbarriers");
         if (allb != g_fsr3_allbarriers)
         {
             g_fsr3_allbarriers = allb;
-            flog("/data/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 barrier batching %s (/data/ps5-fg-fsr3-allbarriers)\n",
                  allb ? "OFF (barrier after every dispatch)" : "ON (grouped dispatches)");
         }
         const bool dbg = sw_on("/data/ps5-fg-fsr3-dbg");
         if (dbg != g_fsr3_dbg)
         {
             g_fsr3_dbg = dbg;
-            flog("/data/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
                  dbg ? "ON (generated pixels tinted by resolve branch)" : "off");
         }
     }
@@ -664,7 +664,7 @@ static void fsr3_poll(void)
     g_fsr3_last_seq = ~0ull;
     if (!want && g_backend)
         g_backend->Reset();
-    flog("/data/ps5-worker.txt", "live: FSR3 %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 %s\n",
          want ? (g_fsr3_fi_ready
                      ? "ON (Phase 2: AMD FidelityFX FSR 3.1 Fast Tiled FI + OF, barrier-batched)"
                      : "ON (Phase 1: AMD FidelityFX Optical Flow v5, HDR+SDR)")

@@ -204,7 +204,7 @@ static void measure_refresh(int32_t handle)
     g_gens = gens;
     g_gens_auto = gens;
     g_game_flip_rate = (int32_t)gens; /* the game's own rate for this base: interval gens + 1 */
-    flog("/data/ps5-worker.txt",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "refresh: handle %d wait rc 0x%08x vblank %.3f ms (%.2f Hz) -> %u generated per real frame, base %.2f fps, "
          "limiter %llu ticks, restore flip rate %d\n",
          (int)handle, (unsigned)rc, vb ? (double)vb * 1000.0 / (double)g_tsc_hz : 0.0, hz, gens,
@@ -240,7 +240,7 @@ static void poll_live_switches(void)
         g_gens_changes++;
         if (was == 0 && g_backend)
             g_backend->Reset();
-        flog("/data/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
              was, want, (unsigned long long)g_period_ticks,
              g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
     }
@@ -252,7 +252,7 @@ static void poll_live_switches(void)
         if (flags != g_driver_flags && g_vkdevice)
         {
             ps5vk_ps5_set_flags(g_vkdevice, flags);
-            flog("/data/ps5-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: driver suspend points per step %s, compute barrier %s\n",
                  (flags & 1u) ? "OFF" : "on", (flags & 2u) ? "OFF" : "on");
             g_driver_flags = flags;
         }
@@ -264,7 +264,7 @@ static void poll_live_switches(void)
         g_gate_on = gate;
         g_gate_run = 0;
         g_gate_off_until = 0;
-        flog("/data/ps5-worker.txt", "live: gate %s\n", gate ? "on" : "off");
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: gate %s\n", gate ? "on" : "off");
     }
 }
 
@@ -290,7 +290,7 @@ static uint64_t g_ring_waits = 0, g_ring_wait_ns = 0, g_queue_max = 0, g_direct_
 static bool g_present_thread_ok = false;
 static void label_counters_append(void)
 {
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
          g_present_thread_ok ? "on" : "OFF", (unsigned long long)g_present_jobs, (unsigned long long)g_torn_skips,
@@ -298,7 +298,7 @@ static void label_counters_append(void)
          (unsigned long long)g_queue_max, (unsigned long long)g_direct_frames,
          (unsigned long long)(g_present_last_ns / 1000), (unsigned long long)g_copies,
          (unsigned long long)(g_flush_ns / 1000000ull), (unsigned long long)(g_ntcopy_ns / 1000000ull));
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "multi: gens %u vblank_us %llu period_ticks %llu refresh_rc 0x%08x restore_rate %d | made by gens: 0:%llu 1:%llu "
          "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu\n"
          "pacing: tsc_hz %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu guard_waits %llu "
@@ -500,7 +500,7 @@ static void start_present_thread(void)
         pthread_attr_destroy(&attr);
     }
     g_present_thread_ok = rc_create == 0;
-    flog("/data/ps5-worker.txt", "present thread: setstack %d create %d -> %s\n", rc_set, rc_create,
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "present thread: setstack %d create %d -> %s\n", rc_set, rc_create,
          g_present_thread_ok ? "pipelined" : "presenting on the worker (no overlap)");
 }
 
@@ -606,7 +606,7 @@ static void do_frame(const label_slot &f, uint64_t seq, bool generate)
         g_total_max = total;
     g_total_acc += total;
     if (g_flips <= 60 || (g_flips % 600) == 0) /* the start, then a steady-state sample every ~15 s */
-        flog("/data/ps5-timing.txt",
+        flog("/data/ps5-framegen-logs/ps5-timing.txt",
              "frame %llu label %u gens %u made %d: copyin %llu us, chain %llu us, wait-prev-present %llu us, own "
              "present %llu us | last present %llu us | real-only %llu torn-skips %llu | copies %llu flush %llu ms "
              "stream %llu ms\n",

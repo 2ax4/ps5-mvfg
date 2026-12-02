@@ -102,7 +102,7 @@ extern "C" uint32_t ps5vk_debug_compute_barrier(VkDevice device);
 
 static void label_counters_append(void)
 {
-    flog("/data/ps5-lsfg-run.txt",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu flip_retries %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
@@ -271,7 +271,7 @@ static void do_frame(const label_slot &f, bool generate)
         g_total_max = total;
     g_total_acc += total;
     if (g_flips <= 60)
-        flog("/data/ps5-timing.txt",
+        flog("/data/ps5-framegen-logs/ps5-timing.txt",
              "frame %llu label %u gen %d made %d: label-wait-total %llu us, copyin %llu us, chain %llu us, "
              "present (gen+real copies + flips) %llu us, real_rc %d, backlog-real-only so far %llu\n",
              (unsigned long long)g_flips, f.label, generate ? 1 : 0, made ? 1 : 0,

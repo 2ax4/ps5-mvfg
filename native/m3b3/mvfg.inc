@@ -17,8 +17,8 @@
 
 #include "mvfg_spv.h"
 
-#define FG_RW 2560u
-#define FG_RH 1440u
+#define FG_RW 1344u /* == mvfg.comp's MVFG_RW: PSSR at 35 % of 3840x2160 (was 2560x1440, the fallback upscaler) */
+#define FG_RH 756u
 #define FG_OW 3840u
 #define FG_OH 2160u
 /* build 23: 9 levels (down to 5x3), was 6 (down to 40x23). A hole wider than the coarsest cell (64 texels) found no
@@ -26,7 +26,8 @@
  * the generated frame showed A and B unwarped, blended - a band of double image (real frames, 11.60, 219 px/frame:
  * the band matched A unwarped). With 9 levels every hole gets the farthest motion around it. */
 #define FG_LEVELS 9
-#define FG_PASSES 10 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore */
+#define FG_PASSES 11 /* 8 = the Guard (mvfg.comp, guard_dispatch below), 9 = the hybrid's UI save / restore, 10 = the hole
+                     * motion check (was pass 8 before the merge with v0.7) */
 /* pass 7 half_ 1 (the HUD elements' votes): work groups of 64, one grid point per invocation (mvfg.comp, which has the
  * same number as its own FG_HUD_GROUPS: keep the two equal) - the boxes
  * hold 7233 points today (114 groups); more points than invocations are still all taken, a few per invocation */
@@ -115,6 +116,12 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_test_noresolve = false;
+static uint64_t g_fg_size_skips = 0; /* blocks not generated: the game's render size is not this build's */
+/* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
+ * additions can be left out live, to measure what it costs. /data/ps5-fg-test-nop8: no pass 8 (the hole motion
+ * check); -nofill: pass 5 without the fill from the hole's border (hud_mask bit 6); -floor: the resolve is the two
+ * warped samples blended and nothing else (bit 7); -novis: no depth / motion visibility test on A (bit 8). */
+static volatile bool g_fg_test_nop8 = false, g_fg_test_nofill = false, g_fg_test_lite = false, g_fg_test_novis = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
 /* Our 4 display buffers keep the pixel format of the registration they were appended to (the reghook passes the
@@ -137,6 +144,7 @@ static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
 static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
 static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
+static VkDescriptorSet g_fg_set_hole[2]; /* pass 10 (the hole motion check), per generated frame */
 static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
@@ -269,7 +277,7 @@ struct fg_writer
 
 static void mvfg_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     if (!g_mv_ready || !g_backend)
     {
         flog(L, "mvfg: needs mvview's hook (ready %d) and the backend\n", (int)g_mv_ready);
@@ -278,13 +286,13 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
-                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST};
+                           t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST}, t8[] = {ST, SB, SB, SB};
     const uint64_t c0 = tsc();
     const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
                     fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) &&
-                    fg_pass(device, 9, t6, 7);
-    flog(L, "mvfg: 10 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
+                    fg_pass(device, 9, t6, 7) && fg_pass(device, 10, t8, 4);
+    flog(L, "mvfg: 11 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
 
@@ -390,6 +398,17 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
             w.commit(device);
             sets = sets && g_fg_set_down[h][l] && g_fg_set_up[h][l];
         }
+    for (int h = 0; h < 2; h++)
+    {
+        g_fg_set_hole[h] = alloc_set(10);
+        w.begin(g_fg_set_hole[h]);
+        w.image(ST, g_fg_lvl[h][0]);
+        w.buffer(g_fg_keys, keys_bytes);
+        w.buffer(g_fg_snap, snap_bytes);
+        w.buffer(g_fg_tags, 64);
+        w.commit(device);
+        sets = sets && g_fg_set_hole[h];
+    }
     for (int r = 0; r < 3; r++)
         for (int g = 0; g < 2; g++)
             for (int target = 0; target < 2; target++)
@@ -427,10 +446,10 @@ static void mvfg_log_reg(const char *why)
     const volatile struct reg_shared *r = (const volatile struct reg_shared *)REG_STRUCT_ADDR;
     if (r->magic != REG_MAGIC)
     {
-        flog("/data/ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
         return;
     }
-    flog("/data/ps5-worker.txt",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "reg: %s | game calls %llu, combined %llu (last rc %lld), expanded %llu, total %llu | last handle %#llx set %llu "
          "start %llu count %llu attr %#llx | game buffers (latest registration) %#llx %#llx | attr1 %016llx %016llx "
          "%016llx %016llx %016llx %016llx %016llx %016llx\n",
@@ -466,7 +485,7 @@ static void mvfg_check_reg_format(void)
         (g_fg_reg_change_tsc == 0 || TSC_NS(g_fg_reg_change_tsc, now) > 2000000000ull))
     {
         g_fg_reg_fmt = g_fg_hdr ? 1 : 0;
-        flog("/data/ps5-worker.txt", "live: our display buffers are registered as %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: our display buffers are registered as %s\n",
              g_fg_reg_fmt ? "10-bit (HDR)" : "8-bit (SDR)");
     }
     const bool block = g_fg_reg_fmt >= 0 && (g_fg_hdr ? 1 : 0) != g_fg_reg_fmt;
@@ -474,7 +493,7 @@ static void mvfg_check_reg_format(void)
         return;
     g_fg_fmt_block = block;
     g_fg_fmt_blocks += block ? 1u : 0u;
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
          block ? "the game's display buffers changed format (HDR switched in-game?) but ours are still registered "
                  "with the old one: frame generation PAUSED, the game's own frames are shown"
                : "the game's display buffers match ours again: frame generation can re-arm");
@@ -490,7 +509,7 @@ static void mvfg_poll(void)
     if (mask != g_fg_hud_mask)
     {
         g_fg_hud_mask = mask;
-        flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
     const bool always = sw_on("/data/ps5-fg-hudalways");
@@ -499,7 +518,7 @@ static void mvfg_poll(void)
     {
         g_fg_hud_always = always;
         hud_logged = true;
-        flog("/data/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
              always ? "always on, the minimap's full rectangle (/data/ps5-fg-hudalways)"
                     : "only while the minimap / compass is seen on screen (the default)");
     }
@@ -510,7 +529,7 @@ static void mvfg_poll(void)
         {
             g_fg_hud_extra = extra;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
                  extra ? "each held by its own pixels while it is seen on screen"
                        : "interpolated like the rest");
         }
@@ -522,7 +541,7 @@ static void mvfg_poll(void)
         {
             g_fg_guard_on = guard;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: Guard %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: Guard %s\n",
                  guard ? "on (LSFG and MOTION: the player from the real frame inside her outline; SDR)" : "off (/data/ps5-fg-noguard)");
         }
     }
@@ -535,7 +554,7 @@ static void mvfg_poll(void)
                 g_backend->Reset(); /* LSFG's history is stale after the frames it did not see */
             g_hybrid_on = hybrid;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: hybrid %s\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: hybrid %s\n",
                  hybrid ? "ON (with Generator FSR3: LSFG generates too, its UI pixels kept over FSR3's frame; SDR)"
                         : "off");
         }
@@ -564,7 +583,7 @@ static void mvfg_poll(void)
         if (hdr != g_fg_hdr)
         {
             g_fg_hdr = hdr;
-            flog("/data/ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
                  hdr ? "10-bit (HDR output): unpacked in the resolve pass" : "8-bit (SDR output)", how);
         }
     }
@@ -573,14 +592,14 @@ static void mvfg_poll(void)
     if (stale_on != g_fg_stale_on)
     {
         g_fg_stale_on = stale_on;
-        flog("/data/ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
              stale_on ? "shows the nearer real frame" : "warps with the old motion");
     }
     const bool cut_on = !sw_on("/data/ps5-fg-nocut");
     if (cut_on != g_fg_cut_on)
     {
         g_fg_cut_on = cut_on;
-        flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
     /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and
@@ -601,7 +620,7 @@ static void mvfg_poll(void)
     if (lsfg_hdr != g_fg_lsfg_hdr)
     {
         g_fg_lsfg_hdr = lsfg_hdr;
-        flog("/data/ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
              lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr: its views read/written as 2_10_10_10, lsfg_hdr.inc)"
                       : "off (HDR selects mvfg by itself)");
     }
@@ -619,12 +638,22 @@ static void mvfg_poll(void)
         if (test_copy != was)
         {
             was = test_copy;
-            flog("/data/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
         }
         g_fg_copy = !g_fg_hdr_voted || test_copy;
         /* diagnostic (build 13): /data/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
         g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
+        {
+            const bool a = sw_on("/data/ps5-fg-test-nop8"), b = sw_on("/data/ps5-fg-test-nofill");
+            bool c = sw_on("/data/ps5-fg-test-floor");
+            g_fg_test_novis = sw_on("/data/ps5-fg-test-stage2") || sw_on("/data/ps5-fg-test-stage3");
+            c = c || sw_on("/data/ps5-fg-test-stage3");
+            if (a != g_fg_test_nop8 || b != g_fg_test_nofill || c != g_fg_test_lite)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: cost switches - pass 8 %s, border fill %s, resolve %s\n", a ? "OFF" : "on",
+                     b ? "OFF" : "on", c ? "FLOOR" : "full");
+            g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
+        }
     }
     if (want == g_fg_on)
         return;
@@ -634,12 +663,12 @@ static void mvfg_poll(void)
     if (!want && g_backend)
         g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
 #if G6_FSR3
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
          want      ? "MOTION-VECTOR frame generation (mvfg)"
          : fsr3_on ? "mvfg off (FSR3 on)"
                      : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #else
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
          want ? "MOTION-VECTOR frame generation (mvfg)" : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #endif
 }
@@ -673,7 +702,7 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
         fg_dispatch(cmd, 8, g_fg_set_resolve[r][g][tgt], pc, FG_OW, FG_OH);
     }
     if (++g_fg_guard_blocks == 1)
-        flog("/data/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated)\n", who, pc.seq,
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated)\n", who, pc.seq,
              r, gens);
 }
 
@@ -705,6 +734,35 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         g_fg_last_seq = ~0ull;
         return false;
     }
+    /* the game's motion and depth must be the size the passes were built for (FG_RW x FG_RH): read at another size
+     * they would be sampled out of place (motion from the wrong pixels) or past their end. Otherwise no generated
+     * frames for this block, said once per size seen. (Descriptor words 1-2: width-1 and height-1.) */
+    {
+        static uint32_t s_bad_w = 0, s_bad_h = 0;
+        bool size_ok = true;
+        for (int t = 0; t < 2; t++)
+        {
+            const uint32_t d1 = words[t][1], d2 = words[t][2];
+            const uint32_t w = (((d2 & 0x3fffu) << 2) | (d1 >> 30)) + 1u, h = ((d2 >> 14) & 0xffffu) + 1u;
+            if (w != FG_RW || h != FG_RH)
+            {
+                size_ok = false;
+                if (w != s_bad_w || h != s_bad_h)
+                {
+                    s_bad_w = w, s_bad_h = h;
+                    flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                         "mvfg: the game's %s is %ux%u, this build is for %ux%u - no generated frames (set the PSSR "
+                         "scale this build was made for)\n", t == 0 ? "motion" : "depth", w, h, FG_RW, FG_RH);
+                }
+            }
+        }
+        if (!size_ok)
+        {
+            g_fg_size_skips++;
+            g_fg_last_seq = ~0ull;
+            return false;
+        }
+    }
     ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
     if (gens < 1 || gens > 2)
@@ -717,7 +775,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
      * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
+                  (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) | (g_fg_test_novis ? 256u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
@@ -746,6 +805,11 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
         for (int l = FG_LEVELS - 1; l >= 0; l--)
             fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+        /* pass 8: a hole A does not show with its filled motion takes the background's (mvfg.comp) */
+        pc.t = h == 0 ? pc.t0 : pc.t1;
+        pc.half_ = h;
+        if (!g_fg_test_nop8)
+            fg_dispatch(cmd, 10, g_fg_set_hole[h], pc, FG_RW, FG_RH);
     }
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if (pc.hud_mask & 1u)
@@ -820,6 +884,6 @@ static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t 
         fg_dispatch(cmd, 9, g_fg_set_resolve[r][g][target & 1u], pc, FG_OW, FG_OH);
     }
     if (restore && ++g_hybrid_blocks == 1)
-        flog("/data/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
              r, gens);
 }
