@@ -53,9 +53,14 @@ static int gp_model(int64_t *mib) {
 static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x68, 0x06,
                                          0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff}; /* jmp [GOT]; push; jmp PLT0 */
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
+/* THIS BUILD (PSSR 35 %, 2026-12-02): made for PSSR's 1344x756 internal picture - its frame generation reads the
+ * game's motion at that size and generates nothing at another (mvfg.inc). So PSSR is kept by default here, and the
+ * two built-in patches that give that size and the frame rate ("pssr-35", "ps5-preset") go on by themselves on a Pro
+ * where PSSR is live - one ELF, no patch files or switch folders. /data/ps5-fg-nopssr turns PSSR off as other builds
+ * do (then this build shows real frames only); /data/ps5-fg-patch-pssr-35-off and -ps5-preset-off leave one out. */
 static int gp_keep_pssr(void) {
     struct stat st;
-    return stat("/data/ps5-fg-keep-pssr", &st) == 0;
+    return stat("/data/ps5-fg-nopssr", &st) != 0;
 }
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
@@ -179,7 +184,7 @@ int one_patch_game(int pid) {
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
         if (!said)
-            out("PSSR: /data/ps5-fg-keep-pssr is there - keeping PSSR (experimental)\n");
+            out("PSSR: this build keeps PSSR (it is made for PSSR at 35 %%; /data/ps5-fg-nopssr turns PSSR off)\n");
         pssr = gp_pssr_plan((pid_t)pid, base, !said);
         if (pssr == GP_PSSR_UNREADABLE)
             return 0; /* the game's code is not readable yet */
@@ -200,6 +205,21 @@ int one_patch_game(int pid) {
             else if (!said)
                 out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
                     "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
+        }
+        /* this build's two own patches: on by default on a Pro where PSSR is live (see gp_keep_pssr) */
+        if (strcmp(id, "pssr-35") == 0 || strcmp(id, "ps5-preset") == 0) {
+            const int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : "ps5-preset-off");
+            if (!pssr_live || model != GP_MODEL_PRO) {
+                if (want[i] && !said)
+                    out("game patches: \"%s\" is switched on, but PSSR is not live on this console / copy - not applied\n",
+                        GP_PATCHES[i].name);
+                want[i] = 0;
+            } else if (!want[i] && !off) {
+                want[i] = 1;
+                if (!said)
+                    out("game patches: \"%s\" on by default in this build (/data/ps5-fg-patch-%s-off turns it off)\n",
+                        GP_PATCHES[i].name, id);
+            }
         }
         /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
@@ -247,7 +267,14 @@ int one_patch_game(int pid) {
         out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
             model == GP_MODEL_BASE ? "base PS5" : model == GP_MODEL_PRO ? "PS5 Pro" : "not known (nothing automatic)");
         if (keep && model == GP_MODEL_BASE)
-            out("PSSR: /data/ps5-fg-keep-pssr is there, but a base PS5 has no PSSR - nothing changes\n");
+            out("PSSR: a base PS5 has no PSSR - nothing changes\n");
+        if (!pssr_live)
+            /* (said on the screen too: with only real frames nothing else tells why) */
+            out("THIS BUILD IS MADE FOR PSSR AT 35 %% (PS5 Pro, a game copy that keeps PSSR): PSSR is not live here, the game "
+                "renders at another size, and frame generation will show real frames only. Use the build for your "
+                "setup.\n"),
+            notify("Frame generation: this build needs PSSR (PS5 Pro, a copy that keeps PSSR). PSSR is not live here - "
+                   "real frames only.");
     }
     said = 1;
     const int restore = pssr == GP_PSSR_RESTORE;
