@@ -96,9 +96,10 @@ enum
 };
 enum
 {
-    UIM_ON,
+    UIM_ON,  /* FSR3 reads the masks; MOTION keeps bsk's HUD rules (#164) */
     UIM_OFF,
-    UIM_SHOW
+    UIM_SHOW, /* the masks tinted (MOTION reads them then too) */
+    UIM_ALL  /* MOTION reads them too: /data/ps5-fg-uimask-motion (#138 / #163 vs bsk's rules, owner 2026-12-03) */
 };
 enum
 {
@@ -173,8 +174,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☰", "Tuning", 0, {}, "The HUD, scene changes, the character guard, LSFG’s\nsettings - and saving your own preset."},
     {"⚙", "Game patches", 0, {}, "The stats overlay, motion blur, skip intro and your own\nXML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
-    {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
-     "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
+    {"▦", "UI masks", 4, {"ON", "OFF", "SHOW", "ALL"},
+     "ON: FSR3 keeps HUD and subtitles from the game’s UI\nlayer. ALL: MOTION too. OFF: the HUD row. SHOW tints."},
     {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
     {"◉", "Character guard", 2, {"ON", "OFF"},

@@ -235,8 +235,8 @@ static VkDescriptorSet g_fg_set_uimask = VK_NULL_HANDLE;
 static void *g_fg_tags_mapped = nullptr;
 static volatile bool g_fg_uimask_want = true;  /* /data/ps5-fg-nouimask turns it off (live) */
 static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: the masked pixels tinted magenta (live) */
-/* /data/ps5-fg-uimask-motion (live): MOTION uses #138's exact UI masks too; off (the default): bsk's HUD rules (#164)
- * stay MOTION's, as the owner asked - the masks are FSR3's either way */
+/* /data/ps5-fg-uimask-motion (live; the menu's UI masks row: ALL, and SHOW): MOTION uses #138's exact UI masks too;
+ * off (the default, ON): bsk's HUD rules (#164) stay MOTION's, as the owner asked - the masks are FSR3's either way */
 static volatile bool g_fg_uimask_motion = false;
 /* UI motion (2026-12-02, mvfg.comp PASS 12; #163's 11): with the exact masks, UI that moves with the world (prompts, markers) is
  * moved, not held; /data/ps5-fg-nouimotion turns it off (live) */

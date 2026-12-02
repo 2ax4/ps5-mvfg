@@ -335,7 +335,7 @@ static const mp_key MP_KEYS[] = {
     {"color", IT_COLOR, {"off", "subtle", "vivid", "cinema", nullptr}},
     {"blur", IT_BLUR, {"on", "off", nullptr, nullptr, nullptr}},
     {"hud", IT_HUD, {"detect", "always", "soft", nullptr, nullptr}},
-    {"uimask", IT_UIMASK, {"on", "off", "show", nullptr, nullptr}},
+    {"uimask", IT_UIMASK, {"on", "off", "show", "all", nullptr}},
     {"scenes", IT_SCENE, {"real", "blend", nullptr, nullptr, nullptr}},
     {"guard", IT_GUARD, {"on", "off", nullptr, nullptr, nullptr}},
     {"flow", IT_FLOW, {"auto", "50", "75", "100", nullptr}},
@@ -813,7 +813,10 @@ static void menu_read_switches(void)
     const bool stale = flag_on("nostale"), cut = flag_on("nocut");
     g_ival[IT_SCENE] = stale != cut ? SCENE_MIXED : stale ? SCENE_BLEND : SCENE_REAL;
     g_ival[IT_GUARD] = flag_on("noguard") ? GUARD_OFF : GUARD_ON;
-    g_ival[IT_UIMASK] = flag_on("nouimask") ? UIM_OFF : flag_on("uimaskdebug") ? UIM_SHOW : UIM_ON;
+    g_ival[IT_UIMASK] = flag_on("nouimask")        ? UIM_OFF
+                        : flag_on("uimaskdebug")   ? UIM_SHOW
+                        : flag_on("uimask-motion") ? UIM_ALL
+                                                   : UIM_ON;
     g_ival[IT_FLOW] = flag_on("flow100") ? 3 : flag_on("flow75") ? 2 : flag_on("flow50") ? 1 : 0;
     g_ival[IT_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
@@ -870,6 +873,8 @@ static void menu_write_switches(void)
     flag_set("noguard", g_ival[IT_GUARD] == GUARD_OFF);
     flag_set("nouimask", g_ival[IT_UIMASK] == UIM_OFF); /* mvfg_poll reads both live */
     flag_set("uimaskdebug", g_ival[IT_UIMASK] == UIM_SHOW);
+    /* MOTION reads the masks with ALL (and with SHOW, so the tint shows there); ON leaves MOTION on bsk's HUD rules */
+    flag_set("uimask-motion", g_ival[IT_UIMASK] == UIM_ALL || g_ival[IT_UIMASK] == UIM_SHOW);
     flag_set("flow50", g_ival[IT_FLOW] == 1);
     flag_set("flow75", g_ival[IT_FLOW] == 2);
     flag_set("flow100", g_ival[IT_FLOW] == 3);
