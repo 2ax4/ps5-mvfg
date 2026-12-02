@@ -191,6 +191,15 @@ static volatile bool g_fg_uimask_want = true;  /* /data/ps5-fg-nouimask turns it
 static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: the masked pixels tinted magenta (live) */
 static volatile bool g_fg_ui_mapped = false;   /* the UI layer's memory is mapped (queried every poll) */
 static volatile bool g_fg_uimask_on = false;   /* the self-check agrees: the resolves use the masks (bit 9) */
+/* The UI layer the self-check confirmed in an earlier session (2026-12-02, owner: a session started with the HUD hidden
+ * never got the masks - a lone marker is 1 grid point, the check needs 8): /data/ps5-fg-uimask-ok.txt keeps one line
+ * per confirmed layer, its 8 descriptor words and the mode ("sdr" / "hdr"). The same words in the same mode at start:
+ * the masks are on from the first block and the self-check goes on watching; 3 checks in a row that disagree turn
+ * them off as before, and then only an agreeing check turns them back on this session. Another console, render
+ * resolution or game version is another layer: confirmed once, as before. */
+#define FG_UIMASK_OK_FILE "/data/ps5-fg-uimask-ok.txt"
+static bool g_fg_uim_known[2] = {false, false}; /* [hdr]: this layer was confirmed before in that mode */
+static bool g_fg_uim_distrust = false;          /* the checks turned the remembered masks off this session */
 static volatile bool g_fg_uimask_reset = false; /* the worker stopped the mask pass: the present thread starts over */
 static uint64_t g_fg_uim_passes = 0, g_fg_uim_checks = 0, g_fg_uim_few = 0, g_fg_uim_disagree = 0, g_fg_uim_ons = 0;
 static uint32_t g_fg_uim_good_run = 0, g_fg_uim_bad_run = 0, g_fg_uim_last_set = 0, g_fg_uim_last_good = 0;
@@ -336,6 +345,22 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     {
         flog(L, "mvfg: needs mvview's hook (ready %d) and the backend\n", (int)g_mv_ready);
         return;
+    }
+    {
+        FILE *const f = fopen(FG_UIMASK_OK_FILE, "r");
+        if (f)
+        {
+            uint32_t w[8];
+            char mode[8];
+            while (fscanf(f, "%x %x %x %x %x %x %x %x %7s", &w[0], &w[1], &w[2], &w[3], &w[4], &w[5], &w[6], &w[7], mode) == 9)
+                if (memcmp(w, g_mv_ui_words, sizeof(w)) == 0)
+                    g_fg_uim_known[strcmp(mode, "hdr") == 0 ? 1 : 0] |= strcmp(mode, "hdr") == 0 || strcmp(mode, "sdr") == 0;
+            fclose(f);
+        }
+        flog(L, "mvfg: UI layer %#llx confirmed in an earlier session: SDR %s, HDR %s (%s)\n",
+             (unsigned long long)(((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8),
+             g_fg_uim_known[0] ? "yes - masks on at start" : "no", g_fg_uim_known[1] ? "yes - masks on at start" : "no",
+             f ? FG_UIMASK_OK_FILE : "no " FG_UIMASK_OK_FILE " yet");
     }
     const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -675,6 +700,15 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         g_fg_uim_none++;
         return;
     }
+    /* confirmed in an earlier session (this console, these words, this mode): on now, the checks below go on */
+    if (!g_fg_uimask_on && !g_fg_uim_distrust && g_fg_uim_known[g_fg_hdr ? 1 : 0])
+    {
+        g_fg_uimask_on = true;
+        g_fg_uim_ons++;
+        flog(L, "uimask: ON at block %llu (%s: this UI layer was confirmed in an earlier session, %s): the exact UI masks "
+                "replace the HUD rules, the self-check goes on\n",
+             (unsigned long long)seq, g_fg_hdr ? "HDR" : "SDR", FG_UIMASK_OK_FILE);
+    }
     if (g_fg_uim_rec[seq & 63u] != seq + 1)
     {
         g_fg_uim_none++; /* the worker recorded no check in this block */
@@ -763,9 +797,24 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         {
             g_fg_uimask_on = true;
             g_fg_uim_ons++;
+            g_fg_uim_distrust = false;
             flog(L, "uimask: ON at block %llu (%s: %u of %u mask points are the game's UI mark, brightness r %.3f): "
                     "the exact UI masks replace the HUD rules\n",
                  (unsigned long long)seq, hdr ? "HDR" : "SDR", ngood, nset, r);
+            if (!g_fg_uim_known[hdr ? 1 : 0]) /* once a layer and mode: the next sessions start with the masks on */
+            {
+                g_fg_uim_known[hdr ? 1 : 0] = true;
+                FILE *const f = fopen(FG_UIMASK_OK_FILE, "a");
+                if (f)
+                {
+                    const uint32_t *const w = g_mv_ui_words;
+                    fprintf(f, "%08x %08x %08x %08x %08x %08x %08x %08x %s\n", w[0], w[1], w[2], w[3], w[4], w[5], w[6],
+                            w[7], hdr ? "hdr" : "sdr");
+                    fclose(f);
+                }
+                flog(L, "uimask: this UI layer (%s) remembered in %s -> %s\n", hdr ? "HDR" : "SDR", FG_UIMASK_OK_FILE,
+                     f ? "ok" : "FAILED");
+            }
         }
     }
     else
@@ -775,6 +824,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         if (++g_fg_uim_bad_run >= 3 && g_fg_uimask_on)
         {
             g_fg_uimask_on = false;
+            g_fg_uim_distrust = true; /* not the remembered layer's word again this session: an agreeing check first */
             flog(L, "uimask: OFF at block %llu (%s: %u of %u mask points are the game's UI mark, brightness r %.3f - 3 "
                     "checks in a row disagree): back to the HUD rules\n",
                  (unsigned long long)seq, hdr ? "HDR" : "SDR", ngood, nset, r);
