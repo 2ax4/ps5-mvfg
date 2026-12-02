@@ -1010,8 +1010,17 @@ void main()
         /* in the compass strip a marked sample is thrown out even when it is not still: its letters and icons slide
          * along the bar, and the compass check (dark ring, grey fill) misses the bar against a bright sky - the
          * icons came out in pieces there (real frames, 11.60) */
-        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || ((strip || mapRej) && cA.a > 200.0)),
-                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || ((strip || mapRej) && cB.a > 200.0));
+        /* 2026-12-02: and the mark itself. The two samples are the same piece of world seen in A and in B, so they
+         * carry the same world value (0, 85, 170 - or 255 both, a blown-out surface). One that is above every world
+         * value while the other is clearly lower was under the UI in its frame: thrown out. Per pixel and for soft
+         * edges too - with the element boxes off (they showed as rectangles in fast pans) a faint copy of the money
+         * stood beside it (owner, console, 2026-12-02: the samples that landed on its edges and shadows, which
+         * ui_at's full-mark test lets through). Bit 9 leaves it out with the UI-over rule. */
+        const bool mk = inA && inB && (pc.hud_mask & 512u) == 0u;
+        const bool sA = inA && ((differ && ui_at(frameA, frameB, qA, osz)) || ((strip || mapRej) && cA.a > 200.0) ||
+                                (mk && cA.a > 172.0 && cA.a - cB.a > 40.0)),
+                   sB = inB && ((differ && ui_at(frameB, frameA, qB, osz)) || ((strip || mapRej) && cB.a > 200.0) ||
+                                (mk && cB.a > 172.0 && cB.a - cA.a > 40.0));
         if (sA || sB)
         {
             visA = visA && !sA;
@@ -1044,7 +1053,14 @@ void main()
      * occluder. A second, see-through copy of the player beside her in a fast pan, (1 - t) of the background's
      * motion away (calibration frames 16352-16353 rebuilt offline, 180 px a frame: 16 % of the pixels around her
      * outline were such holes, the dark band beside her hair; with A alone the door behind her is there). */
-    float wA = (visA && visB) ? 1.0 - pc.t : (visA ? 1.0 : (visB ? 0.0 : (hole && inA ? 1.0 : 1.0 - pc.t)));
+    /* 2026-12-02: visible in both -> the sample nearer in time ALONE, not the two blended. The two real frames show
+     * a moving surface at slightly different places and sizes (driving forward: the road grows), and the mean of two
+     * resampled pixels that do not line up exactly loses the fine grain: console captures, 11.60, PSSR 35 %, driving -
+     * the generated frames had 56-80 % of the real frames' detail in every band of the picture (v0.8's own figure,
+     * a slow pan at 1440p: 0.83), sharp / soft / soft forty times a second: the "blur" at the bottom and top of the
+     * screen. One sample keeps what the resampling leaves. /data/ps5-fg-blend2 (bit 5) blends as before. */
+    const float wBoth = (pc.hud_mask & 32u) != 0u ? 1.0 - pc.t : (pc.t < 0.5 ? 1.0 : 0.0);
+    float wA = (visA && visB) ? wBoth : (visA ? 1.0 : (visB ? 0.0 : (hole && inA ? 1.0 : 1.0 - pc.t)));
     /* visible in neither frame (what is left after pass 8): not a blend (a see-through double image), and not always
      * A (r2: where A shows the character there, a solid second copy of him stood beside himself, real frames at a
      * glass door) - the sample that is farther in its own frame: the occluder is the nearer one by definition.

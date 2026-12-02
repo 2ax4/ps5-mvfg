@@ -132,6 +132,7 @@ static volatile uint32_t g_fg_prof = 0;
 #define FG_PROF(bit) 0u
 #endif
 static volatile bool g_es_on = true; /* the early snapshot (below); /data/ps5-fg-noearlysnap turns it off */
+static volatile bool g_fg_blend2 = false; /* /data/ps5-fg-blend2: both-visible pixels blended from the two real frames (bit 5) */
 static volatile bool g_fg_no_uiover = false; /* /data/ps5-fg-nouiover: without the UI-over-the-generated-world rule (mvfg.comp, bit 9) */
 static uint64_t g_fg_size_skips = 0; /* blocks not generated: the game's render size is not this build's */
 /* cost switches (2026-12-02: r18 left 0.1 ms of a 25 ms frame spare where the creator's main left 5.8): each of our
@@ -753,6 +754,7 @@ static void mvfg_poll(void)
                      b ? "OFF" : "on", c ? "FLOOR" : "full");
             g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
             g_fg_no_uiover = sw_on("/data/ps5-fg-nouiover");
+            g_fg_blend2 = sw_on("/data/ps5-fg-blend2");
             const bool es = !sw_on("/data/ps5-fg-noearlysnap");
             if (es != g_es_on)
                 flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: early snapshot %s\n", es ? "on" : "OFF (/data/ps5-fg-noearlysnap)");
@@ -1039,9 +1041,13 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
      * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
-    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
+    /* the element boxes (bit 2) only where the game's UI mark cannot do their job: 10-bit buffers, or the UI-over rule
+     * switched off. With 8-bit buffers every UI pixel is known by its mark (mvfg.comp, the UI over the generated
+     * world), and the boxes showed as rectangles in fast pans (owner, console, 2026-12-02). */
+    const bool boxes = g_fg_hud_extra && (g_fg_hdr || g_fg_no_uiover);
+    pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (boxes ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
                   (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) | (g_fg_test_novis ? 256u : 0u) |
-                  (g_fg_no_uiover ? 512u : 0u);
+                  (g_fg_no_uiover ? 512u : 0u) | (g_fg_blend2 ? 32u : 0u);
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
