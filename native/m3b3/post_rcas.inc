@@ -262,8 +262,9 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
     }
 
     {
-        /* its own 27 sets, and the generators' resolve sets over the three pictures (MOTION 12, FSR3 36) */
-        VkDescriptorPoolSize ps[4] = {{SI, 160}, {SB, 112}, {ST, 96}, {CS, 144}};
+        /* its own 27 sets, and the generators' resolve sets over the three pictures (MOTION 12, FSR3 36); those bind the
+         * UI masks too since the merge of v0.8 into ui-masks (+12 +36 storage buffers) */
+        VkDescriptorPoolSize ps[4] = {{SI, 160}, {SB, 176}, {ST, 96}, {CS, 144}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 80;
         ci.poolSizeCount = 4;

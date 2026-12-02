@@ -644,8 +644,9 @@ static bool fsr3_post_sets(VkDevice device, VkDescriptorPool pool, const VkImage
                     w.image(SI, g_fg_lvl[g][1]);
                     w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
                     w.image(SI, g_fsr3_dm[dms]);
-                    w.buffer(g_fg_tags, 64u);
+                    w.buffer(g_fg_tags, FG_TAGS_BYTES); /* the UI masks' tags are 16.. (was 64 bytes: out of range) */
                     w.image(ST, out);
+                    w.buffer(g_fg_masks, FG_MASK_BYTES); /* binding 8, as the unsharpened sets (was left unwritten) */
                     w.commit(device);
                 }
     g_fsr3_post_sets = ok;

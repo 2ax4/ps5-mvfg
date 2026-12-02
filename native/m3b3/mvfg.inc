@@ -543,8 +543,9 @@ static bool mvfg_post_sets(VkDevice device, VkDescriptorPool pool, const VkImage
                 w.image(ST, g_fg_lvl[g][0]);
                 w.buffer(g_fg_keys, keys_bytes);
                 w.buffer(g_fg_snap, snap_bytes);
-                w.buffer(g_fg_tags, 64);
+                w.buffer(g_fg_tags, FG_TAGS_BYTES); /* the UI masks' tags are 16.. (was 64 bytes: out of range) */
                 w.image(ST, out);
+                w.buffer(g_fg_masks, FG_MASK_BYTES); /* binding 8, as the unsharpened sets (was left unwritten) */
                 w.commit(device);
             }
     g_fg_post_sets = ok;
