@@ -21,7 +21,7 @@ layout(push_constant) uniform PC
 {
     uint flags;      // bit 0 = SW 2:10:10:10, bit 1 = copy, bit 2 = hud_mask, bit 3 = cut/stale,
                      // bit 4 = first, bit 5 = hud_extra, bit 6 = hud_always, bit 7 = is_10bit_display,
-                     // bit 8 = disable OF fusion (live A/B)
+                     // bit 8 = disable OF fusion (live A/B), bit 12 = the exact UI masks, bit 13 = their debug tint
     uint level;
     uint num_levels;
     uint dir;        // generation index (0 or 1)
@@ -37,8 +37,24 @@ layout(set = 0, binding = 2) uniform sampler2D ofField;     // 60x34 forward-pro
 layout(set = 0, binding = 3) uniform texture2D gameMvField; // 1280x720 g_fg_lvl[g][1] (mv4K.xy, nearness, w: 2=direct, 1=hole)
 layout(set = 0, binding = 4) uniform texture2D dmPrev;      // 1280x720 tiled Frame A (mv4K.xy, nearness_near, nearness_far)
 layout(set = 0, binding = 5) uniform texture2D dmCurr;      // 1280x720 tiled Frame B (mv4K.xy, nearness_near, nearness_far)
-layout(std430, set = 0, binding = 6) readonly buffer Tags { uint tag[16]; } tags;
+layout(std430, set = 0, binding = 6) readonly buffer Tags { uint tag[64]; } tags; // 16..: the UI masks' (mvfg.comp)
 layout(set = 0, binding = 7, rgba8) uniform writeonly image2D outImg;
+/* the UI masks (mvfg.comp PASS 8, phase 2): the game's own UI layer, 1 bit a 4K pixel, 3 slots by frame x 2 planes (any
+ * UI, opaque UI); tags.tag[16 + slot] = the frame a slot holds. With both A's and B's (bit 12), every hand-made HUD rule
+ * below is skipped: a sample on its frame's UI is thrown out and the UI pixels are the nearer real frame's. */
+layout(std430, set = 0, binding = 8) readonly buffer Masks { uint w[]; } masks;
+const uint UI_OW = 3840u, UI_OH = 2160u, UI_MW = UI_OW / 32u, UI_MN = UI_MW * UI_OH, UIM_TAG = 16u;
+bool uim(uint frame, ivec2 q)
+{
+    q = clamp(q, ivec2(0), ivec2(int(UI_OW) - 1, int(UI_OH) - 1));
+    return ((masks.w[(frame % 3u) * 2u * UI_MN + uint(q.y) * UI_MW + uint(q.x >> 5)] >> uint(q.x & 31)) & 1u) != 0u;
+}
+bool uim_at(uint frame, vec2 q) /* any of the four texels a bilinear sample at q reads */
+{
+    const ivec2 i = ivec2(floor(q - 0.5));
+    return uim(frame, i) || uim(frame, i + ivec2(1, 0)) || uim(frame, i + ivec2(0, 1)) || uim(frame, i + ivec2(1, 1));
+}
+bool masks_for(uint frame) { return tags.tag[UIM_TAG + frame % 3u] == frame; }
 
 uint slot_of(uint frame) { return frame % 3u; }
 bool is_10bit() { return (pc.flags & 128u) != 0u; }
@@ -282,7 +298,9 @@ void main()
     const uint HUD_SHIFT = 5u;
     const uint HUD_SEQ = 0x07ffffffu;
     uint hudBits = tags.tag[3];
-    bool hudOn = (pc.flags & 4u) != 0u;
+    /* the exact UI masks for A and B: then no HUD rule at all (hudOn off turns every box, panel and guess off) */
+    const bool exact = (pc.flags & 4096u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u);
+    bool hudOn = (pc.flags & 4u) != 0u && !exact;
     bool hudExtra = (pc.flags & 32u) != 0u;
     bool hudAlways = (pc.flags & 64u) != 0u;
     bool hudFresh = hudOn && ((hudBits >> HUD_SHIFT) == (pc.seq & HUD_SEQ));
@@ -464,6 +482,15 @@ void main()
     }
     if ((panelA && !visB) || (panelB && !visA))
         hudBoth = true;
+    /* the exact UI masks: a sample whose footprint touches its frame's UI is not the world - thrown out; both (or the
+     * other not visible): the nearer real frame */
+    if (exact)
+    {
+        bool sA = inA && uim_at(pc.seq - 1u, qA), sB = inB && uim_at(pc.seq, qB);
+        if (sA) visA = false;
+        if (sB) visB = false;
+        hudBoth = (sA && sB) || (sA && !visB) || (sB && !visA);
+    }
 
     vec3 cA = sample_col(frameA, qA, invFsz, hiPx).rgb;
     vec3 cB = sample_col(frameB, qB, invFsz, hiPx).rgb;
@@ -566,7 +593,8 @@ void main()
                         bool pureSkyOF = (zP > 500.0 && zAofN > 500.0 && zBofN > 500.0);
                         bool contSurfOF = (zAofN > zP * 0.86 - 0.5 && zAofF < zP * 1.20 + 1.0 &&
                                            zBofN > zP * 0.86 - 0.5 && zBofF < zP * 1.20 + 1.0);
-                        bool ofHud = (map_up && (on_minimap(qAof, 2.0) || on_minimap(qBof, 2.0))) ||
+                        bool ofHud = (exact && (uim_at(pc.seq - 1u, qAof) || uim_at(pc.seq, qBof))) ||
+                                     (map_up && (on_minimap(qAof, 2.0) || on_minimap(qBof, 2.0))) ||
                                      (hudOn && (on_compass(ivec2(qAof), compass_up) || on_compass(ivec2(qBof), compass_up) ||
                                                 in_up_box(ivec2(qAof), money_up, bars_up, popup_up, phone_up, notif_up) ||
                                                 in_up_box(ivec2(qBof), money_up, bars_up, popup_up, phone_up, notif_up)));
@@ -686,6 +714,14 @@ void main()
             dbg = 13;
         }
     }
+
+    /* the exact UI masks: the UI itself is the nearer real frame's pixels (sharp, at the game's own rate) */
+    if (exact && uim(t < 0.5 ? pc.seq - 1u : pc.seq, o))
+        outRgb = near0, dbg = 13;
+    /* the masks made visible (bit 13, /data/ps5-fg-uimaskdebug): the nearer frame's UI pixels magenta */
+    if ((pc.flags & 8192u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) &&
+        uim(t < 0.5 ? pc.seq - 1u : pc.seq, o))
+        outRgb = mix(outRgb, is_10bit() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6); // HDR: ~UI paper white
 
     if (dbg_on())
     {

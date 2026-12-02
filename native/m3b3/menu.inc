@@ -335,6 +335,7 @@ static const mp_key MP_KEYS[] = {
     {"color", IT_COLOR, {"off", "subtle", "vivid", "cinema", nullptr}},
     {"blur", IT_BLUR, {"on", "off", nullptr, nullptr, nullptr}},
     {"hud", IT_HUD, {"detect", "always", "soft", nullptr, nullptr}},
+    {"uimask", IT_UIMASK, {"on", "off", "show", nullptr, nullptr}},
     {"scenes", IT_SCENE, {"real", "blend", nullptr, nullptr, nullptr}},
     {"guard", IT_GUARD, {"on", "off", nullptr, nullptr, nullptr}},
     {"flow", IT_FLOW, {"auto", "50", "75", "100", nullptr}},
@@ -355,6 +356,7 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_COLOR] = 0;
     p.v[IT_BLUR] = BLUR_OFF;
     p.v[IT_HUD] = hdr ? HUD_ALWAYS : HUD_DETECT; /* in HDR the HUD is harder to see: always from the real frame */
+    p.v[IT_UIMASK] = UIM_ON; /* the HUD rows are the fallback while the masks are not on */
     p.v[IT_SCENE] = SCENE_REAL;
     p.v[IT_GUARD] = GUARD_ON;
     p.v[IT_FLOW] = 0;
@@ -375,7 +377,8 @@ static void mp_stock(mp_preset &p)
 {
     memset(p.v, -1, sizeof(p.v));
     p.v[IT_MODE] = MODE_30_60, p.v[IT_GEN] = GEN_MOTION, p.v[IT_RCAS] = 0, p.v[IT_COLOR] = 0, p.v[IT_BLUR] = BLUR_ON;
-    p.v[IT_HUD] = HUD_DETECT, p.v[IT_SCENE] = SCENE_REAL, p.v[IT_GUARD] = GUARD_ON, p.v[IT_FLOW] = 0;
+    p.v[IT_HUD] = HUD_DETECT, p.v[IT_UIMASK] = UIM_ON, p.v[IT_SCENE] = SCENE_REAL, p.v[IT_GUARD] = GUARD_ON;
+    p.v[IT_FLOW] = 0;
 }
 static int mp_val(const mp_preset &p, int id)
 {
@@ -720,6 +723,7 @@ static void menu_read_switches(void)
     const bool stale = flag_on("nostale"), cut = flag_on("nocut");
     g_ival[IT_SCENE] = stale != cut ? SCENE_MIXED : stale ? SCENE_BLEND : SCENE_REAL;
     g_ival[IT_GUARD] = flag_on("noguard") ? GUARD_OFF : GUARD_ON;
+    g_ival[IT_UIMASK] = flag_on("nouimask") ? UIM_OFF : flag_on("uimaskdebug") ? UIM_SHOW : UIM_ON;
     g_ival[IT_FLOW] = flag_on("flow100") ? 3 : flag_on("flow75") ? 2 : flag_on("flow50") ? 1 : 0;
     g_ival[IT_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
@@ -770,6 +774,8 @@ static void menu_write_switches(void)
         flag_set("nocut", scene == SCENE_BLEND);
     }
     flag_set("noguard", g_ival[IT_GUARD] == GUARD_OFF);
+    flag_set("nouimask", g_ival[IT_UIMASK] == UIM_OFF); /* mvfg_poll reads both live */
+    flag_set("uimaskdebug", g_ival[IT_UIMASK] == UIM_SHOW);
     flag_set("flow50", g_ival[IT_FLOW] == 1);
     flag_set("flow75", g_ival[IT_FLOW] == 2);
     flag_set("flow100", g_ival[IT_FLOW] == 3);
@@ -1590,9 +1596,10 @@ static void menu_poll(void)
     menu_write_switches();
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-worker.txt",
-         "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d scenes %d guard %d "
-         "flow %d lsfghdr %d | overlay %d noblur %d skipintro %d resolution %d | your XML patches on %d of %d)\n",
+         "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
+         "guard %d flow %d lsfghdr %d | overlay %d noblur %d skipintro %d resolution %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
-         g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW], g_ival[IT_LSFGHDR],
-         g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_RES], mx_count_on(), g_mx_n);
+         g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_UIMASK], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW],
+         g_ival[IT_LSFGHDR], g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_RES], mx_count_on(),
+         g_mx_n);
 }

@@ -53,6 +53,7 @@ enum
     IT_TUNING,  /* -> the tuning page */
     IT_PATCHES, /* -> the game patches page */
     IT_HUD,     /* tuning */
+    IT_UIMASK,  /* the exact UI masks (mvfg.inc): /data/ps5-fg-nouimask, /data/ps5-fg-uimaskdebug */
     IT_SCENE,
     IT_GUARD,
     IT_FLOW,
@@ -89,6 +90,12 @@ enum
     HUD_ALWAYS,
     HUD_SOFT,
     HUD_OTHER
+};
+enum
+{
+    UIM_ON,
+    UIM_OFF,
+    UIM_SHOW
 };
 enum
 {
@@ -136,6 +143,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☰", "Tuning", 0, {}, "The HUD, scene changes, the character guard, LSFG’s\nsettings - and saving your own preset."},
     {"⚙", "Game patches", 0, {}, "Render resolution, overlay, motion blur, skip intro and\nyour own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
+    {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
+     "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
     {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
     {"◉", "Character guard", 2, {"ON", "OFF"},
@@ -227,6 +236,8 @@ static void md_build_pages(const md_state &s)
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;
+    if (gen != GEN_LSFG) /* MOTION and FSR3 (the hybrid's picture) read the masks; LSFG does not */
+        tuning[n++] = IT_UIMASK;
     tuning[n++] = IT_SCENE;
     if ((gen == GEN_MOTION || gen == GEN_LSFG) && !s.hdr)
         tuning[n++] = IT_GUARD;
