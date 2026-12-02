@@ -1,9 +1,10 @@
 /* menu_preview.cpp - run the in-game menu's console code (menu_draw.h) on a PC: one frame in the display buffers'
  * layout (3840 x 2176, 64KB_R_X tiles) through md_render + md_convert + md_copy_frame, as show() does on the console.
  * menu_preview.py builds and drives it (PNG in, PNG out, SDR and HDR).
- *   menu_preview <sel> <hdr 0|1> <values, one digit an item> <frame-in.raw> <frame-out.raw> [page 0|1|2|3]
- * Page 2 is "Your XML patches" with sample entries (the console builds it from the payload's list, menu.inc); page 3
- * is the same page with no patches found.
+ *   menu_preview <sel> <hdr 0|1> <values, one digit an item in IT_* order> <frame-in.raw> <frame-out.raw> [page 0-4]
+ * Pages: 0 main, 1 tuning, 2 game patches, 3 your XML patches with sample entries (the console builds it from the
+ * payload's list, menu.inc), 4 the same page with no patches found. The Preset row lists the four built-in presets and
+ * a sample of the players' own; its digit past them shows CUSTOM.
  * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format. */
 #include <chrono>
 #include <stdlib.h>
@@ -13,18 +14,18 @@
 #define FW 3840u
 #define FH 2176u
 
-/* page 2's rows as menu.inc's mx_build_rows makes them, from a sample list */
+/* page 3's rows as menu.inc's mx_build_rows makes them, from a sample list */
 static void xml_samples(bool empty)
 {
-    static const char *const ONOFF[4] = {"OFF", "ON", "OFF", "OFF"};
-    static const char *const NA[4] = {"UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE"};
+    static const char *const ONOFF[4] = {"OFF", "ON", "", ""};
+    static const char *const NA[4] = {"UNAVAILABLE", "", "", ""};
     static const char *const NONE[4] = {"", "", "", ""};
     int r = 0;
     auto row = [&](const char *icon, const char *label, int n, const char *const *vals, const char *help, bool info) {
         md_item &it = g_md_xitems[r++];
         it.icon = icon, it.label = label, it.nvals = n, it.help = help, it.info = info;
-        for (int j = 0; j < 4; j++)
-            it.vals[j] = vals[j];
+        for (int j = 0; j < MD_MAX_VALS; j++)
+            it.vals[j] = j < 4 ? vals[j] : "";
     };
     if (empty)
         row("◈", "No XML patches found", 0, NONE,
@@ -32,8 +33,8 @@ static void xml_samples(bool empty)
             true);
     else
     {
-        row("◈", "60 FPS", 2, ONOFF,
-            "Criminal's original. Requires 120 HZ screen and 120 HZ...\nApplied at this launch.", false);
+        row("◈", "AP8 - Native 60 - PSSR 35% - 432p output target", 2, ONOFF,
+            "From xml_prospero/PPSA38500.xml.\nApplied at this launch.", false);
         row("◈", "Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", 2, ONOFF,
             "Untested. Flip rate 0 instead of 1: caps at the screen...\nSwitched on: applies at the next launch.", false);
         row("◈", "PSSR off", 2, ONOFF,
@@ -42,14 +43,34 @@ static void xml_samples(bool empty)
             "From ps5-fg-patches/camera.xml.\nCannot be used: made for version 01.000.000 (this is ...", false);
         row("◈", "Brighter nights", 2, ONOFF, "Lifts the night ambient a little.\nOff. ON applies it at the next launch.",
             false);
-        row("◈", "Skip intro logos", 2, ONOFF, "ZiZc3's patch.\nOff. ON applies it at the next launch.", false);
-        row("◈", "Close game fix", 2, ONOFF, "Eizovoid's patch.\nOff. ON applies it at the next launch.", false);
         row("◈", "Motion blur off", 2, ONOFF,
             "From xml_prospero/PPSA38500.xml.\nNot applied at this launch: line 1 (0x4467792) overlaps...", false);
-        row("↻", "More patches", 0, NONE, "The next patches in the list.", false);
+        row("↻", "More patches", 0, NONE, "The next patches in the list.\nCircle goes back.", false);
     }
-    row("←", "Back", 0, NONE, "Circle goes back too.", false);
     g_md_xcount = r;
+}
+/* pages 0-2 as menu.inc's menu_refresh builds them, with sample presets */
+static void page_samples(const int *v, bool hdr)
+{
+    md_state s = {};
+    for (int id = 0; id < IT_COUNT; id++)
+        s.v[id] = v[id];
+    s.hdr = hdr;
+    static const char *const NAMES[] = {"AUTO", "SHARP", "CLEAN UI", "LIGHT", "NIGHT DRIVE", "CUSTOM"};
+    s.npresets = 5;
+    for (int k = 0; k < 6; k++)
+        s.preset_names[k] = NAMES[k];
+    static const char *const HELP[] = {
+        "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
+        "The sharpest picture (FSR3 on a Pro, MOTION on a base):\nSets 40→120 · FSR3 · sharp MED · color SUBTLE · blur OFF",
+        "The cleanest HUD and menus: LSFG’s, over FSR3’s picture:\nSets 40→120 · HYBRID · sharp LOW · blur OFF",
+        "The lightest on the GPU: LSFG at half flow, no sharpening:\nSets 40→120 · LSFG · sharp OFF · flow 50% · blur OFF",
+        "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
+        "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
+    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 5 ? v[IT_PRESET] : 5;
+    s.preset_help = HELP[p];
+    s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
+    md_build_pages(s);
 }
 
 static double ms_since(std::chrono::steady_clock::time_point t0)
@@ -73,29 +94,44 @@ int main(int argc, char **argv)
     v.sel = atoi(argv[1]);
     v.hdr = atoi(argv[2]) != 0;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
-    xml_samples(v.page == 3);
-    if (v.page == 3)
-        v.page = 2;
-    for (int i = 0; i < MD_MAX_ITEMS && argv[3][i]; i++)
-        v.vals[i] = argv[3][i] - '0';
+    xml_samples(v.page == 4);
+    if (v.page == 4)
+        v.page = 3;
+    int ival[IT_COUNT] = {};
+    for (int i = 0; i < IT_COUNT && argv[3][i]; i++)
+        ival[i] = argv[3][i] - '0';
+    page_samples(ival, v.hdr);
+    int count = 0;
+    (void)md_page_items(v.page, &count);
+    for (int i = 0; i < count; i++)
+        v.vals[i] = v.page == 3 ? (i == 0 || i == 4) : ival[g_md_rowid[v.page][i]];
     v.real_fps = 40, v.gen_fps = 80;
 
-    /* the help lines must fit between the panel's margins, on every page */
-    for (int page = 0; page < 3; page++)
+    /* the help lines must fit between the panel's margins: every item's, every value's */
+    auto check = [](const char *what, int i, const char *h) {
+        while (h && *h)
+        {
+            const float w = md_text_w(MF_HELP, h, 0.f);
+            if (w > MD_W - 2 * MD_L)
+                printf("WARN: %s %d help line is %.0f px wide (room: %d): %.40s...\n", what, i, w, MD_W - 2 * MD_L, h);
+            while (*h && *h != '\n')
+                h++;
+            if (*h)
+                h++;
+        }
+    };
+    for (int i = 0; i < IT_COUNT; i++)
+        check("item", i, MD_IT[i].help);
+    for (int i = 0; i < 6; i++)
+        check("mode", i, MD_MODE_HELP[i]);
+    for (int i = 0; i < 4; i++)
+        check("generator", i, MD_GEN_HELP[i]), check("hud", i, MD_HUD_HELP[i]);
+    for (int page = 0; page < 4; page++)
     {
-        int count = 0;
-        const md_item *items = md_page_items(page, &count);
-        for (int i = 0; i < count; i++)
-            for (const char *h = items[i].help; *h;)
-            {
-                const float w = md_text_w(MF_HELP, h, 0.f);
-                if (w > MD_W - 2 * MD_L)
-                    printf("WARN: page %d item %d help line is %.0f px wide (room: %d)\n", page, i, w, MD_W - 2 * MD_L);
-                while (*h && *h != '\n')
-                    h++;
-                if (*h)
-                    h++;
-            }
+        int n = 0;
+        const md_item *items = md_page_items(page, &n);
+        for (int i = 0; i < n; i++)
+            check(page == 3 ? "xml row" : "row", i, items[i].help);
     }
 
     const size_t bytes = (size_t)FW * FH * 4u;

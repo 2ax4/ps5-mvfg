@@ -1,7 +1,7 @@
 """Preview the in-game menu with its console code (menu_draw.h via menu_preview.cpp) over a real frame, in SDR and in
 HDR (the frame is PQ-encoded, run through the menu's HDR path, decoded back for the PNG). Run in WSL (needs g++, PIL,
 numpy):
-    python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, one digit an item] [page 0|1]
+    python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, a digit an item (IT_*)] [page 0-4]
 Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size)."""
 import os
 import subprocess
@@ -13,11 +13,11 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = '/tmp/menu_preview'
 FW, FH = 3840, 2176
-RX, RY, RW, RH = 2560, 384, 1024, 1408
+RX, RY, RW, RH = 2560, 512, 1024, 1152
 
 src, prefix = sys.argv[1], sys.argv[2]
 sel = sys.argv[3] if len(sys.argv) > 3 else '1'
-vals = sys.argv[4] if len(sys.argv) > 4 else '0000000000'
+vals = sys.argv[4] if len(sys.argv) > 4 else '00211000000000100'
 page = sys.argv[5] if len(sys.argv) > 5 else '0'
 
 subprocess.run(['g++', '-std=c++20', '-O2', '-mavx2', '-Wall', '-Wextra', '-o', BIN,

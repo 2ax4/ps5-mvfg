@@ -20,7 +20,7 @@ ASCII = ''.join(chr(c) for c in range(32, 127))
 CAPS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 ICONS = ('⚡✦▣☰✂◉☀≋✕'  # the main page's icons
          '⚙◷↻≈◈▤▦←'      # overlay & patches, and that page's
-         '⇥⊗')                                         # skip intro, close fix
+         '⇥⊗★✚')                                       # skip intro, close fix, preset, save preset
 # (enum name, ttf, px, characters) - the order is the MF_* enum in the header
 FACES = [
     ('MF_TITLE', BOLD, 86, CAPS),
@@ -28,12 +28,12 @@ FACES = [
     ('MF_STAT', BOLD, 26, CAPS + '-./°%'),
     ('MF_ROW', REG, 42, ASCII + '’'),
     ('MF_ROWB', BOLD, 42, ASCII + '’'),
-    ('MF_PILL', BOLD, 30, CAPS + '%×-.°'),
+    ('MF_PILL', BOLD, 30, CAPS + '%×-.°→'),
     ('MF_ICON', REG, 46, ICONS),
     ('MF_CHEV', BOLD, 56, '›'),
     ('MF_SPARK', REG, 92, '✦'),
-    ('MF_HELP', REG, 27, ASCII + '’×·'),
-    ('MF_FOOT', BOLD, 24, CAPS + '+@_-.'),
+    ('MF_HELP', REG, 27, ASCII + '’×·→'),
+    ('MF_FOOT', BOLD, 24, CAPS + '+@_-.○'),
 ]
 
 glyphs, bits = [], bytearray()

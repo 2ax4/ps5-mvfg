@@ -1,7 +1,8 @@
 /* patches.inc (included by ps5fg.c) - the game patches of patches/PPSA38500.xml, applied by this payload at launch, so
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
- *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5).
+ *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5); closefix is
+ *   on unless /data/ps5-fg-patch-closefix-off (v0.6 TEST 5: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -9,6 +10,7 @@
  * the eboot by make_xml.py). A patch already in place (the PS Patch System loaded too) is left as it is; anything else
  * (another game build, another patch on the same bytes) is skipped and logged. The writes happen with the game stopped
  * and are read back. */
+#include <strings.h>
 #include <sys/stat.h>
 
 #include "game_patches.h"
@@ -116,6 +118,44 @@ static int gp_is_fps(const char *id) {
     return strncmp(id, "fps-", 4) == 0 && strcmp(id, "fpscounter") != 0;
 }
 
+/* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
+ * /data/ps5-fg-presets/ (the first 10 by name) go to /data/ps5-fg-preset-list.txt here, a name a line, at launch */
+#define GP_PRESET_DIR "/data/ps5-fg-presets"
+#define GP_PRESET_LIST "/data/ps5-fg-preset-list.txt"
+#define GP_PRESET_MAX 10
+static int gp_name_cmp(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+static void gp_list_presets(void) {
+    char names[24][48];
+    int n = 0;
+    DIR *d = opendir(GP_PRESET_DIR);
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL && n < 24) {
+            const size_t len = strlen(de->d_name);
+            if (len < 5 || len >= sizeof(names[0]) || strcasecmp(de->d_name + len - 4, ".txt") != 0 ||
+                de->d_name[0] == '.')
+                continue;
+            memcpy(names[n++], de->d_name, len + 1);
+        }
+        closedir(d);
+    }
+    qsort(names, (size_t)n, sizeof(names[0]), gp_name_cmp);
+    FILE *f = fopen(GP_PRESET_LIST, "w");
+    if (!f) {
+        out("presets: could not write %s\n", GP_PRESET_LIST);
+        return;
+    }
+    fprintf(f, "# the presets in %s, for the in-game menu (written at launch)\n", GP_PRESET_DIR);
+    for (int i = 0; i < n && i < GP_PRESET_MAX; i++)
+        fprintf(f, "%s\n", names[i]);
+    fclose(f);
+    if (n)
+        out("presets: %d in %s for the menu%s\n", n < GP_PRESET_MAX ? n : GP_PRESET_MAX, GP_PRESET_DIR,
+            n > GP_PRESET_MAX ? " (the first 10 by name)" : "");
+}
+
 #include "user_patches.inc" /* the players' own XML patches */
 
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
@@ -127,6 +167,7 @@ int one_patch_game(int pid) {
     static int loaded_for; /* the players' files: read once for a game process */
     if (loaded_for != pid) {
         up_load();
+        gp_list_presets();
         loaded_for = pid;
     }
     int want[GP_COUNT], n = 0, fps = 0;
@@ -159,6 +200,14 @@ int one_patch_game(int pid) {
             else if (!said)
                 out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
                     "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
+        }
+        /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.6 TEST 5 - it only fixes
+         * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
+        if (strcmp(id, "closefix") == 0 && !want[i] && !gp_on("closefix-off")) {
+            want[i] = 1;
+            if (!said)
+                out("game patches: \"%s\" on by default (/data/ps5-fg-patch-closefix-off turns it off)\n",
+                    GP_PATCHES[i].name);
         }
         /* PSSR off, always (unless /data/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a

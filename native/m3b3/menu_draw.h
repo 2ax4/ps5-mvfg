@@ -1,7 +1,7 @@
 /* menu_draw.h - the in-game menu's look and its compositing, with no console dependencies: menu.inc runs it on the
  * console, menu_preview.cpp on a PC (the same code, so a preview shows what the TV will).
  *
- * The menu owns a 1024 x 1408 region at the right of the screen, 8 x 11 of the display buffers' 64KB_R_X tiles
+ * The menu owns a 1024 x 1152 region at the right of the screen, 8 x 9 of the display buffers' 64KB_R_X tiles
  * (128 x 128 texels each, 64 KiB contiguous; a texel's byte offset in its tile is dx(x) ^ dy(y)).
  *   md_render:     draws the menu into a canvas (premultiplied RGBA, 16 bits a channel).
  *   md_convert:    the canvas -> the region in tile order, premultiplied, in the display format: RGBA8 (alpha in the
@@ -20,141 +20,250 @@
 #include "menu_font.h"
 
 #define MD_W 1024
-#define MD_H 1408
+#define MD_H 1152
 #define MD_INSET 34
 #define MD_RAD 46
 #define MD_L (MD_INSET + 54)
 #define MD_ROW_H 98
 #define MD_Y0 (MD_INSET + 272)
 #define MD_TX0 20u /* the region's first tile column (x 2560) */
-#define MD_TY0 3u  /* its first tile row (y 384) */
+#define MD_TY0 4u  /* its first tile row (y 512: the panel centred on the 2160 lines) */
 #define MD_TW 8u
-#define MD_TH 11u
+#define MD_TH 9u
 #define MD_TILES (MD_TW * MD_TH)
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.6 TEST 4"
+#define MD_VERSION "V0.6 TEST 5"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
 #endif
 
-/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc) ---- */
+/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Three pages of them - the main page, Tuning and
+ * Game patches, each showing only the rows that apply now (md_build_pages) - and a fourth with the players' own XML
+ * patches (built at run time, menu.inc). Circle goes back a page, or closes the menu on the main page. ---- */
 enum
 {
-    MI_GEN,
-    MI_ENGINE,
-    MI_RCAS,
-    MI_HUDBOX,
-    MI_STALE,
-    MI_CUT,
-    MI_HUDRECT,
-    MI_LSFGHDR,
-    MI_FLOW,
-    MI_PATCHES, /* -> the game patches page */
-    MI_CLOSE,
-    MI_COUNT
+    IT_PRESET, /* the main page */
+    IT_MODE,
+    IT_GEN,
+    IT_RCAS,
+    IT_COLOR,
+    IT_TUNING,  /* -> the tuning page */
+    IT_PATCHES, /* -> the game patches page */
+    IT_HUD,     /* tuning */
+    IT_SCENE,
+    IT_GUARD,
+    IT_FLOW,
+    IT_LSFGHDR,
+    IT_SAVE,    /* "Save as preset" */
+    IT_OVERLAY, /* game patches */
+    IT_BLUR,
+    IT_SKIPINTRO,
+    IT_XML, /* -> the players' own XML patches */
+    IT_COUNT
 };
-/* the overlay & patches page: the stats overlay (/data/ps5-fg-stats, at once), then /data/ps5-fg-patch-* (the one
- * payload applies them at launch, native/one/patches.inc) */
+/* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
+ * no value stands for - the menu leaves those switches alone until the row is changed) */
 enum
 {
-    PI_STATS,
-    PI_COLOR,
-    PI_FPS,
-    PI_120HZ,
-    PI_BLUR,
-    PI_FPSCOUNTER,
-    PI_GPUMEM,
-    PI_SKIPINTRO,
-    PI_CLOSEFIX,
-    PI_XML, /* -> the players' own XML patches (page 2) */
-    PI_BACK,
-    PI_COUNT
+    MODE_40_120,
+    MODE_60_120,
+    MODE_30_60,
+    MODE_UNLOCKED,
+    MODE_OFF,
+    MODE_OTHER
 };
-#define MD_MAX_ITEMS 11
+enum
+{
+    GEN_MOTION,
+    GEN_LSFG,
+    GEN_FSR3,
+    GEN_HYBRID
+};
+enum
+{
+    HUD_DETECT,
+    HUD_ALWAYS,
+    HUD_SOFT,
+    HUD_OTHER
+};
+enum
+{
+    SCENE_REAL,
+    SCENE_BLEND,
+    SCENE_MIXED
+};
+enum
+{
+    GUARD_ON,
+    GUARD_OFF
+};
+enum
+{
+    BLUR_ON,
+    BLUR_OFF
+};
+enum
+{
+    OVL_OFF,
+    OVL_STATS, /* bit 0: the stats overlay (at once) */
+    OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
+    OVL_BOTH
+};
+#define MD_PAGES 4     /* 0 main, 1 tuning, 2 game patches, 3 your XML patches */
+#define MD_MAX_ITEMS 7 /* rows on a page, at most */
+#define MD_MAX_VALS 16
 struct md_item
 {
     const char *icon, *label;
-    int nvals; /* 0: an action row (a chevron unless it goes back) */
-    const char *vals[4];
-    const char *help; /* one or two lines ('\n') */
-    bool info = false; /* an action row that only tells something: no chevron */
+    int nvals;                     /* the values a press steps through; 0: an action row */
+    const char *vals[MD_MAX_VALS]; /* vals[nvals], when set: shown only (see above) */
+    const char *help;              /* one or two lines ('\n') */
+    bool info = false;             /* an action row that only tells something: no chevron */
 };
-static const md_item MD_PITEMS[PI_COUNT] = {
-    {"▣", "Stats overlay", 2, {"OFF", "ON"},
-     "Top left: real and total fps, CPU and GPU temperature,\nCPU use, GPU clock, fan and power. Applies at once."},
+static const char *const MD_GEN_NAMES[4] = {"MOTION", "LSFG", "FSR3", "HYBRID"};
+static const md_item MD_IT[IT_COUNT] = {
+    {"★", "Preset", 0, {}, ""}, /* values and help from md_state: the built-in presets and the players' own */
+    {"⚡", "Mode", 5, {"40→120", "60→120", "30→60", "UNLOCKED", "OFF", "OTHER"}, ""}, /* help: MD_MODE_HELP */
+    {"✦", "Generator", G6_FSR3 ? 4 : 2, {"MOTION", "LSFG", "FSR3", "HYBRID"}, ""},  /* help: MD_GEN_HELP */
+    {"◈", "Sharpness", 4, {"OFF", "LOW", "MED", "HIGH"},
+     "FidelityFX RCAS sharpening on real & generated frames.\nSkips HUD elements. Applies at once (SDR + HDR)."},
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
-    {"◷", "Frame rate", 4, {"OFF", "UNLOCKED", "40 LOCK", "FULL"},
-     "UNLOCKED lifts the 30 cap. 40 LOCK needs 120 Hz output\n(a 120 Hz screen). Applies at the next launch."},
-    {"↻", "120 Hz output", 2, {"AUTO", "FORCED"},
-     "FORCED asks for 120 Hz output (a 120 Hz screen), at once\nand at every launch; Frame rate OFF then gets 40 LOCK."},
-    {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
-    {"▤", "FPS counter", 2, {"OFF", "ON"}, "The game’s own FPS / CPU / GPU counter, fixed.\nApplies at the next launch."},
-    {"▦", "GPU memory", 2, {"STOCK", "-1 GIB"},
-     "Base PS5: applied by itself (1 GiB less for the game,\nroom for frame generation). Not used on a PS5 Pro."},
-    {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
-     "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
-    {"⊗", "Close game fix", 2, {"OFF", "ON"},
-     "No hang / CE-108255-1 when closing from the PS menu\nafter loading a save (Eizovoid’s patch). Next launch."},
-    {"⚙", "Your XML patches", 0, {},
-     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
-    {"←", "Back", 0, {}, "Circle goes back too."},
-};
-static const md_item MD_ITEMS[MI_COUNT] = {
-    {"⚡", "Frame generation", 3, {"AUTO", "1×", "OFF"},
-     "AUTO matches the screen: 2 generated frames per real one\nat 120 Hz, 1 at 60 Hz. OFF shows real frames only."},
-#if G6_FSR3
-    {"✦", "Generator", 3, {"MOTION", "LSFG", "FSR3"},
-     "MOTION: game MVs. LSFG: Lossless Scaling.\nFSR3: AMD FidelityFX FSR 3.1 (HDR-native, fast)."},
-#else
-    {"✦", "Generator", 2, {"MOTION", "LSFG"},
-     "MOTION uses the game’s own motion vectors: sharper.\nLSFG: Lossless Scaling’s frame generation."},
-#endif
-    {"◈", "Sharpness (RCAS)", 4, {"OFF", "LOW", "MED", "HIGH"},
-     "FidelityFX RCAS sharpening on real & generated frames.\nSkips HUD elements. Applies at once (SDR + HDR)."},
-    {"▣", "HUD boxes", 2, {"ALWAYS", "DETECT"},
-     "ALWAYS keeps the minimap and HUD boxes from the real\nframe. DETECT does it only while they are seen."},
-    {"☰", "Menus & pauses", 2, {"REAL", "BLEND"},
-     "Menus and pauses have no new motion: REAL repeats the\nreal frame, BLEND generates frames anyway."},
-    {"✂", "Camera cuts", 2, {"REAL", "BLEND"},
-     "On a camera cut REAL shows the real frame instead of\nblending two different shots."},
-    {"◉", "HUD edges", 2, {"SHARP", "BLEND"},
-     "SHARP keeps the HUD rectangles from the real frame;\nBLEND generates them with the rest."},
-    {"☀", "LSFG in HDR", 2, {"OFF", "ON"},
-     "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
+    {"☰", "Tuning", 0, {}, "The HUD, scene changes, the character guard, LSFG’s\nsettings - and saving your own preset."},
+    {"⚙", "Game patches", 0, {}, "The stats overlay, motion blur, skip intro and your own\nXML patches: no PS Patch System needed."},
+    {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
+    {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
+     "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
+    {"◉", "Character guard", 2, {"ON", "OFF"},
+     "The player from the real frame inside their outline:\nno ghosting around them. SDR, MOTION and LSFG."},
     {"≋", "LSFG flow scale", 4, {"AUTO", "50%", "75%", "100%"},
      "LSFG’s optical-flow resolution: lower is faster.\nApplies at the next launch."},
-    {"⚙", "Overlay & patches", 0, {},
-     "The stats overlay, and the game patches (frame rate, 120 Hz,\nmotion blur...): no PS Patch System needed."},
-    {"✕", "Close", 0, {}, "Circle closes the menu too.\nL1 + R1 + touchpad opens it again."},
+    {"☀", "LSFG in HDR", 2, {"OFF", "ON"}, "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
+    {"✚", "Save as preset", 0, {}, ""}, /* help from md_state */
+    {"▤", "Overlay", 4, {"OFF", "STATS", "GAME FPS", "BOTH"},
+     "STATS: real & total fps, temperatures, clocks (at once).\nGAME FPS: the game’s own counter (next launch)."},
+    {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
+    {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
+     "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
+    {"◈", "Your XML patches", 0, {},
+     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
 };
+/* the help of the rows whose values differ most: one a value */
+static const char *const MD_MODE_HELP[6] = {
+    "40 real fps, 2 generated after each: 120 Hz output.\nA 120 Hz screen. The frame rate: at the next launch.",
+    "60 real fps, 1 generated after each: 120 Hz output. A\n120 Hz screen; dips in busy places. Rate: next launch.",
+    "The game’s own 30 fps, 1 generated after each: 60 Hz.\nAny screen. The frame rate: at the next launch.",
+    "No 30 fps cap and no frame generation: real frames\nonly, as fast as the game runs. At the next launch.",
+    "No frame generation: the game’s own 30 fps, real\nframes only. The frame rate: at the next launch.",
+    "Your /data switches make a mix no mode stands for.\nLeft / right picks a mode."};
+static const char *const MD_GEN_HELP[4] = {
+    "The game’s own motion vectors: the sharpest picture.\nThe character guard (Tuning) keeps the player clean.",
+    "Lossless Scaling’s frame generation: the cleanest HUD\nand menus. Its flow scale (Tuning) sets its cost.",
+    "AMD FidelityFX FSR 3.1 frame generation: sharp, and\nnative in HDR.",
+    "FSR3’s picture with LSFG’s HUD and menus on top.\nSDR only: in HDR it runs as FSR3."};
+static const char *const MD_HUD_HELP[4] = {
+    "The minimap and HUD from the real frame while they\nare seen, their rectangles kept sharp.",
+    "The minimap and HUD boxes always from the real frame.\nBest in HDR, where seeing them is harder.",
+    "As DETECT, but the HUD rectangles are generated with\nthe rest instead of taken from the real frame.",
+    "ALWAYS with generated HUD rectangles (set in /data).\nLeft / right picks one of the three."};
 
-/* page 2, the players' own XML patches: rows built at run time from the list the payload writes at launch (menu.inc
+/* what the pages are built from */
+struct md_state
+{
+    int v[IT_COUNT]; /* the values; v[IT_PRESET] indexes preset_names */
+    bool hdr;
+    int npresets;                          /* the presets a press steps through */
+    const char *preset_names[MD_MAX_VALS]; /* [npresets]: the shown-only name (CUSTOM / STOCK) */
+    const char *preset_help, *save_help;
+};
+/* pages 0-2: the rows that apply now (md_build_pages), with the item each one is */
+static md_item g_md_rows[3][MD_MAX_ITEMS];
+static int g_md_rowid[3][MD_MAX_ITEMS];
+static volatile int g_md_rcount[3] = {};
+/* page 3, the players' own XML patches: rows built at run time from the list the payload writes at launch (menu.inc
  * mx_build_rows; menu_preview.cpp fills samples). Every vals[] slot always points at a string. */
 static md_item g_md_xitems[MD_MAX_ITEMS];
 static volatile int g_md_xcount = 0;
 
+static void md_page_set(int page, const int *ids, int n, const md_state &s)
+{
+    for (int i = 0; i < n && i < MD_MAX_ITEMS; i++)
+    {
+        const int id = ids[i];
+        md_item it = MD_IT[id];
+        const int v = s.v[id];
+        if (id == IT_PRESET)
+        {
+            it.nvals = s.npresets;
+            for (int j = 0; j < MD_MAX_VALS; j++)
+                it.vals[j] = j <= s.npresets && s.preset_names[j] ? s.preset_names[j] : "";
+            it.help = s.preset_help ? s.preset_help : "";
+        }
+        else if (id == IT_MODE)
+            it.help = MD_MODE_HELP[v >= 0 && v <= MODE_OTHER ? v : 0];
+        else if (id == IT_GEN)
+            it.help = MD_GEN_HELP[v >= 0 && v <= GEN_HYBRID ? v : 0];
+        else if (id == IT_HUD)
+            it.help = MD_HUD_HELP[v >= 0 && v <= HUD_OTHER ? v : 0];
+        else if (id == IT_SAVE)
+            it.help = s.save_help ? s.save_help : "";
+        g_md_rows[page][i] = it;
+        g_md_rowid[page][i] = id;
+    }
+    g_md_rcount[page] = n < MD_MAX_ITEMS ? n : MD_MAX_ITEMS;
+}
+/* the three pages from the values: rows that do not apply now are left out (the character guard runs with MOTION and
+ * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only) */
+static void md_build_pages(const md_state &s)
+{
+    static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_PATCHES};
+    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_XML};
+    const int gen = s.v[IT_GEN];
+    int tuning[MD_MAX_ITEMS], n = 0;
+    tuning[n++] = IT_HUD;
+    tuning[n++] = IT_SCENE;
+    if ((gen == GEN_MOTION || gen == GEN_LSFG) && !s.hdr)
+        tuning[n++] = IT_GUARD;
+    if (gen == GEN_LSFG || gen == GEN_HYBRID)
+        tuning[n++] = IT_FLOW;
+    if (gen == GEN_LSFG && s.hdr)
+        tuning[n++] = IT_LSFGHDR;
+    tuning[n++] = IT_SAVE;
+    md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
+    md_page_set(1, tuning, n, s);
+    md_page_set(2, PATCHES, (int)(sizeof(PATCHES) / sizeof(PATCHES[0])), s);
+}
+/* the row an item is on (-1: not on that page now) */
+static inline int md_row_of(int page, int id)
+{
+    for (int i = 0; page >= 0 && page < 3 && i < g_md_rcount[page]; i++)
+        if (g_md_rowid[page][i] == id)
+            return i;
+    return -1;
+}
+
 /* what one picture of the menu shows */
 struct md_view
 {
-    int page; /* 0 the main page, 1 game patches, 2 your XML patches */
+    int page; /* 0 the main page, 1 tuning, 2 game patches, 3 your XML patches */
     int sel;
-    int vals[MD_MAX_ITEMS]; /* the page's values */
+    int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
-    if (page == 2)
+    if (page == 3)
     {
         *count = g_md_xcount;
         return g_md_xitems;
     }
-    *count = page ? (int)PI_COUNT : (int)MI_COUNT;
-    return page ? MD_PITEMS : MD_ITEMS;
+    const int p = page >= 0 && page < 3 ? page : 0;
+    *count = g_md_rcount[p];
+    return g_md_rows[p];
 }
 
 /* ---- small maths without libm ---- */
@@ -464,7 +573,11 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 2 ? "YOUR XML PATCHES" : v.page ? "OVERLAY & PATCHES" : "PS5-MVFG  ·  " MD_VERSION, MD_MAG, 7.f);
+            v.page == 3   ? "YOUR XML PATCHES"
+            : v.page == 2 ? "GAME PATCHES"
+            : v.page == 1 ? "TUNING"
+                          : "PS5-MVFG  ·  " MD_VERSION,
+            MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
     md_text(cv, MF_SPARK, (float)sx, (float)sy, "✦", md_rgb{255, 120, 230}, 0.f);
@@ -490,12 +603,12 @@ static void md_render(uint16_t *cv, const md_view &v)
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
 
-    /* the rows (eleven fit at 82 px a row, ten at 90, nine at the mock-up's 98) */
+    /* the rows (seven fit at 90 px a row, six at the mock-up's 98) */
     int count = 0;
     const md_item *items = md_page_items(v.page, &count);
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
-    const float row_h = count > 10 ? 82.f : count > 9 ? 90.f : (float)MD_ROW_H;
+    const float row_h = count > 6 ? 90.f : (float)MD_ROW_H;
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
@@ -525,10 +638,11 @@ static void md_render(uint16_t *cv, const md_view &v)
             continue;
         }
         int vi = v.vals[i];
-        if (vi < 0 || vi >= it.nvals)
+        const bool shown_only = vi == it.nvals && vi < MD_MAX_VALS && it.vals[vi] && it.vals[vi][0];
+        if (vi < 0 || (vi >= it.nvals && !shown_only))
             vi = 0;
         const char *s = it.vals[vi] ? it.vals[vi] : "";
-        const bool on = strcmp(s, "OFF") != 0 && strcmp(s, "UNAVAILABLE") != 0;
+        const bool on = !shown_only && strcmp(s, "OFF") != 0 && strcmp(s, "UNAVAILABLE") != 0;
         const md_rgb col = on ? MD_CYAN : md_rgb{138, 144, 168};
         const float tw = md_text_w(MF_PILL, s, 2.f);
         float pw = (float)(int)(tw + 70.f + (sel ? 36.f : 0.f));
@@ -549,10 +663,10 @@ static void md_render(uint16_t *cv, const md_view &v)
         md_text(cv, MF_PILL, tx, rc - 19, s, on ? md_rgb{235, 252, 255} : col, 2.f);
     }
 
-    /* help (up to two lines), footer: credit with the X logo, the shortcut */
+    /* help (up to two lines), footer: credit with the X logo, what Circle does */
     {
         const char *h = (v.sel >= 0 && v.sel < count && items[v.sel].help) ? items[v.sel].help : "";
-        float y = MD_Y0 + (float)count * row_h + (count > 9 ? 20.f : 26.f);
+        float y = MD_Y0 + (float)count * row_h + 26.f;
         for (int line = 0; line < 2 && *h; line++, y += 36.f)
         {
             md_text(cv, MF_HELP, L, y, h, md_rgb{154, 163, 192}, 0.f);
@@ -568,7 +682,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_FOOT, L, yf, "MENU BY", FOOT, 4.f);
     md_image(cv, g_mf_xlogo, (int)(xl + 0.5f), (int)yf + 3, md_rgb{200, 206, 225}, 1.f);
     md_text(cv, MF_FOOT, xl + MF_XLOGO_BOX + 14, yf, "@SWORD_PDF", md_rgb{190, 196, 220}, 3.f);
-    const char *hint = "L1 + R1 + TOUCHPAD";
+    const char *hint = v.page ? "○  BACK" : "○  CLOSE";
     const float hw_ = md_text_w(MF_FOOT, hint, 2.f) + 36.f;
     md_capsule(cv, MD_W - L - hw_ / 2.f + 6.f, yf + 14.f, hw_ / 2.f, 22.f, 22.f, FOOT, 0.f, 1.f, 0.f, 0.8f, 0.8f);
     md_text(cv, MF_FOOT, MD_W - L - hw_ + 24.f, yf, hint, md_rgb{160, 168, 196}, 2.f);
