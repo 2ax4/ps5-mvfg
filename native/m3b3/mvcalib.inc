@@ -2,23 +2,29 @@
  * AI-assisted). Included by mvview.inc (G6_MVVIEW=1).
  *
  * `mkdir /data/ps5-mv-calib` -> CAL_N consecutive frames, each with:
- *   - the game's motion vectors + depth at FULL resolution (2560x1440, exact: half2 bits + float bits = 8 B/texel),
- *     copied by one dispatch in that frame's inline chain (mvcalib.comp) into its own slot;
+ *   - the game's motion vectors + depth at the render size (the motion texture's descriptor, at most 2560x1440;
+ *     exact: half2 bits + float bits = 8 B/texel), copied by one dispatch in that frame's inline chain (mvcalib.comp)
+ *     into its own slot;
  *   - the final 4K frame the present thread shows for it (the frame ring image, 64KB_R_X tiled RGBA8), memcpy'd;
  *   - the input floats of the frames around it (the flip ring: each flip's apply-hook count + its 0xb0 inputs).
  * The chain recorded for frame k runs at frame k+1's flip, so its snapshot is (expected to be) frame k+1's vectors -
  * the offline tool (native/tools/fetch_calib.py) tests both pairings. A sequence with a gap or a chain that did not
- * run starts over (up to CAL_TRIES). Then the writer thread saves ~315 MB to /data and the buffers are kept (one
- * allocation per session, on the first arm; their CPU cache lines cleaned before the GPU's first write). */
+ * run starts over (up to CAL_TRIES). Then the writer thread saves the set to /data/ps5-framegen-logs and the buffers
+ * are kept (allocated on the first arm that finds room - a failed try frees what it got, the next arm tries again;
+ * their CPU cache lines cleaned before the GPU's first write).
+ *
+ * 2026-12-03: the slots were sized for 1344x756 (the Pro tester's PSSR at 35 %) while mvcalib.comp wrote 2560-wide
+ * rows - past the buffer's end - and the dispatch covered 1344x752 only. Now each slot holds a whole 2560x1440 and
+ * each frame's own size (and whether its frame is 10-bit) goes in the index for fetch_calib.py. Up to 3 frames, not 5
+ * (~63 MB each with 4K frames); where only 2 fit (a base PS5 with MOTION + FSR3 built), 2: their one pair still tests
+ * both pairings (slot 0's vectors as frame 1's, slot 1's as its own). */
 
-#define CAL_N 5
+#define CAL_N 3   /* slots, at most */
+#define CAL_MIN 2 /* fewer fit: as many as did, down to this */
 #define CAL_TRIES 12
-/* the game's render size: 1344x756 with PSSR at 35 % (== mvfg.inc's FG_RW / FG_RH; was 2560x1440). Also what the frame
- * capture's staging costs: 4 motion buffers of this size sit beside its 4 frames - at 2560x1440 they took 118 MiB and
- * with PSSR live the staging did not fit ("capture NOT armed"). */
-#define CAL_W 1344u
-#define CAL_H 756u
-#define CAL_MV_BYTES ((size_t)CAL_W * CAL_H * 8u)
+#define CAL_MAX_W 2560u
+#define CAL_MAX_H 1440u
+#define CAL_MV_BYTES ((size_t)CAL_MAX_W * CAL_MAX_H * 8u)
 #define CAL_FLIPS 16
 
 enum
@@ -40,9 +46,18 @@ static void *g_cal_mv[CAL_N] = {};
 static void *g_cal_frame[CAL_N] = {};
 static volatile uint32_t g_cal_count = 0;
 static uint64_t g_cal_seq[CAL_N], g_cal_frame_seq[CAL_N];
+static uint32_t g_cal_w[CAL_N], g_cal_h[CAL_N]; /* each slot's render size (its motion texture's descriptor) */
+static bool g_cal_hdr[CAL_N];                   /* its frame's buffers are 10-bit (2:10:10:10 PQ words) */
+static VkBuffer g_cal_buf[CAL_N][2] = {};
+static VmaAllocation g_cal_mem[CAL_N][2] = {};
 static uint32_t g_cal_words[CAL_N][2][8];
 static volatile bool g_cal_have[CAL_N], g_cal_ran[CAL_N];
+static uint32_t g_cal_n = CAL_N; /* the slots cal_alloc found room for */
 static uint64_t g_cal_attempts = 0;
+/* 2026-12-03, the replay capture (/data/ps5-fg-replay, native/tools/replay): each slot's frame is the one its vectors
+ * belong to (seq + 1, the H1 pairing measured on 2026-12-03), so slots 0 and 1 are a complete A/B pair - motion and
+ * depth of both and both final frames - for running the FSR3 shaders on the PC. 0 = the calibration's own alignment. */
+static uint32_t g_cal_shift = 0;
 #define UIMO_N 3                                 /* uimocap.inc (its sets come from this pool) */
 static VkDescriptorSet g_uimo_sets[UIMO_N] = {};
 
@@ -95,7 +110,7 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pci.setLayoutCount = 1;
     pci.pSetLayouts = &g_cal_layout;
-    const VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 4}; /* mode: 0 calibration, 1 UI motion */
+    const VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 12}; /* mode (0 calibration, 1 UI motion), w, h */
     pci.pushConstantRangeCount = 1;
     pci.pPushConstantRanges = &pcr;
     if (r == VK_SUCCESS)
@@ -139,6 +154,76 @@ static void cal_init(VkDevice device, VmaAllocator allocator)
          CAL_N);
 }
 
+/* everything cal_alloc got, back (a try that did not find room for all of it keeps nothing) */
+static void cal_free(void)
+{
+    for (int i = 0; i < CAL_N; i++)
+        for (int kind = 0; kind < 2; kind++)
+            if (g_cal_buf[i][kind] != VK_NULL_HANDLE)
+            {
+                vmaDestroyBuffer(g_cal_allocator, g_cal_buf[i][kind], g_cal_mem[i][kind]);
+                g_cal_buf[i][kind] = VK_NULL_HANDLE;
+                g_cal_mem[i][kind] = VK_NULL_HANDLE;
+            }
+    for (int i = 0; i < CAL_N; i++)
+        g_cal_mv[i] = g_cal_frame[i] = nullptr;
+}
+
+/* the frame capture's own staging (loop_label_inline.inc, /data/ps5-fg-capture): real j-1, the block's generated
+ * frames, real j - 3 images at 30 -> 60 (one generated), 4 with two. 2026-12-03: it used the calibration's frame
+ * slots [0..3]; with those cut to 3 (2 where only 2 fit) slot 3 was past the array. Its own buffers now, frames only
+ * (no motion slots): 3 x 33 MB, a 4th if there is room. Allocated on the first arm that finds room for 3. */
+#define CAP_IMGS 4
+static void *g_cap_img[CAP_IMGS] = {};
+static VkBuffer g_cap_buf[CAP_IMGS] = {};
+static VmaAllocation g_cap_mem[CAP_IMGS] = {};
+static int g_cap_n = 0; /* images allocated (0 = none yet) */
+static bool cap_alloc(void)
+{
+    if (g_cap_n >= 3)
+        return true;
+    if (g_cal_allocator == VK_NULL_HANDLE)
+        return false;
+    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
+    int n = 0;
+    for (; n < CAP_IMGS; n++)
+    {
+        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = (VkDeviceSize)g_buf_bytes;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        VmaAllocationCreateInfo aci = {};
+        aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+        aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VmaAllocationInfo info = {};
+        const VkResult r = vmaCreateBuffer(g_cal_allocator, &bci, &aci, &g_cap_buf[n], &g_cap_mem[n], &info);
+        if (r != VK_SUCCESS || !info.pMappedData)
+        {
+            if (r == VK_SUCCESS)
+                vmaDestroyBuffer(g_cal_allocator, g_cap_buf[n], g_cap_mem[n]);
+            g_cap_buf[n] = VK_NULL_HANDLE;
+            g_cap_mem[n] = VK_NULL_HANDLE;
+            break;
+        }
+        g_cap_img[n] = info.pMappedData;
+    }
+    if (n < 3)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            vmaDestroyBuffer(g_cal_allocator, g_cap_buf[i], g_cap_mem[i]);
+            g_cap_buf[i] = VK_NULL_HANDLE;
+            g_cap_mem[i] = VK_NULL_HANDLE;
+            g_cap_img[i] = nullptr;
+        }
+        flog(L, "live: capture staging: room for %d images, 3 needed - freed (sharpening OFF before launch frees ~96 MiB)\n", n);
+        return false;
+    }
+    g_cap_n = n;
+    flog(L, "live: capture staging: %d images of %llu bytes (%s)\n", n, (unsigned long long)g_buf_bytes,
+         n >= 4 ? "one or two generated frames" : "one generated frame: 30 -> 60 sets only");
+    return true;
+}
+
 /* the buffers: CAL_N motion/depth slots (GPU-written) + CAL_N final-frame slots (CPU-written), from the pool */
 static bool cal_alloc(void)
 {
@@ -146,8 +231,9 @@ static bool cal_alloc(void)
         return false;
     const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     g_cal_alloc_tried = true;
+    g_cal_n = CAL_N;
     const uint64_t t0 = tsc();
-    for (int i = 0; i < CAL_N; i++)
+    for (int i = 0; i < (int)g_cal_n; i++)
     {
         for (int kind = 0; kind < 2; kind++)
         {
@@ -161,10 +247,33 @@ static bool cal_alloc(void)
             VmaAllocation alloc = VK_NULL_HANDLE;
             VmaAllocationInfo info = {};
             const VkResult r = vmaCreateBuffer(g_cal_allocator, &bci, &aci, &buffer, &alloc, &info);
+            if (r == VK_SUCCESS)
+            {
+                g_cal_buf[i][kind] = buffer;
+                g_cal_mem[i][kind] = alloc;
+            }
             if (r != VK_SUCCESS || !info.pMappedData)
             {
-                flog(L, "mvcalib: buffer %d/%d (%llu bytes) -> %d: calibration unavailable this session\n", i, kind,
-                     (unsigned long long)bci.size, (int)r);
+                if (i >= CAL_MIN)
+                {
+                    /* the slots before this one are whole: keep them (two frames test both pairings) */
+                    for (int k = 0; k < 2; k++)
+                        if (g_cal_buf[i][k] != VK_NULL_HANDLE)
+                        {
+                            vmaDestroyBuffer(g_cal_allocator, g_cal_buf[i][k], g_cal_mem[i][k]);
+                            g_cal_buf[i][k] = VK_NULL_HANDLE;
+                            g_cal_mem[i][k] = VK_NULL_HANDLE;
+                        }
+                    g_cal_mv[i] = g_cal_frame[i] = nullptr;
+                    g_cal_n = (uint32_t)i;
+                    flog(L, "mvcalib: buffer %d/%d (%llu bytes) -> %d: room for %d frames, not %d - capturing %d\n", i,
+                         kind, (unsigned long long)bci.size, (int)r, i, CAL_N, i);
+                    break;
+                }
+                flog(L, "mvcalib: buffer %d/%d (%llu bytes) -> %d: no room - all freed, mkdir again to retry (sharpening "
+                        "OFF before launch frees ~96 MiB)\n",
+                     i, kind, (unsigned long long)bci.size, (int)r);
+                cal_free();
                 return false;
             }
             if (kind == 0)
@@ -205,7 +314,7 @@ static bool cal_alloc(void)
                 g_cal_frame[i] = info.pMappedData;
         }
     }
-    flog(L, "mvcalib: %d x (%zu + %llu) bytes allocated in %llu ms\n", CAL_N, CAL_MV_BYTES,
+    flog(L, "mvcalib: %u x (%zu + %llu) bytes allocated in %llu ms\n", g_cal_n, CAL_MV_BYTES,
          (unsigned long long)g_buf_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     return true;
 }
@@ -224,11 +333,12 @@ static void cal_reset_sequence(void)
 /* with the live switches (the worker thread) */
 static void cal_poll(void)
 {
-    const bool want = sw_on("/data/ps5-mv-calib");
+    const bool want_cal = sw_on("/data/ps5-mv-calib"), want_rep = sw_on("/data/ps5-fg-replay");
+    const bool want = want_cal || want_rep;
     if (want && !g_cal_flag_seen && g_mv_ready && g_cal_pipeline &&
         __atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE) == CAL_OFF)
     {
-        if (!g_cal_alloc_tried)
+        if (!g_cal_alloc_ok)
             g_cal_alloc_ok = cal_alloc();
         if (g_cal_alloc_ok)
         {
@@ -236,9 +346,11 @@ static void cal_poll(void)
             if (fd >= 0)
                 close(fd);
             g_cal_attempts = 0;
+            g_cal_shift = want_rep ? 1u : 0u;
             cal_reset_sequence();
             __atomic_store_n(&g_cal_state, CAL_ARMED, __ATOMIC_RELEASE);
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: armed (%d consecutive frames)\n", CAL_N);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: armed (%u consecutive frames%s)\n", g_cal_n,
+                 g_cal_shift ? ", replay: each slot's frame = seq + 1" : "");
         }
     }
     g_cal_flag_seen = want;
@@ -248,7 +360,7 @@ static void cal_poll(void)
 static void cal_record(VkCommandBuffer cmd, uint64_t seq)
 {
     uint32_t c = __atomic_load_n(&g_cal_count, __ATOMIC_ACQUIRE);
-    if (c >= CAL_N)
+    if (c >= g_cal_n)
         return;
     if (c > 0 && seq != g_cal_seq[c - 1] + 1)
     {
@@ -261,27 +373,41 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
     uint64_t in[22];
     if (!mv_snapshot(words, in))
         return;
+    uint32_t w = 0, h = 0;
+    mv_desc_size(words[0][1], words[0][2], &w, &h);
+    if (w > CAL_MAX_W || h > CAL_MAX_H || w < 64u || h < 64u)
+    {
+        static uint32_t said_w = 0, said_h = 0;
+        if (w != said_w || h != said_h)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: motion texture %ux%u is outside 64x64 .. %ux%u - not "
+                 "captured\n", w, h, CAL_MAX_W, CAL_MAX_H);
+        said_w = w;
+        said_h = h;
+        return;
+    }
     ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_playout, 0, 1, &g_cal_sets[c], 0, nullptr);
-    const uint32_t mode = 0u;
-    vkCmdPushConstants(cmd, g_cal_playout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &mode);
-    vkCmdDispatch(cmd, CAL_W / 8u, CAL_H / 8u, 1);
+    const uint32_t pcv[3] = {0u, w, h}; /* mode 0, the size */
+    vkCmdPushConstants(cmd, g_cal_playout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pcv), pcv);
+    vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
     g_cal_seq[c] = seq;
+    g_cal_w[c] = w;
+    g_cal_h[c] = h;
     memcpy(g_cal_words[c][0], words[0], sizeof(words[0]));
     memcpy(g_cal_words[c][1], words[1], sizeof(words[1]));
     g_cal_have[c] = false;
     g_cal_ran[c] = false;
     __atomic_store_n(&g_cal_count, c + 1, __ATOMIC_RELEASE);
-    if (c + 1 == CAL_N)
+    if (c + 1 == g_cal_n)
         __atomic_store_n(&g_cal_state, CAL_RECORDED, __ATOMIC_RELEASE);
 }
 
 /* the present thread, BEFORE frame seq goes on screen (item 48: copied after it, the last frame of the set matched
  * nothing - the worker may refill a ring image as soon as its frame has been presented): its final frame into its
  * slot; after the last, judge the set */
-static void cal_after_present(uint64_t seq, bool ran, const void *frame)
+static void cal_after_present(uint64_t seq, bool ran, const void *frame, bool hdr)
 {
     const int st = __atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE);
     if (st != CAL_ARMED && st != CAL_RECORDED)
@@ -289,7 +415,7 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
     const uint32_t c = __atomic_load_n(&g_cal_count, __ATOMIC_ACQUIRE);
     for (uint32_t i = 0; i < c; i++)
     {
-        if (g_cal_seq[i] != seq)
+        if (g_cal_seq[i] + g_cal_shift != seq)
             continue;
         if (frame)
             memcpy(g_cal_frame[i], frame, (size_t)g_buf_bytes);
@@ -302,23 +428,24 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
                 memset(&g_cal_fl[i][k], 0, sizeof(g_cal_fl[i][k]));
         }
         g_cal_frame_seq[i] = seq;
+        g_cal_hdr[i] = hdr;
         g_cal_ran[i] = ran;
         g_cal_have[i] = frame != nullptr;
     }
-    if (st != CAL_RECORDED || c != CAL_N || seq < g_cal_seq[CAL_N - 1])
+    if (st != CAL_RECORDED || c != g_cal_n || seq < g_cal_seq[g_cal_n - 1] + g_cal_shift)
         return;
     bool ok = true;
-    for (uint32_t i = 0; i < CAL_N; i++)
-        ok = ok && g_cal_have[i] && g_cal_ran[i] && g_cal_frame_seq[i] == g_cal_seq[i] &&
+    for (uint32_t i = 0; i < g_cal_n; i++)
+        ok = ok && g_cal_have[i] && g_cal_ran[i] && g_cal_frame_seq[i] == g_cal_seq[i] + g_cal_shift &&
              (i == 0 || g_cal_seq[i] == g_cal_seq[i - 1] + 1);
     /* item 48: a slot whose chain ran can still come back ALL ZERO (seen on the first slot after a lost attempt);
      * look at 4096 words of each before accepting the set */
     uint32_t empty_mask = 0;
-    for (uint32_t i = 0; ok && i < CAL_N; i++)
+    for (uint32_t i = 0; ok && i < g_cal_n; i++)
     {
         ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES);
         const uint32_t *w = (const uint32_t *)g_cal_mv[i];
-        const size_t n = CAL_MV_BYTES / 4;
+        const size_t n = (size_t)g_cal_w[i] * g_cal_h[i] * 2u; /* the words this frame's size filled */
         uint32_t nz = 0;
         for (size_t k = 0; k < 4096; k++)
             nz += w[(k * 2654435761ull) % n] != 0;
@@ -334,14 +461,14 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame)
     if (ok)
     {
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: frames %llu..%llu complete (try %llu) - saving\n",
-             (unsigned long long)g_cal_seq[0], (unsigned long long)g_cal_seq[CAL_N - 1],
+             (unsigned long long)g_cal_seq[0], (unsigned long long)g_cal_seq[g_cal_n - 1],
              (unsigned long long)g_cal_attempts);
         __atomic_store_n(&g_cal_state, CAL_SAVING, __ATOMIC_RELEASE);
         return;
     }
     char why[160];
     int n = 0;
-    for (uint32_t i = 0; i < CAL_N && n < (int)sizeof(why) - 24; i++)
+    for (uint32_t i = 0; i < g_cal_n && n < (int)sizeof(why) - 24; i++)
         n += snprintf(why + n, sizeof(why) - (size_t)n, " %llu:h%dr%d", (unsigned long long)g_cal_seq[i],
                       (int)g_cal_have[i], (int)g_cal_ran[i]);
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: try %llu incomplete (%s) - %s\n", (unsigned long long)g_cal_attempts, why,
@@ -368,21 +495,22 @@ static void cal_write_file(const char *path, const void *data, size_t bytes)
     close(fd);
 }
 
-/* the writer thread: the whole set to /data (~315 MB), then off */
+/* the writer thread: the whole set to /data/ps5-framegen-logs, then off */
 static void cal_save(void)
 {
     const uint64_t t0 = tsc();
-    for (int i = 0; i < CAL_N; i++)
+    for (int i = 0; i < (int)g_cal_n; i++)
     {
         ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES); /* the GPU wrote it; its lines were clean */
         char path[96];
         snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-cal-mv-%d-%llu.bin", i, (unsigned long long)g_cal_seq[i]);
-        cal_write_file(path, g_cal_mv[i], CAL_MV_BYTES);
+        cal_write_file(path, g_cal_mv[i], (size_t)g_cal_w[i] * g_cal_h[i] * 8u);
         snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-cal-frame-%d-%llu.raw", i, (unsigned long long)g_cal_seq[i]);
         cal_write_file(path, g_cal_frame[i], (size_t)g_buf_bytes);
         char line[1600];
-        int n = snprintf(line, sizeof(line), "%d seq %llu ran %d | motion", i, (unsigned long long)g_cal_seq[i],
-                         (int)g_cal_ran[i]);
+        int n = snprintf(line, sizeof(line), "%d seq %llu ran %d size %ux%u hdr %d frame %llu | motion", i,
+                         (unsigned long long)g_cal_seq[i], (int)g_cal_ran[i], g_cal_w[i], g_cal_h[i], (int)g_cal_hdr[i],
+                         (unsigned long long)g_cal_frame_seq[i]);
         for (int k = 0; k < 8; k++)
             n += snprintf(line + n, sizeof(line) - (size_t)n, " %08x", g_cal_words[i][0][k]);
         n += snprintf(line + n, sizeof(line) - (size_t)n, " | depth");
@@ -398,7 +526,7 @@ static void cal_save(void)
         }
         flog("/data/ps5-framegen-logs/ps5-cal-index.txt", "%s\n", line);
     }
-    flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: saved %d frames in %llu ms\n", CAL_N,
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvcalib: saved %u frames in %llu ms\n", g_cal_n,
          (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     __atomic_store_n(&g_cal_state, CAL_OFF, __ATOMIC_RELEASE);
 }

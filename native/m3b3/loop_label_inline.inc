@@ -85,7 +85,7 @@ static uint32_t g_driver_flags = 0;
  * that stay come from the inline chain disturbing the game, artifacts that go are LSFG's interpolation */
 static volatile bool g_hide_gens = false;
 /* the frame capture: when /data/ps5-fg-capture appears, the present thread writes everything it shows for the next
- * CAPTURE_FRAMES frames (gen 1/3, gen 2/3, real - as tiled 64KB_R_X RGBA8, the display layout) to
+ * CAPTURE_FRAMES frames (gen 1/3, gen 2/3, real - or gen 1/2, real at 30 -> 60 - as tiled 64KB_R_X, the display layout) to
  * /data/ps5-cap-NN-<seq>-<kind>.raw, with /data/ps5-framegen-logs/ps5-cap-index.txt; native/tools/detile_frames.py turns them
  * into PNGs. Once per appearance of the flag (remove it and make it again for another capture). */
 #define CAPTURE_FRAMES 3
@@ -95,7 +95,8 @@ static volatile bool g_hide_gens = false;
  * (mvcalib.inc: allocated once, on the first capture) as they are shown, and written only when the set is complete.
  * CAPTURE_TRIES: blocks to wait for a block with two generated frames after a real one before giving up. */
 #define CAPTURE_TRIES 200
-static int g_cap_have = 0;        /* images of the set so far: 1 = real j-1, 2/3 = + gen 1/2, 4 = complete */
+static int g_cap_have = 0;        /* images of the set so far: 1 = real j-1, 2/3 = + gen 1/2, CAP_COMPLETE = all */
+#define CAP_COMPLETE 100          /* real j-1, the block's generated frames (1 or 2) and real j are staged */
 static uint64_t g_cap_seq0 = 0;   /* j-1 */
 static uint64_t g_cap_set_seq = 0; /* the complete set handed to the writer thread: j, its gens and target */
 static uint32_t g_cap_set_gens = 0, g_cap_set_target = 0;
@@ -747,11 +748,10 @@ static void poll_live_switches(void)
             int fd = open("/data/ps5-framegen-logs/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
-            if (!g_cal_alloc_tried)
-                g_cal_alloc_ok = cal_alloc(); /* the staging buffers */
+            const bool staged = cap_alloc(); /* its own staging buffers (mvcalib.inc) */
             g_cap_have = 0;
-            __atomic_store_n(&g_capture_left, g_cal_alloc_ok ? CAPTURE_TRIES : 0, __ATOMIC_RELEASE);
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", g_cal_alloc_ok ? "live: capture armed (one set of 4 images, staged)\n"
+            __atomic_store_n(&g_capture_left, staged ? CAPTURE_TRIES : 0, __ATOMIC_RELEASE);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", staged ? "live: capture armed (one set: real, generated, real; staged)\n"
                                                                   : "live: capture NOT armed (no staging buffers)\n");
             g_capture_flag_seen = cap;
         }
@@ -1175,9 +1175,9 @@ static void present_now(const present_job &j)
         else
             g_last_rc = -1;
         /* after show(): its copy flushed the output's CPU cache lines, so these bytes are fresh */
-        if (capture && j.gens == 2 && g_cap_have == 1 + (int)g && j.seq == g_cap_seq0 + 1)
+        if (capture && (int)j.gens + 2 <= g_cap_n && g_cap_have == 1 + (int)g && j.seq == g_cap_seq0 + 1)
         {
-            memcpy(g_cal_frame[1 + g], out, (size_t)g_buf_bytes);
+            memcpy(g_cap_img[1 + g], out, (size_t)g_buf_bytes);
             g_cap_have = 2 + (int)g;
         }
     }
@@ -1193,17 +1193,18 @@ static void present_now(const present_job &j)
         (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         if (capture)
         {
-            if (g_cap_have == 3 && j.seq == g_cap_seq0 + 1)
+            if (j.gens >= 1 && (int)j.gens + 2 <= g_cap_n && g_cap_have == 1 + (int)j.gens && j.seq == g_cap_seq0 + 1)
             {
-                memcpy(g_cal_frame[3], j.real, (size_t)g_buf_bytes);
-                g_cap_have = 4;
+                memcpy(g_cap_img[1 + j.gens], j.real, (size_t)g_buf_bytes);
+                g_cap_have = CAP_COMPLETE;
             }
-            /* this real frame may be the j-1 of the next block - only out of a block that had its two generated
+            /* this real frame may be the j-1 of the next block - only out of a block that had all its generated
              * frames itself: the block after a real-only one shows its real frame three times (seen in two captured
-             * sets: both generated frames equal to real j), which says nothing about the picture in normal running */
-            else if (j.gens == 2 && shown == 2)
+             * sets: both generated frames equal to real j), which says nothing about the picture in normal running.
+             * 2026-12-03: one generated frame (30 -> 60) as well as two */
+            else if (j.gens >= 1 && shown == j.gens && (int)j.gens + 2 <= g_cap_n)
             {
-                memcpy(g_cal_frame[0], j.real, (size_t)g_buf_bytes);
+                memcpy(g_cap_img[0], j.real, (size_t)g_buf_bytes);
                 g_cap_seq0 = j.seq;
                 g_cap_have = 1;
             }
@@ -1229,9 +1230,9 @@ static void present_now(const present_job &j)
     g_present_last_ns = TSC_NS(t0, tsc());
     g_copyout_ns += g_present_last_ns;
     g_present_jobs++;
-    if (capture && g_cap_have == 4)
+    if (capture && g_cap_have == CAP_COMPLETE)
     {
-        /* the set is complete: the slow part - 134 MB to /data - goes to mvview's writer thread, so that presentation
+        /* the set is complete: the slow part - 100 / 134 MB to /data - goes to mvview's writer thread, so that presentation
          * goes on (without it: written right here, as before) */
         g_cap_have = 0;
         g_cap_set_seq = j.seq;
@@ -1246,7 +1247,7 @@ static void present_now(const present_job &j)
     else if (capture && __atomic_sub_fetch(&g_capture_left, 1, __ATOMIC_ACQ_REL) == 0)
     {
         g_cap_have = 0;
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture gave up (no block with two generated frames in %d)\n", CAPTURE_TRIES);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture gave up (no complete real / generated / real set in %d blocks)\n", CAPTURE_TRIES);
     }
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
 }
@@ -1255,10 +1256,15 @@ static void present_now(const present_job &j)
 static void cap_write_set(void)
 {
     const uint64_t t0 = tsc();
-    capture_image(g_cal_frame[0], g_cap_seq0, "real", 0, g_cap_set_target);
-    capture_image(g_cal_frame[1], g_cap_set_seq, "gen1of3", g_cap_set_gens, g_cap_set_target);
-    capture_image(g_cal_frame[2], g_cap_set_seq, "gen2of3", g_cap_set_gens, g_cap_set_target);
-    capture_image(g_cal_frame[3], g_cap_set_seq, "real", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cap_img[0], g_cap_seq0, "real", 0, g_cap_set_target);
+    if (g_cap_set_gens >= 2)
+    {
+        capture_image(g_cap_img[1], g_cap_set_seq, "gen1of3", g_cap_set_gens, g_cap_set_target);
+        capture_image(g_cap_img[2], g_cap_set_seq, "gen2of3", g_cap_set_gens, g_cap_set_target);
+    }
+    else
+        capture_image(g_cap_img[1], g_cap_set_seq, "gen1of2", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cap_img[1 + g_cap_set_gens], g_cap_set_seq, "real", g_cap_set_gens, g_cap_set_target);
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: capture done (%llu images, written in %llu ms off the present thread)\n",
          (unsigned long long)g_capture_index, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
 }
@@ -1353,7 +1359,11 @@ static void present_frame_job(const frame_job &j)
     __atomic_store_n(&g_present_started, j.seq, __ATOMIC_RELEASE);
 #if G6_MVVIEW
     /* the calibration copies this frame's ring image BEFORE it is presented: once it is, the worker may refill it */
-    cal_after_present(j.seq, chain_ran, j.frame);
+#if G6_MVFG
+    cal_after_present(j.seq, chain_ran, j.frame, g_fg_hdr); /* 10-bit frames: fetch_calib.py unpacks 2:10:10:10 */
+#else
+    cal_after_present(j.seq, chain_ran, j.frame, false);
+#endif
     uimo_after_present(j.seq, chain_ran); /* the UI-motion capture: did its blocks' chains run */
     /* a UI-layer capture that ran in this frame's chain: its real frames are captured by this present and the next */
     mvview_before_present(j.seq, chain_ran);

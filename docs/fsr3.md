@@ -208,3 +208,78 @@ A temporary read-only latency probe (instrumenting `menu_pad_hook`, `flip_hook`,
 | **GPU bubbles / early wakes** | — | **`4 / 1,217` (`0.33%`)** / `3` | Self-tuned `margin = 3.4 ms` |
 
 - **Usage:** Toggle live in the in-game menu under **Tuning > Anti-Lag** (`OFF` / `ON`), via `/data/ps5-fg-antilag`, or in custom presets (`antilag=on`). Telemetry prints on the `antilag:` line of `/data/ps5-framegen-logs/ps5-lsfg-run.txt`. Automatically pauses while the in-game menu is open or frame generation is stopped.
+
+---
+
+## 10. Generated-Frame Quality on Base PS5: Measurements, Fixes Tried, and the PC Replay (2026-12-03)
+
+Goal: bring FSR3's generated frame up to LSFG's look on base PS5 (`PPSA38500`, 1440p render, 10-bit HDR, 30→60).
+Method: capture real/generated/real frames from the console while driving and measure them offline, never guess.
+
+### 10.1 What was measured
+
+| Question | Capture | Result |
+|---|---|---|
+| Are the game's motion vectors right? | Calibration capture (motion + depth at render size, final frames), fast driving, `fetch_calib.py` | **Exact.** Pairing H1 (the vectors recorded with frame k belong to frame k+1), signs +1/+1, scale exactly 1.5 (3840 / 2560), jitter irrelevant. Block residual after the warp: median 0 px at every speed. Drift is not in the game's vectors. |
+| Is moving content at the midpoint? | Frame capture (real, gen, real), block matching G against A and B | **Yes:** 83 % of moving blocks within 2 px of the midpoint, no lag or lead. The defects are local. |
+| Which branch draws what? | Tinted capture (`/data/ps5-fg-fsr3-dbg`), per-pixel classification | Calm city driving: A+B blend 73 % (89 % away from the edges), ramp 4 %, shadow hold 1.4 %, OF fusion only 0.4 %. Fast driving: A+B 65 %, A only 16 % (the screen edges), shadow hold 7 %. |
+
+### 10.2 Where the generated frame breaks
+
+Almost every visible defect sits in three places.
+
+1. **The screen-exit bands.** When driving forward, content leaves the screen at the bottom, left, right and top. In
+   the generated frame, about 220 px of each edge is content that only frame A still shows. There is no B pixel to
+   scatter there, so these are holes. Each rule there had its own failure:
+   - The `|mv| > 600 px` early-out snapped two bottom wedges to the unwarped B frame. That made the horizontal seam
+     at 4K row ~1932.
+   - Warping the band with A's own vectors (the frame before's motion) made a straight line along the band's inner
+     edge, because at speed those differ from the scattered field next to it.
+   - The band's A sample can land on the player's car, which is where the road was one frame earlier. That pastes a
+     copy of the car's rear, plate and diffuser onto the road below it.
+2. **The player's car and its shadow.**
+   - Road just below the car in frame B is scattered ~270 px up onto the car, and wins there. It is nearer than the
+     bumper in B; at time t it is farther, behind the bumper. The bumper and plate pick up road spots and a second
+     plate.
+   - The car's shadow moves with the car, but its pixels carry the road's vectors: either it judders at 30 Hz (held)
+     or it breaks into blotches (warped).
+3. **Screen-fixed overlays that the UI masks do not cover:** the red damage vignette and subtitles. They are warped
+   with the world. The vignette shows as a lighter rectangle in the bottom corners, the edge band's content coming
+   from further in, where the red is weaker. Subtitles show up two or three times.
+
+### 10.3 What was tried (all behind `/data/ps5-fg-fsr3-fillfix`, `fi_resolve.comp` bit 18 `fill_fix()`)
+
+| Build | Change | Result on the console |
+|---|---|---|
+| CAL4 | Holes take A's own vectors, solved by fixed-point iteration (`q = c + t·mA(q)`, 3 steps). A sample whose own vector disagrees with the one used is thrown out (A: `0.35·|m| + 8`, B: `0.25·|m| + 6`). | No visible change |
+| CAL5 | `|mv|` snap cap 600 → 1600 px | Wedges gone, seam stayed |
+| CAL6 | Exit band (hole, and B's sample for `dmB0` off-screen): the vector of the nearest scattered texel inward along B's vector. The bottom hold was off in the band. | Worse: bigger car copy below the car |
+| CAL7 | The velocity rejection also in the exit band | Car copy gone (straight driving) |
+| CAL8 | Exit band: rejected also when a 720p neighbour (±2 texels) is the car's, whatever the depth test said | Diffuser streaks gone |
+| CAL9 | "Still in A and B at o": `du` small, both frames' own vectors ≪ the scattered one, same depth → o keeps its place | **Worked:** car bumper and plate clean |
+| CAL10 | Bottom shadow hold back on in the band | Shadow whole again |
+| CAL11 | Exit band: broad colour from o (A's 3×3 means 64 px apart), detail from the warp, capped ±14 | **Failed:** red blotches. Removed in CAL12 |
+| (earlier) | `/data/ps5-fg-fsr3-shadowmove` (bit 17): warp the ground under a shadow and re-apply the shadow by local means | Rejected: fires on smoke, particles and grass |
+
+Still open with CAL12/13:
+
+- the car copy in turns (the car moves on screen, so the velocity test passes)
+- the right-edge guardrail broken into blocks (neighbouring rows take different band vectors)
+- the vignette rectangle
+- subtitles
+- white speckle halos on foliage edges
+
+**Lesson:** one-off captures of different scenes cannot A/B a change. Each fix met a new case in the next capture,
+and two fixes made things worse on the console. Hence the replay.
+
+### 10.4 The PC replay (`native/tools/replay/`)
+
+- A replay capture (`/data/ps5-fg-replay`, build CAL13+) saves two consecutive real frames with their exact motion,
+  depth and final frames.
+- `replay.py run` runs `fi_mv_prep` ×2, the scatter passes and `fi_resolve` on them, on lavapipe in Docker. That
+  takes about 5 s per pass set, from the live shader sources.
+- Optical flow and the HUD are left out.
+- Bit 19 (replay only) writes exact branch IDs in place of the tint.
+
+Workflow and details are in [`native/tools/replay/README.md`](../native/tools/replay/README.md). Build a library of
+scenes once, then iterate on `fi_resolve.comp` against all of them and only send clean builds to the console.
