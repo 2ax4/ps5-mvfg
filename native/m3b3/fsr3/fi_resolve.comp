@@ -38,7 +38,7 @@ layout(set = 0, binding = 2) uniform sampler2D ofField;     // 60x34 forward-pro
 layout(set = 0, binding = 3) uniform texture2D gameMvField; // 1280x720 g_fg_lvl[g][1] (mv4K.xy, nearness, w: 2=direct, 1=hole)
 layout(set = 0, binding = 4) uniform texture2D dmPrev;      // 1280x720 tiled Frame A (mv4K.xy, nearness_near, nearness_far)
 layout(set = 0, binding = 5) uniform texture2D dmCurr;      // 1280x720 tiled Frame B (mv4K.xy, nearness_near, nearness_far)
-layout(std430, set = 0, binding = 6) readonly buffer Tags { uint tag[64]; } tags; // 16..: the UI masks' (mvfg.comp)
+layout(std430, set = 0, binding = 6) readonly buffer Tags { uint tag[256]; } tags; // 16..: the UI masks' (mvfg.comp)
 layout(set = 0, binding = 7, rgba8) uniform writeonly image2D outImg;
 /* the UI masks (mvfg.comp PASS 8, phase 2): the game's own UI layer, 1 bit a 4K pixel, 3 slots by frame x 2 planes (any
  * UI, opaque UI); tags.tag[16 + slot] = the frame a slot holds. With both A's and B's (bit 12), every hand-made HUD rule
@@ -135,7 +135,7 @@ bool still_edge_2d(ivec2 q, ivec2 hi)
             hiX = max(hiX, b);
         }
     }
-    if (max3(hiX - loX) <= 34.0)
+    if (max3(hiX - loX) <= 24.0)
         return false;
 
     vec3 loY = b0, hiY = b0;
@@ -150,7 +150,7 @@ bool still_edge_2d(ivec2 q, ivec2 hi)
             hiY = max(hiY, b);
         }
     }
-    return max3(hiY - loY) > 34.0;
+    return max3(hiY - loY) > 24.0;
 }
 
 // Unlisted static UI detector for 8-bit SDR (matches mvfg.comp ui_at): alpha >= 220 in both frames.
@@ -196,7 +196,7 @@ bool element_up(uint e, bool fresh)
 {
     uint v = tags.tag[4u + e];
     uint nv = v & 0xffffu, nh = v >> 16;
-    bool votes = (e == 1u) ? (nv >= 4u && nh >= 1u) : (nv >= 6u && nh >= 3u);
+    bool votes = (e == 1u) ? (nv >= 4u && nh >= 1u) : (e == 3u) ? (nv >= 40u && nh >= 16u) : (nv >= 6u && nh >= 3u);
     return fresh && (votes || ((tags.tag[15] >> (6u * e)) & 63u) != 0u);
 }
 
@@ -324,8 +324,11 @@ void main()
 
     uint tCur = tags.tag[12u + slot_of(pc.seq)];
     uint tPrv = tags.tag[12u + slot_of(pc.seq - 1u)];
+    bool mvCorruptCur = (tags.tag[224u + slot_of(pc.seq)] >= 64u);
+    bool mvCorruptPrv = (tags.tag[224u + slot_of(pc.seq - 1u)] >= 64u);
     bool copyOrFirst = ((pc.flags & (2u | 16u)) != 0u);
-    bool passthrough = copyOrFirst || ((pc.flags & 8u) != 0u) ||
+    bool ofDisabled = ((pc.flags & 256u) != 0u);
+    bool passthrough = copyOrFirst || (mvCorruptCur && ofDisabled) || ((pc.flags & 8u) != 0u) ||
                        (tCur == (pc.seq | STALE)) || (tPrv == ((pc.seq - 1u) | STALE)) ||
                        (tCur == (pc.seq | CUT)) || (tCur != pc.seq);
     if (passthrough)
@@ -367,6 +370,77 @@ void main()
         return;
     }
 
+    // Overwritten motion_tex (hurt / low-stamina vignette / weapon-wheel post-TAA2U aliasing):
+    // keep full 60/120 FPS via hole-filled FSR3 Optical Flow + depth consistency + exact UI masks / HUD protection.
+    // Mismatched / silhouette / stationary-vignette pixels smoothly fall back to near0 (never wrongly-warped cA/cB).
+    if (mvCorruptCur)
+    {
+        vec4 rawA0 = texelFetch(frameA, o, 0);
+        vec4 rawB0 = texelFetch(frameB, o, 0);
+        vec4 pxA0  = decode_px(rawA0);
+        vec4 pxB0  = decode_px(rawB0);
+        vec3 near0 = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
+        float du   = max3(abs(pxA0.rgb - pxB0.rgb));
+        vec3 outRgb = near0;
+        uint nearSeq = (t < 0.5) ? (pc.seq - 1u) : pc.seq;
+        bool onUi = (exact && uim(nearSeq, o)) ||
+                    (hudOn && (on_compass(o, compass_up) ||
+                               in_up_box(o, money_up, bars_up, popup_up, phone_up, notif_up)));
+        if (!onUi)
+        {
+            vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
+            float of2 = dot(mOF, mOF);
+            if (!any(isnan(mOF)) && !any(isinf(mOF)) && of2 > 0.25 && of2 < 360000.0)
+            {
+                vec2 qAof = c + t * mOF;
+                vec2 qBof = c - (1.0 - t) * mOF;
+                bool vA = (qAof.x >= 0.0 && qAof.y >= 0.0 && qAof.x < fsz.x && qAof.y < fsz.y) &&
+                          !(exact && uim_at(pc.seq - 1u, qAof)) &&
+                          !(map_up && on_minimap(qAof, 2.0)) &&
+                          !(hudOn && (on_compass(ivec2(qAof), compass_up) ||
+                                      in_up_box(ivec2(qAof), money_up, bars_up, popup_up, phone_up, notif_up)));
+                bool vB = (qBof.x >= 0.0 && qBof.y >= 0.0 && qBof.x < fsz.x && qBof.y < fsz.y) &&
+                          !(exact && uim_at(pc.seq, qBof)) &&
+                          !(map_up && on_minimap(qBof, 2.0)) &&
+                          !(hudOn && (on_compass(ivec2(qBof), compass_up) ||
+                                      in_up_box(ivec2(qBof), money_up, bars_up, popup_up, phone_up, notif_up)));
+                // Persistent depth_tex stays valid even when motion_tex is aliased: reject cross-depth silhouette warps.
+                bool hasDepth = (tPrv == (pc.seq - 1u));
+                bool sameZ = true;
+                if (hasDepth && vA && vB)
+                {
+                    float nA = texelFetch(dmPrev, to_m720(qAof, hiM), 0).z;
+                    float nB = texelFetch(dmCurr, to_m720(qBof, hiM), 0).z;
+                    sameZ = abs(nA - nB) < 0.75;
+                }
+                float bThr = is_10bit() ? 9.0 : 14.0;
+                float sThr = is_10bit() ? 22.0 : 32.0;
+                vec3 cA = (vA && sameZ) ? sample_col(frameA, qAof, invFsz, hiPx).rgb : near0;
+                vec3 cB = (vB && sameZ) ? sample_col(frameB, qBof, invFsz, hiPx).rgb : near0;
+                if (vA && vB && sameZ)
+                {
+                    float dw = max3(abs(cA - cB));
+                    if (!(du < 3.5 && dw > bThr))
+                    {
+                        float k = clamp((dw - bThr) * (1.0 / (sThr - bThr)), 0.0, 1.0);
+                        outRgb = mix(mix(cA, cB, t), near0, k);
+                        dbg = (k < 0.5) ? 4 : 12;
+                    }
+                }
+                else if (vA && !vB && max3(abs(cA - near0)) < sThr)
+                    outRgb = cA, dbg = 6;
+                else if (vB && !vA && max3(abs(cB - near0)) < sThr)
+                    outRgb = cB, dbg = 8;
+            }
+        }
+        if ((pc.flags & 8192u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) && uim(nearSeq, o))
+            outRgb = mix(outRgb, is_10bit() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6);
+        if (dbg_on())
+            outRgb = mix(outRgb, dbg_col(dbg), 0.5);
+        imageStore(outImg, o, encode_px(outRgb, pxB0.a));
+        return;
+    }
+
     ivec2 r = to_m720(vec2(o), hiM);
     vec4 gv = texelFetch(gameMvField, r, 0);
     vec2 mGame = gv.xy;
@@ -378,11 +452,8 @@ void main()
     vec4 pxB0 = decode_px(rawB0);
     float du = max3(abs(pxA0.rgb - pxB0.rgb));
 
-    // Only early-out when motion itself is genuinely near-zero!
-    // Never early-out on (du < 3.0 && m2 > 4.0): a pole, wire, or tree branch moving across uniform
-    // sky/horizon has pxA0 ~= pxB0 (du ~ 0) at its intermediate interpolated position while mGame carries
-    // the pole/branch!
-    if (m2 < 0.06 && du < 5.0)
+    // Only early-out when motion itself is genuinely near-zero or non-finite.
+    if (any(isnan(mGame)) || any(isinf(mGame)) || m2 > 360000.0 || (m2 < 0.06 && du < 5.0))
     {
         vec4 still = t < 0.5 ? rawA0 : rawB0;
         imageStore(outImg, o, dbg_on() ? dbg_px(still, 0) : still);
@@ -429,7 +500,7 @@ void main()
             {
                 if (zB0 > zP * 1.45 + 1.5 && zA0 > zP * 1.45 + 1.5)
                 {
-                    mGame = mix(dmA0.xy, dmB0.xy, t);
+                    mGame = mvCorruptPrv ? dmB0.xy : mix(dmA0.xy, dmB0.xy, t);
                     m2 = dot(mGame, mGame);
                     zP = min(zA0, zB0);
                 }
@@ -465,7 +536,7 @@ void main()
         // 2026-12-01 (debug capture 13592..13594, police car at speed): evaluated whether or not the depth test above
         // passed. Where the bumper is 6-10 % nearer than the road, the depth test failed first, velRejA stayed false,
         // and the last-resort branch's looser 10 % test took the bumper back: a bumper-coloured slab on the road.
-        if (m2 > 64.0 && dot(dmA0.xy, mGame) > 0.25 * m2 && dot(dmA.xy, mGame) < 0.20 * m2)
+        if (!mvCorruptPrv && m2 > 64.0 && dot(dmA0.xy, mGame) > 0.25 * m2 && dot(dmA.xy, mGame) < 0.20 * m2)
         {
             visA = false;
             velRejA = true;
@@ -523,10 +594,11 @@ void main()
          * highway sign, a window) lost all its samples there and was held still: garbled letters, a window split at the
          * box's edge. The phone panel is frosted glass (its pixels follow the blurred world), so its whole box. */
         ivec2 iqA = ivec2(qA), iqB = ivec2(qB);
+        float srcStill = is_10bit() ? 6.0 : 10.0;
         bool hA = inA && (on_compass(iqA, compass_up && !cmp8) || in_phone_box(iqA, phone_up) ||
-                          (in_up_box(iqA, money_up, bars_up, popup_up, false, notif_up) && still_at(iqA, hiPx, 10.0)));
+                          (in_up_box(iqA, money_up, bars_up, popup_up, false, notif_up) && still_at(iqA, hiPx, srcStill)));
         bool hB = inB && (on_compass(iqB, compass_up && !cmp8) || in_phone_box(iqB, phone_up) ||
-                          (in_up_box(iqB, money_up, bars_up, popup_up, false, notif_up) && still_at(iqB, hiPx, 10.0)));
+                          (in_up_box(iqB, money_up, bars_up, popup_up, false, notif_up) && still_at(iqB, hiPx, srcStill)));
         if (hA) visA = false;
         if (hB) visB = false;
         hudBoth = (hA && hB) || (hA && !visB) || (hB && !visA);
@@ -604,7 +676,7 @@ void main()
             // Destination o itself is static unlisted 10-bit UI over moving world (never a moving pole over sky,
             // because a foreground pole over sky has sameSurfO == false and empty sky has still_edge_2d(o) == false!)
             float dMaxU = max(max3(abs(cA - u0)), max3(abs(cB - u0)));
-            if (du < 3.0 && sameSurfO && dMaxU > 18.0 && still_edge_2d(o, hiPx))
+            if (du < 3.0 && sameSurfO && dMaxU > 16.0 && still_edge_2d(o, hiPx))
             {
                 hudBoth = true;
             }
@@ -756,6 +828,10 @@ void main()
 
     if (hudOn)
     {
+        float dstStill = is_10bit() ? 2.5 : 3.0;
+        float unexpDiff = is_10bit() ? 10.0 : 24.0;
+        float unexpDw = is_10bit() ? 16.0 : 36.0;
+        float mapFringe = is_10bit() ? 16.0 : 36.0;
         if (cmp8 && on_compass(o, true))
         {
             /* the nearer real frame's opaque UI by its alpha; the fixed line where the samples come from other rows
@@ -793,13 +869,13 @@ void main()
              * explain it (the other frame shows something else where the motion says it came from) or the two warped
              * samples disagree. Before, either alone held it: flat scenery and the edges beside it inside the box
              * stopped moving (a window behind the weapon HUD split at the box's edge, capture 9313..9315). */
-            bool still = (du < 3.0);
+            bool still = (du < dstStill);
             for (int k = 0; k < 4 && !still; k++)
             {
                 ivec2 q = o + ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0));
-                still = still_at(q, hiPx, 3.0);
+                still = still_at(q, hiPx, dstStill);
             }
-            bool unexplained = (max3(abs(near0 - other0)) > 24.0) || (dw > 36.0);
+            bool unexplained = (max3(abs(near0 - other0)) > unexpDiff) || (dw > unexpDw);
             /* 2026-12-02: the compass's letters and markers slide - never "still", so near the box's ends (one sample
              * from outside the box) they were half overwritten by the world. In the compass box unexplained alone. */
             if ((still && unexplained) || (on_compass(o, compass_up) && unexplained) ||
@@ -810,10 +886,10 @@ void main()
         {
             vec3 other0 = (t < 0.5) ? sample_col(frameB, c - mGame, invFsz, hiPx).rgb
                                     : sample_col(frameA, c + mGame, invFsz, hiPx).rgb;
-            if (dw > 36.0 || max3(abs(near0 - other0)) > 36.0)
+            if (dw > mapFringe || max3(abs(near0 - other0)) > mapFringe)
                 outRgb = near0, dbg = 13;
         }
-        else if (map_up && on_minimap(c, 110.0) && dw > 36.0)
+        else if (map_up && on_minimap(c, 110.0) && dw > mapFringe)
         {
             outRgb = near0;
             dbg = 13;

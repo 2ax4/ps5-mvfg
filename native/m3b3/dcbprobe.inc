@@ -18,8 +18,8 @@
  *    DCBP_DEPTH deep - a command buffer that runs out of space chains to its next segment), each only after
  *    sceKernelQueryMemoryProtection says the range is mapped and CPU-readable, each size-capped; the flip's own buffer
  *    (kind 4) ends the capture;
- *  - the worker writes /data/ps5-dcb.bin (the hang dump's sections: u32 kind, u32 index, u64 address, u64 bytes, then
- *    the bytes) and /data/ps5-dcb.txt; native/tools/dcb_probe_decode.py decodes them on a PC.
+ *  - the worker writes /data/ps5-framegen-logs/ps5-dcb.bin (the hang dump's sections: u32 kind, u32 index, u64 address, u64 bytes, then
+ *    the bytes) and /data/ps5-framegen-logs/ps5-dcb.txt; native/tools/dcb_probe_decode.py decodes them on a PC.
  * One visible hitch while capturing (copies on the render thread) and at the file write on the worker. */
 
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot)
@@ -603,11 +603,218 @@ static void dcbp_apply_after(void)
     __atomic_store_n(&g_dcbp_state, 2, __ATOMIC_RELEASE); /* capture every submission until the next flip */
 }
 
+/* ---- automatic runtime UI-layer T# discovery (2026-12-02) ----
+ * The game's 3840x2160 RGBA8 premultiplied UI layer shifts in GPU memory across consoles, memory recipes and internal
+ * render-resolution profiles (base PS5 1440p: 0xfbdd080000, PS5 Pro 13.60: 0xfbdbf80000, base PS5 1116p: 0xfbe3880000).
+ * Rather than requiring /data/ps5-fg-uidesc.txt, we keep the last 4 SubmitDcb kicks and, once per session on a flip,
+ * walk one completed kick's CHAIN links read-only (zero heap allocation, < 0.5 ms) and scan its last 64 links' pixel-
+ * shader descriptor tables for the unique 3840x2160 fmt 56 UI T# (w[1] & ~0xff == 0xc3800000, w[2] == 0x021bc3bf,
+ * w[3] == 0x91b00fac). Once found (state 1 -> 2 in mvfg_poll), both hooks short-circuit on one atomic load. */
+static volatile int g_uiauto_state = 0; /* 0 = scanning, 1 = found (ready for mvfg_poll), 2 = done / manual override */
+static volatile int g_uiauto_lock = 0;
+static uint32_t g_uiauto_words[8] = {};
+static uint64_t g_uiauto_us = 0;
+static uint32_t g_uiauto_links = 0, g_uiauto_tries = 0;
+static uint64_t g_uiauto_kicks[4][2] = {};
+static uint32_t g_uiauto_kseq = 0, g_uiauto_flips = 0;
+static dcbp_map g_uiauto_maps[16];
+static uint32_t g_uiauto_nmaps = 0, g_uiauto_queries = 0;
+static uint64_t g_uiauto_seen[1024];
+
+static bool uiauto_readable(uint64_t p, uint64_t n)
+{
+    if (!sceKernelQueryMemoryProtection || p < 0x10000ull || p >= 0x0000800000000000ull || n == 0 || n > DCBP_CALL_MAX)
+        return false;
+    for (uint32_t i = 0; i < g_uiauto_nmaps; i++)
+        if (g_uiauto_maps[i].start <= p && p < g_uiauto_maps[i].end)
+            return (g_uiauto_maps[i].prot & 1u) != 0 && p + n <= g_uiauto_maps[i].end;
+    void *start = nullptr, *end = nullptr;
+    uint32_t prot = 0;
+    g_uiauto_queries++;
+    if (sceKernelQueryMemoryProtection((void *)(uintptr_t)p, &start, &end, &prot) != 0)
+        return false;
+    const dcbp_map m = {(uint64_t)(uintptr_t)start, (uint64_t)(uintptr_t)end, prot};
+    if (m.start <= p && p < m.end)
+        g_uiauto_maps[g_uiauto_nmaps < 16 ? g_uiauto_nmaps++ : (g_uiauto_queries & 15u)] = m;
+    return (prot & 1u) != 0 && m.start <= p && p + n <= m.end;
+}
+
+static bool uiauto_seen(uint64_t a)
+{
+    uint64_t h = (a >> 2) * 0x9E3779B97F4A7C15ull;
+    for (uint32_t probe = 0; probe < 1024u; probe++)
+    {
+        uint64_t *const s = &g_uiauto_seen[(h >> 54) & 1023u];
+        if (*s == a)
+            return true;
+        if (*s == 0)
+        {
+            *s = a;
+            return false;
+        }
+        h += 0x9E3779B97F4A7C15ull;
+    }
+    return true;
+}
+
+static bool uiauto_check_table(uint64_t p)
+{
+    if (p < 0x1000000000ull || p >= 0x1100000000ull || (p & 3u))
+        return false;
+    if (uiauto_seen(p ^ 0x4000000000000000ull) || !uiauto_readable(p, DCBP_UD_BYTES))
+        return false;
+    /* tables mix 16-byte V# and 32-byte T# on 16-byte boundaries */
+    for (uint32_t o = 0; o + 32u <= DCBP_UD_BYTES; o += 16u)
+    {
+        const uint32_t *const d = (const uint32_t *)(uintptr_t)(p + o);
+        if ((d[1] & 0xffffff00u) == 0xc3800000u && d[2] == 0x021bc3bfu && d[3] == 0x91b00facu)
+        {
+            const uint64_t base = ((uint64_t)(d[1] & 0xffu) << 32 | d[0]) << 8;
+            if (base >= 0x1000000000ull && base < 0x0000800000000000ull)
+            {
+                for (int k = 0; k < 8; k++)
+                    g_uiauto_words[k] = d[k];
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool uiauto_scan_link(uint64_t a, uint64_t nwords)
+{
+    if (!a || !nwords || nwords > (DCBP_CALL_MAX / 4u) || !uiauto_readable(a, nwords * 4u))
+        return false;
+    const uint32_t *const w = (const uint32_t *)(uintptr_t)a;
+    uint64_t i = 0;
+    while (i < nwords)
+    {
+        const uint32_t h = w[i];
+        const uint32_t type = h >> 30;
+        const uint64_t size = (type == 2 || h == 0xffff1000u) ? 1 : ((h >> 16) & 0x3fffu) + 2u;
+        if (type == 1 || size > nwords - i)
+            break;
+        if (type == 3)
+        {
+            const uint32_t op = (h >> 8) & 0xffu;
+            uint32_t val[0x2c] = {};
+            uint8_t have[0x2c] = {};
+            bool any = false;
+            if (op == 0x76 && size >= 3)
+            {
+                const uint32_t reg = w[i + 1] & 0xffffu;
+                for (uint64_t k = 0; k + 2 < size; k++)
+                    if (reg + k >= 0xc && reg + k < 0x2c)
+                    {
+                        val[reg + k] = w[i + 2 + k];
+                        have[reg + k] = 1;
+                        any = true;
+                    }
+            }
+            else if (op == 0x63 && size >= 5)
+            {
+                const uint64_t ta = ((uint64_t)w[i + 2] << 32 | (w[i + 1] & ~3u));
+                uint64_t bytes = (uint64_t)w[i + 4] * 8u;
+                if (bytes > DCBP_TABLE_MAX)
+                    bytes = DCBP_TABLE_MAX;
+                if (bytes && !uiauto_readable(ta, bytes))
+                    bytes = (uint64_t)w[i + 4] * 4u;
+                if (bytes && bytes <= DCBP_TABLE_MAX && uiauto_readable(ta, bytes))
+                    for (uint64_t r = 0; r + 8 <= bytes; r += 8)
+                    {
+                        const uint16_t reg = *(const volatile uint16_t *)(uintptr_t)(ta + r);
+                        if (reg >= 0xc && reg < 0x2c)
+                        {
+                            val[reg] = *(const volatile uint32_t *)(uintptr_t)(ta + r + 4);
+                            have[reg] = 1;
+                            any = true;
+                        }
+                    }
+            }
+            if (any)
+            {
+                for (uint32_t r = 0xc; r + 1 <= 0x2b; r++)
+                    if (have[r] && have[r + 1] && uiauto_check_table((uint64_t)(val[r + 1] & 0xffffu) << 32 | val[r]))
+                        return true;
+            }
+        }
+        i += size;
+    }
+    return false;
+}
+
+static bool uiauto_scan_kick(uint64_t a, uint64_t nwords, uint32_t *out_links)
+{
+    uint64_t tail_a[64], tail_n[64];
+    uint32_t count = 0;
+    for (uint32_t link = 0; link < 2048u; link++)
+    {
+        if (!a || !nwords || nwords > (DCBP_CALL_MAX / 4u) || !uiauto_readable(a, nwords * 4u))
+            break;
+        tail_a[count & 63u] = a;
+        tail_n[count & 63u] = nwords;
+        count++;
+        const uint32_t *const w = (const uint32_t *)(uintptr_t)a;
+        uint64_t next = 0, next_n = 0, i = 0;
+        bool chained = false;
+        while (i < nwords)
+        {
+            const uint32_t h = w[i];
+            const uint32_t type = h >> 30;
+            const uint64_t size = (type == 2 || h == 0xffff1000u) ? 1 : ((h >> 16) & 0x3fffu) + 2u;
+            if (type == 1 || size > nwords - i)
+                break;
+            if (type == 3 && (((h >> 8) & 0xffu) == 0x3f || ((h >> 8) & 0xffu) == 0x33) && size >= 4 &&
+                (w[i + 3] & (1u << 20)))
+            {
+                next = (uint64_t)(w[i + 2] & 0xffffu) << 32 | (w[i + 1] & ~3u);
+                next_n = w[i + 3] & 0xfffffu;
+                chained = true;
+            }
+            i += size;
+        }
+        if (!chained || !next || uiauto_seen(next ^ 0x8000000000000000ull))
+            break;
+        a = next;
+        nwords = next_n;
+    }
+    if (out_links)
+        *out_links = count;
+    const uint32_t keep = count < 64u ? count : 64u;
+    /* scan backwards from the newest link: the UI compose pass sits ~6 links before the end */
+    for (uint32_t k = 0; k < keep; k++)
+    {
+        const uint32_t idx = (count - 1u - k) & 63u;
+        if (uiauto_scan_link(tail_a[idx], tail_n[idx]))
+            return true;
+    }
+    return false;
+}
+
 /* the game's sceAgcDriverSubmitDcb (its GOT slot points here for the session): forwarded; while capturing, the
  * submitted buffer and what it points at are copied first (the words are final once submitted) */
 static uint64_t dcbp_submit_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
     g_dcbp_submit_calls++;
+    if (__atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 0 && __atomic_load_n(&g_dcbp_state, __ATOMIC_ACQUIRE) == 0)
+    {
+        if (__atomic_exchange_n(&g_uiauto_lock, 1, __ATOMIC_ACQUIRE) == 0)
+        {
+            if (g_uiauto_state == 0 && uiauto_readable(a, sizeof(dcbp_submit_desc)))
+            {
+                const dcbp_submit_desc *const s = (const dcbp_submit_desc *)(uintptr_t)a;
+                const uint64_t wp = (uint64_t)(uintptr_t)s->words;
+                const uint64_t wn = s->word_count;
+                if (wp && wn >= 4u && wn <= 65536u)
+                {
+                    g_uiauto_kicks[g_uiauto_kseq & 3u][0] = wp;
+                    g_uiauto_kicks[g_uiauto_kseq & 3u][1] = wn;
+                    g_uiauto_kseq++;
+                }
+            }
+            __atomic_store_n(&g_uiauto_lock, 0, __ATOMIC_RELEASE);
+        }
+    }
     if (__atomic_load_n(&g_dcbp_state, __ATOMIC_ACQUIRE) == 2 && g_dcbp_buf)
     {
         while (__atomic_exchange_n(&g_dcbp_lock, 1, __ATOMIC_ACQUIRE))
@@ -658,6 +865,35 @@ static uint64_t dcbp_submit_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
  * apply can be the previous frame's, and the frame's post-processing and UI are not submitted yet) */
 static void dcbp_at_flip(uint64_t cb, uint64_t handle, uint64_t index)
 {
+    if (__atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 0 && __atomic_load_n(&g_dcbp_state, __ATOMIC_ACQUIRE) == 0)
+    {
+        const uint32_t fl = ++g_uiauto_flips;
+        if (fl >= 30u && (fl % 15u) == 0u && g_uiauto_tries < 120u &&
+            __atomic_exchange_n(&g_uiauto_lock, 1, __ATOMIC_ACQUIRE) == 0)
+        {
+            if (g_uiauto_state == 0 && g_uiauto_kseq >= 2u)
+            {
+                g_uiauto_tries++;
+                g_uiauto_nmaps = g_uiauto_queries = 0;
+                memset(g_uiauto_seen, 0, sizeof(g_uiauto_seen));
+                const uint64_t t0 = tsc();
+                const uint32_t avail = g_uiauto_kseq < 4u ? g_uiauto_kseq - 1u : 3u;
+                for (uint32_t age = 2u; age <= avail + 1u; age++)
+                {
+                    const uint32_t slot = (g_uiauto_kseq - age) & 3u;
+                    uint32_t links = 0;
+                    if (uiauto_scan_kick(g_uiauto_kicks[slot][0], g_uiauto_kicks[slot][1], &links))
+                    {
+                        g_uiauto_links = links;
+                        g_uiauto_us = TSC_NS(t0, tsc()) / 1000ull;
+                        __atomic_store_n(&g_uiauto_state, 1, __ATOMIC_RELEASE);
+                        break;
+                    }
+                }
+            }
+            __atomic_store_n(&g_uiauto_lock, 0, __ATOMIC_RELEASE);
+        }
+    }
     if (__atomic_load_n(&g_dcbp_state, __ATOMIC_ACQUIRE) != 2 || !g_dcbp_buf)
         return;
     while (__atomic_exchange_n(&g_dcbp_lock, 1, __ATOMIC_ACQUIRE))
@@ -882,9 +1118,9 @@ static void dcbp_poll(void)
         dcbp_ui_scan();
         if (!g_dcbp_auto)
         {
-            dcbp_write("/data/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
-            dcbp_write("/data/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: wrote /data/ps5-dcb.bin (%zu bytes) and /data/ps5-dcb.txt:\n%s",
+            dcbp_write("/data/ps5-framegen-logs/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
+            dcbp_write("/data/ps5-framegen-logs/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: wrote /data/ps5-framegen-logs/ps5-dcb.bin (%zu bytes) and /data/ps5-framegen-logs/ps5-dcb.txt:\n%s",
                  g_dcbp_len, g_dcbp_txt);
             for (int k = 0; k < g_dcbp_ui_n; k++)
                 flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the UI layer's descriptor (3840x2160 RGBA8, the game's layout): "

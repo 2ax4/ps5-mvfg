@@ -17,7 +17,9 @@
  *     frame seq - 2's, whose presentation is over before this block may run.
  *   - Uses 0 ps5vk raw-view slots: temporarily clears lsfg_hdr's format-50 overrides while recording post dispatches
  *     and restores them right after, so post_rcas.comp always reads/writes exact raw 32-bit pixels (SDR or 2:10:10:10).
- *   - Degrades cleanly to disabled on OOM.
+ *   - Degrades cleanly on OOM: tries 3 pictures (~96 MiB, sharpened-once capable), falls back to 2 pictures (~64 MiB,
+ *     reusing picture[target] as generated-frame scratch before sharpening the real frame) if the 3rd fails, or disables
+ *     cleanly if fewer than 2 can be allocated.
  *
  * Live switches (also exposed in menu.inc):
  *   /data/ps5-fg-rcas-low | -med | -high        (default: OFF)
@@ -62,6 +64,7 @@ static VkImage g_post_img[3] = {};
 static VmaAllocation g_post_img_alloc[3] = {};
 static VkImageView g_post_view[3] = {};
 static void *g_post_mapped[3] = {};
+static int g_post_imgs = 0; /* 3: full (~96 MiB, sharpened once); 2: base-PS5 fallback (~64 MiB, 5 dispatches) */
 /* the frame count whose sharpened picture a slot holds, as recorded (a block that never ran wrote nothing: the next
  * block asks whether it ran) */
 static uint64_t g_post_slot_count[3] = {~0ull, ~0ull, ~0ull};
@@ -69,8 +72,9 @@ static uint64_t g_post_slot_count[3] = {~0ull, ~0ull, ~0ull};
 static VkBuffer g_post_dummy_tags = VK_NULL_HANDLE;
 static VmaAllocation g_post_dummy_tags_alloc = VK_NULL_HANDLE;
 
-static VkDescriptorSet g_post_set_real[3] = {};       /* [ring slot]: the ring's frame -> its picture */
-static VkDescriptorSet g_post_set_gen[3][2][2] = {};  /* [ring slot][gen][target]: a generated frame -> picture slot + 1 */
+static VkDescriptorSet g_post_set_real[3] = {};       /* [ring slot]: the ring's frame -> its picture (3-img mode) */
+static VkDescriptorSet g_post_set_real_2[3][2] = {};  /* [ring slot][target]: ring's frame -> picture[t] (2-img mode) */
+static VkDescriptorSet g_post_set_gen[3][2][2] = {};  /* [ring slot][gen][target]: a generated frame -> scratch */
 static VkDescriptorSet g_post_set_copy[3][2][2] = {}; /* ... and back */
 
 static bool post_create_pass(VkDevice device, int pass, const VkDescriptorType *types, uint32_t n)
@@ -197,6 +201,7 @@ static void post_cleanup_resources(VkDevice device, VmaAllocator allocator)
         g_post_img_alloc[r] = VK_NULL_HANDLE;
         g_post_mapped[r] = nullptr;
     }
+    g_post_imgs = 0;
     if (g_post_dummy_tags)
     {
         vmaDestroyBuffer(allocator, g_post_dummy_tags, g_post_dummy_tags_alloc);
@@ -228,16 +233,21 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
         return;
     }
 
-    bool ok_res = true;
-    for (int r = 0; r < 3 && ok_res; r++)
-        ok_res = post_create_image(device, allocator, true, &g_post_img[r], &g_post_img_alloc[r], &g_post_view[r],
-                                   &g_post_mapped[r]);
-    if (!ok_res)
+    int n_imgs = 0;
+    for (int r = 0; r < 3; r++)
+    {
+        if (!post_create_image(device, allocator, true, &g_post_img[r], &g_post_img_alloc[r], &g_post_view[r],
+                               &g_post_mapped[r]))
+            break;
+        n_imgs++;
+    }
+    if (n_imgs < 2)
     {
         post_cleanup_resources(device, allocator);
         flog(L, "post: 4K image alloc failed (OOM?) -> RCAS/color disabled cleanly\n");
         return;
     }
+    g_post_imgs = n_imgs;
 
     VkBuffer tags_buf = g_fg_tags;
     if (tags_buf == VK_NULL_HANDLE)
@@ -262,9 +272,9 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
     }
 
     {
-        /* its own 27 sets, and the generators' resolve sets over the three pictures (MOTION 12, FSR3 36); those bind the
-         * UI masks too since the merge of v0.8 into ui-masks (+12 +36 storage buffers) */
-        VkDescriptorPoolSize ps[4] = {{SI, 160}, {SB, 176}, {ST, 96}, {CS, 144}};
+        /* its own 27 sets, and the generators' resolve sets over the three pictures (MOTION 12, FSR3 36), with the UI
+         * masks (main) and #153's sets: both sides' additions (a larger pool costs next to nothing) */
+        VkDescriptorPoolSize ps[4] = {{SI, 160}, {SB, 224}, {ST, 96}, {CS, 144}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 80;
         ci.poolSizeCount = 4;
@@ -288,33 +298,74 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
 
     fg_writer w;
     bool sets = true;
-    for (int r = 0; r < 3; r++)
+    if (g_post_imgs == 3)
     {
-        const VkImageView fv = g_backend->FrameView((uint64_t)r);
-        g_post_set_real[r] = fv ? alloc_set(POST_P_RCAS) : VK_NULL_HANDLE;
-        if (!g_post_set_real[r]) { sets = false; continue; }
-        w.begin(g_post_set_real[r]);
-        w.image(SI, fv);
-        w.buffer(tags_buf, 64u);
-        w.image(ST, g_post_view[r]);
-        w.commit(device);
+        for (int r = 0; r < 3; r++)
+        {
+            const VkImageView fv = g_backend->FrameView((uint64_t)r);
+            g_post_set_real[r] = fv ? alloc_set(POST_P_RCAS) : VK_NULL_HANDLE;
+            if (!g_post_set_real[r]) { sets = false; continue; }
+            w.begin(g_post_set_real[r]);
+            w.image(SI, fv);
+            w.buffer(tags_buf, 64u);
+            w.image(ST, g_post_view[r]);
+            w.commit(device);
+            for (int g = 0; g < 2; g++)
+                for (int t = 0; t < 2; t++)
+                {
+                    const VkImageView ov = g_backend->OutputView((uint32_t)g, (uint32_t)t);
+                    const VkImageView tmp = g_post_view[(r + 1) % 3];
+                    if (!ov) { sets = false; continue; }
+                    g_post_set_gen[r][g][t] = alloc_set(POST_P_RCAS);
+                    g_post_set_copy[r][g][t] = alloc_set(POST_P_COPY);
+                    if (!g_post_set_gen[r][g][t] || !g_post_set_copy[r][g][t]) { sets = false; continue; }
+                    w.begin(g_post_set_gen[r][g][t]);
+                    w.image(SI, ov);
+                    w.buffer(tags_buf, 64u);
+                    w.image(ST, tmp);
+                    w.commit(device);
+
+                    w.begin(g_post_set_copy[r][g][t]);
+                    w.image(SI, tmp);
+                    w.image(ST, ov);
+                    w.commit(device);
+                }
+        }
+    }
+    else
+    {
+        /* 2-picture ~64 MiB fallback: reuse g_post_view[t] as generated-frame scratch before sharpening the real frame */
+        for (int r = 0; r < 3; r++)
+        {
+            const VkImageView fv = g_backend->FrameView((uint64_t)r);
+            if (!fv) { sets = false; continue; }
+            for (int t = 0; t < 2; t++)
+            {
+                g_post_set_real_2[r][t] = alloc_set(POST_P_RCAS);
+                if (!g_post_set_real_2[r][t]) { sets = false; continue; }
+                w.begin(g_post_set_real_2[r][t]);
+                w.image(SI, fv);
+                w.buffer(tags_buf, 64u);
+                w.image(ST, g_post_view[t]);
+                w.commit(device);
+            }
+        }
         for (int g = 0; g < 2; g++)
             for (int t = 0; t < 2; t++)
             {
                 const VkImageView ov = g_backend->OutputView((uint32_t)g, (uint32_t)t);
-                const VkImageView tmp = g_post_view[(r + 1) % 3];
                 if (!ov) { sets = false; continue; }
-                g_post_set_gen[r][g][t] = alloc_set(POST_P_RCAS);
-                g_post_set_copy[r][g][t] = alloc_set(POST_P_COPY);
-                if (!g_post_set_gen[r][g][t] || !g_post_set_copy[r][g][t]) { sets = false; continue; }
-                w.begin(g_post_set_gen[r][g][t]);
+                g_post_set_gen[0][g][t] = alloc_set(POST_P_RCAS);
+                g_post_set_copy[0][g][t] = alloc_set(POST_P_COPY);
+                if (!g_post_set_gen[0][g][t] || !g_post_set_copy[0][g][t]) { sets = false; continue; }
+                w.begin(g_post_set_gen[0][g][t]);
                 w.image(SI, ov);
                 w.buffer(tags_buf, 64u);
-                w.image(ST, tmp);
+                w.image(ST, g_post_view[t]);
                 w.commit(device);
 
-                w.begin(g_post_set_copy[r][g][t]);
-                w.image(SI, tmp);
+                w.begin(g_post_set_copy[0][g][t]);
+                w.image(SI, g_post_view[t]);
                 w.image(ST, ov);
                 w.commit(device);
             }
@@ -328,11 +379,20 @@ static void post_rcas_init(VkDevice device, VmaAllocator allocator)
     }
 
     g_post_ready = true;
-    const bool once = mvfg_post_sets(device, g_post_pool, g_post_view);
-    flog(L, "post: FidelityFX RCAS + color READY (%llu ms; pictures %p / %p / %p, ~96 MiB, 0 raw-view slots); MOTION "
-            "sharpened once: %s\n",
-         (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull), g_post_mapped[0], g_post_mapped[1], g_post_mapped[2],
-         once ? "yes (one dispatch a block)" : "no (its sets failed: five dispatches a block)");
+    if (g_post_imgs == 3)
+    {
+        const bool once = mvfg_post_sets(device, g_post_pool, g_post_view);
+        flog(L, "post: FidelityFX RCAS + color READY (%llu ms; pictures %p / %p / %p, ~96 MiB, 0 raw-view slots); MOTION "
+                "sharpened once: %s\n",
+             (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull), g_post_mapped[0], g_post_mapped[1], g_post_mapped[2],
+             once ? "yes (one dispatch a block)" : "no (its sets failed: five dispatches a block)");
+    }
+    else
+    {
+        flog(L, "post: FidelityFX RCAS + color READY (%llu ms; 2 pictures %p / %p, ~64 MiB fallback, 0 raw-view slots; "
+                "five dispatches a block)\n",
+             (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull), g_post_mapped[0], g_post_mapped[1]);
+    }
 }
 
 static int post_rcas_ring_slot(const void *frame_mapped)
@@ -372,9 +432,9 @@ static void post_rcas_poll(void)
         lsfg_heap_scope(-1);
     }
 #if G6_FSR3
-    /* FSR3's resolve sets over the pictures: once both are built, whichever came first */
+    /* FSR3's resolve sets over the pictures: once both are built, whichever came first (3-picture mode only) */
     static bool fsr3_tried = false;
-    if (g_post_ready && g_fsr3_fi_ready && !fsr3_tried)
+    if (g_post_ready && g_post_imgs == 3 && g_fsr3_fi_ready && !fsr3_tried)
     {
         fsr3_tried = true;
         const bool once = fsr3_post_sets(g_post_dev, g_post_pool, g_post_view);
@@ -442,12 +502,11 @@ static int post_rcas_once(VkCommandBuffer cmd, uint64_t seq, int ring_idx, bool 
     (void)gen_fsr3;
 #endif
     const bool mv = gen_mvfg && g_fg_post_sets;
-    if (!post_wanted(ring_idx) || g_fg_hdr || g_lh_installed || FG_PROF(10) || (!fs && !mv))
+    if (g_post_imgs < 3 || !post_wanted(ring_idx) || g_fg_hdr || g_lh_installed || FG_PROF(10) || (!fs && !mv))
         return -1;
-    /* the count the generator's record is about to give this frame - in the hybrid, the count LSFG's Record has just
-     * given it (FSR3 then uses that one, g_hybrid_noadv) */
+    /* the count the generator's record is about to give this frame */
 #if G6_FSR3
-    const uint64_t count = g_backend->Count() - (g_hybrid_noadv ? 1u : 0u);
+    const uint64_t count = g_backend->Count();
 #else
     const uint64_t count = g_backend->Count();
 #endif
@@ -496,17 +555,34 @@ static int post_rcas_record(VkCommandBuffer cmd, uint64_t seq, int ring_idx, uin
     const uint32_t t = target & 1u;
     const uint32_t ng = gen_count > 2u ? 2u : gen_count;
 
-    /* 1. Real frame: FrameView(ring_idx) -> its picture (input ring stays untouched for next frame's FG/OF) */
-    post_dispatch(cmd, POST_P_RCAS, g_post_set_real[ring_idx], pc);
-    g_post_slot_count[ring_idx] = g_backend->Count() - 1; /* the generator's record has counted this frame */
-
-    /* 2. Generated frames: OutputView(g, t) -> picture slot + 1 (frame seq - 2's: shown long ago) -> OutputView(g, t) */
-    for (uint32_t g = 0; g < ng && !FG_PROF(6); g++)
+    int out_slot;
+    if (g_post_imgs == 3)
     {
-        post_dispatch(cmd, POST_P_RCAS, g_post_set_gen[ring_idx][g][t], pc);
-        if (!FG_PROF(7))
-            post_dispatch(cmd, POST_P_COPY, g_post_set_copy[ring_idx][g][t], pc);
-        g_post_slot_count[(ring_idx + 1) % 3] = ~0ull;
+        /* 1. Real frame: FrameView(ring_idx) -> its picture (input ring stays untouched for next frame's FG/OF) */
+        post_dispatch(cmd, POST_P_RCAS, g_post_set_real[ring_idx], pc);
+        g_post_slot_count[ring_idx] = g_backend->Count() - 1; /* the generator's record has counted this frame */
+
+        /* 2. Generated frames: OutputView(g, t) -> picture slot + 1 (frame seq - 2's: shown long ago) -> OutputView(g, t) */
+        for (uint32_t g = 0; g < ng && !FG_PROF(6); g++)
+        {
+            post_dispatch(cmd, POST_P_RCAS, g_post_set_gen[ring_idx][g][t], pc);
+            if (!FG_PROF(7))
+                post_dispatch(cmd, POST_P_COPY, g_post_set_copy[ring_idx][g][t], pc);
+            g_post_slot_count[(ring_idx + 1) % 3] = ~0ull;
+        }
+        out_slot = ring_idx;
+    }
+    else
+    {
+        /* 2-picture fallback (~64 MiB): generated frames first using g_post_view[t] as scratch, real frame last */
+        for (uint32_t g = 0; g < ng && !FG_PROF(6); g++)
+        {
+            post_dispatch(cmd, POST_P_RCAS, g_post_set_gen[0][g][t], pc);
+            if (!FG_PROF(7))
+                post_dispatch(cmd, POST_P_COPY, g_post_set_copy[0][g][t], pc);
+        }
+        post_dispatch(cmd, POST_P_RCAS, g_post_set_real_2[ring_idx][t], pc);
+        out_slot = (int)t;
     }
 
     if (save_inst)
@@ -514,7 +590,7 @@ static int post_rcas_record(VkCommandBuffer cmd, uint64_t seq, int ring_idx, uin
 
     g_post_blocks++;
     g_post_dispatches += 1u + 2u * ng;
-    return ring_idx;
+    return out_slot;
 }
 
 static void post_rcas_counters_append(void)

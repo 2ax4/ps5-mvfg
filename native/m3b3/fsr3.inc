@@ -538,7 +538,7 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
             w.image(ST, g_fg_lvl[0][1]);
             w.image(ST, g_fg_lvl[1][1]);
             w.buffer(g_fg_keys, keys720_bytes);
-            w.buffer(g_fg_tags, 64u);
+            w.buffer(g_fg_tags, FG_TAGS_BYTES);
             w.commit(device);
 
             w.begin(g_fsr3_set_mv_skeys[s]);
@@ -783,8 +783,7 @@ static void fsr3_fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set,
 
 static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
-    /* the hybrid (mvfg.inc): LSFG's Record already moved the count on for this frame - use the one it used */
-    const uint64_t count = g_hybrid_noadv ? g_backend->Count() - 1u : g_backend->Advance();
+    const uint64_t count = g_backend->Advance();
     const uint32_t r = (uint32_t)(count % 3ull);
     const uint32_t cur = (uint32_t)(count & 1ull);
     if (gens < 1u || gens > 2u)
@@ -862,9 +861,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                    (g_fg_hud_extra ? 32u : 0u) | (g_fg_hud_always ? 64u : 0u) | (g_fg_hdr ? 128u : 0u) |
                    (!run_of ? 256u : 0u) | (active ? 512u : 0u) | ((stale || cut) ? 8u : 0u) | (cut ? 1024u : 0u) |
                    (g_fsr3_dbg ? 2048u : 0u);
-        /* the exact UI masks (mvfg.inc phase 2): bit 12 = use them (the shader still checks both slots' tags), bit 13 =
-         * the debug tint. The mask pass and its self-check run only in an active block (below): a first / menu / cut
-         * block is too short for the game's UI to be complete when it ends. */
+        /* the exact UI masks (mvfg.inc phase 2): bit 12 = use them (the shader still checks both slots' tags),
+         * bit 13 = the debug tint. The mask pass and its self-check run only in an active block. */
         const bool uim = mvfg_uimask_can();
         if (uim && g_fg_uimask_on)
             pc.flags |= 4096u;
@@ -943,7 +941,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         fpc.t0 = t0;
         fpc.t1 = t1;
         fpc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (sw_hdr ? 2u : 0u) |
-                       (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
+                       (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
+                       (g_fg_hdr ? 2048u : 0u) | 32768u; /* bit 15: #153's HUD rules in pass 7 (mvfg.comp ARC_HUD) */
         const bool has_hud = (fpc.hud_mask & 1u) != 0u;
         const uint32_t of_gx = (g_fsr3_fw[0] + 7u) / 8u, of_gy = (g_fsr3_fh[0] + 7u) / 8u;
 
@@ -1095,6 +1094,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         }
 
         /* Group 14: Parallel 4K FSR 3.1 Resolve (g = 0 and g = 1 run back-to-back sharing hot L1/L2 caches!) */
+        if (uim)
+            mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1u], sw_hdr, g_fg_hdr);
         pc.w = FSR3_OW;
         pc.h = FSR3_OH;
         for (uint32_t g = 0; g < gens; g++)
@@ -1104,12 +1105,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
         }
-        /* the UI masks: B's checked, then frame seq+1's taken - last, after the 4K resolves */
         if (uim)
-        {
-            mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1u], sw_hdr, g_fg_hdr);
-            mvfg_uimask_pass(cmd, seq);
-        }
+            mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
         g_fsr3_gen_blocks++;
         return true;
     }

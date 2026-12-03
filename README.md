@@ -7,8 +7,8 @@ Scaling's frame generation. Research code.
 The 120 builds use the motion-vector generator by default, in SDR and HDR (before v0.5 SDR started on Lossless
 Scaling's LSFG unless `/data/ps5-fg-mvfg` existed). The in-game menu's **Generator** row switches live between
 `MOTION`, `LSFG` (`/data/ps5-fg-lsfg`), `FSR3` (`/data/ps5-fg-fsr3`, AMD FidelityFX FSR 3.1 Optical Flow + Frame
-Interpolation — see `docs/fsr3.md`) and `HYBRID` (`/data/ps5-fg-fsr3` + `/data/ps5-fg-hybrid`: FSR3's generated frame
-with LSFG's HUD and menu pixels kept over it; SDR only, in HDR it runs as FSR3).
+Interpolation — see `docs/fsr3.md`). (`HYBRID`, FSR3's frame with LSFG's HUD pixels, is gone: the exact UI masks keep
+the HUD of every generator; an old `/data/ps5-fg-hybrid` runs as FSR3.)
 
 **Character guard** (MOTION and LSFG, SDR; on unless `/data/ps5-fg-noguard`): after generation, the player is taken
 from the real frame inside their outline - the depth where the player stands, an upright near shape, the same motion,
@@ -24,7 +24,7 @@ the picture instead of being held as a rectangle. With 10-bit buffers its box is
 
 **Sharpening and colour** (the menu's Sharpness and Color & contrast rows; RCAS). With MOTION or FSR3 and 8-bit buffers
 the real frame is sharpened once and the generated frames are built from the sharpened pictures: one full-screen pass
-a real frame, where v0.7 ran five. LSFG, HYBRID and 10-bit buffers sharpen every shown frame, as before.
+a real frame, where v0.7 ran five. LSFG and 10-bit buffers sharpen every shown frame, as before.
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
@@ -147,27 +147,29 @@ page's: every launch starts native); a row whose switches were set by hand to a 
 MIXED and leaves them alone until it is changed. Four pages, each showing only the rows that apply now:
 - **Main:** Preset, Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`: frame generation, the frame-rate patch and
   120 Hz output in one row; the frame rate applies at the next launch), Generator, Sharpness (RCAS), Color & contrast.
-- **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
-  Character guard, LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
+- **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), UI masks (`ON` / `OFF` / `SHOW`: exact masks from the game's own UI
+  layer in SDR and HDR, auto-discovered at runtime), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
+  Character guard (with LSFG head fix in SDR and HDR), LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
 - **Upscaling:** Upscaler (`OFF`, the default: the game's upscaler as shipped; `GAME TAA`: the output and render
   resolution below, at once; `PSSR` shown when kept on a Pro), Output (`1440P`, the default / `4K`, at once; greyed at
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
   4K, at once; greyed while the Upscaler is OFF).
-- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Your XML
-  patches.
+- **Game patches:** Launch resolution (`QUALITY 1440P` stock / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next
+  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather, Your
+  XML patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
-Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Four are built in
+Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Three are built in
 and worked out for the console (base or Pro, by its direct memory) and the screen (120 Hz offered or not): **AUTO**
 (Pro + 120 Hz screen: 40 → 120, otherwise 30 → 60; MOTION, Guard, sharpening LOW on a Pro, no motion blur; HUD
-ALWAYS in HDR), **SHARP** (FSR3 on a Pro, MOTION on a base PS5, sharpening MED, colour SUBTLE), **CLEAN UI** (HYBRID)
+ALWAYS in HDR), **SHARP** (FSR3 on a Pro, MOTION on a base PS5, sharpening MED, colour SUBTLE)
 and **LIGHT** (LSFG at half flow, no sharpening). Your own are `.txt` files of `key=value` lines in
 `/data/ps5-fg-presets/` (the payload lists the first 10 at launch; Save as preset writes `my-preset-<n>.txt`):
 
 ```
 name=Night drive
 mode=40-120          # 40-120 | 60-120 | 30-60 | unlocked | off
-generator=fsr3       # motion | lsfg | fsr3 | hybrid
+generator=fsr3       # motion | lsfg | fsr3
 sharpness=med        # off | low | med | high
 color=cinema         # off | subtle | vivid | cinema
 blur=off             # on | off
@@ -217,8 +219,10 @@ duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NO
 game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
 
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
-UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), motion blur, the game's FPS counter, skip intro logos (ZiZc3's
-patch), GPU memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
+UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the launch render resolution (`/data/ps5-fg-profile-balanced|fast|perf`:
+1260p / 1188p / 1116p instead of the game's 1440p, display buffers stay 4K), motion blur, the game's FPS counter, skip
+intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix`, experimental: `/data/ps5-fg-patch-weather`), GPU
+memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
 (Eizovoid's patch: no hang / CE-108255-1 closing after a save; on by default since v0.7, `/data/ps5-fg-patch-closefix-off`
 turns it off). The payload applies
 the ones switched on (`/data/ps5-fg-patch-<id>`) the moment the game starts, before its game check, with the same bytes
@@ -289,7 +293,8 @@ This project is built on its contributors' work. Thank you:
   motion-blur-off patch as applied there, the launch-time GPU-memory cut approach and its base PS5 13.60 results, the
   Guard method behind the character guard, and ideas this project adopted (launcher, crash fallback, in-game menu).
 - **[@arctco](https://github.com/arctco)**: AMD FidelityFX FSR 3.1 frame generation with HUD protection for this game,
-  and the HUD-safe RCAS sharpening and colour / contrast pass (#128).
+  and the HUD-safe RCAS sharpening and colour / contrast pass (#128); exact UI masks with automatic UI-layer discovery,
+  LSFG head fix (SDR + HDR), Optical Flow fallback on aliased MVs, launch resolution profiles, and HDR HUD fixes.
 - **[@unsuns06](https://github.com/unsuns06)**: base PS5 on 5.50 and the vblank fit by vblank count (#100).
 - **[@iliyanpetevpetrov](https://github.com/iliyanpetevpetrov)**: firmware 13.40 and waiting for the hook's result (#130).
 - **[@emoose](https://github.com/emoose)**: payloads that name themselves, so a newer copy replaces an older one (#110).
@@ -299,6 +304,8 @@ This project is built on its contributors' work. Thank you:
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
   patch.
 - **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
+- **[@HSgod](https://github.com/HSgod)** ([ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6),
+  GPL-3.0): the "Dynamic weather" patch site (its `weather_fix`; no code included).
 - **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
   overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
 - **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):

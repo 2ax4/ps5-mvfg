@@ -92,12 +92,9 @@ static uint64_t g_cap_seq0 = 0;   /* j-1 */
 static uint64_t g_cap_set_seq = 0; /* the complete set handed to the writer thread: j, its gens and target */
 static uint32_t g_cap_set_gens = 0, g_cap_set_target = 0;
 static volatile int g_capture_left = 0;
+static volatile int g_ui_real_left = 0; /* uicap: real frames captured alongside /data/ps5-ui-capture */
 static bool g_capture_flag_seen = false;
 static uint64_t g_capture_index = 0;
-/* the UI-layer capture's pairs (mvview.inc, /data/ps5-ui-capture): only the real frames, armed by mvview_before_present
- * for the frame whose UI capture ran - armed with the UI capture instead, the synchronous writes stalled the present
- * thread and the very frame the UI capture was recorded for missed its block (seq 302 LOST, the first uicap run) */
-static volatile bool g_capture_real_only = false;
 static uint64_t g_gate_waits = 0, g_gate_wait_ns = 0, g_gate_timeouts = 0, g_gate_run = 0;
 /* 8 timeouts in a row turn the gate off for 2 s, then it tries again (run fg120-run1: it timed out on the
  * first 8 frames, while the GPU was saturated, and stayed off for the rest of the session) */
@@ -269,9 +266,9 @@ static void start_hk_thread(void)
                  : "FAILED - the worker reads and writes the switches and the counters file itself");
 }
 
-#include "dcbprobe.inc" /* one-shot dump of the game's frame command buffer (/data/ps5-fg-dcbdump; UI-free phase 0) */
 #if G6_MVVIEW
-#include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
+#include "dcbprobe.inc" /* one-shot frame command-buffer dump & automatic runtime UI-layer T# discovery */
+#include "mvview.inc"   /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
 #if G6_MVFG
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/ps5-fg-lsfg picks LSFG */
@@ -575,7 +572,6 @@ static void poll_live_switches(void)
 {
     struct stat st;
     menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
-    dcbp_poll(); /* dcbprobe: arm on /data/ps5-fg-dcbdump, write the dump once captured */
     uint32_t want = g_gens_auto;
     if (sw_on("/data/ps5-fg-gens0"))
         want = 0;
@@ -661,6 +657,7 @@ static void poll_live_switches(void)
     }
 #if G6_MVVIEW
     mvview_poll();
+    dcbp_poll(); /* dcbprobe: arm on /data/ps5-fg-dcbdump, write the dump once captured */
 #endif
 #if G6_FSR3
     fsr3_poll(); /* first: mvfg_poll follows its answer in the same poll (FSR3 off -> MOTION at once, never LSFG between) */
@@ -951,14 +948,15 @@ static void inline_counters_append(void)
     flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "mvfg: %s ready %d switches %llu blocks %llu generating %llu | stale %s blocks %llu (no new motion: menus) "
          "upscaler calls %llu, per block 0:%llu 1:%llu 2:%llu 3+:%llu | cuts %s %llu (flag %llu, fov %llu) blocks %llu | "
-         "display %s, ours registered %s, format pauses %llu%s\n",
+         "mv_corrupt %llu (max %u) | display %s, ours registered %s, format pauses %llu%s\n",
          g_fg_on ? "ON" : "off (LSFG)", (int)g_fg_ready, (unsigned long long)g_fg_switches,
          (unsigned long long)g_fg_blocks, (unsigned long long)g_fg_gen_blocks, g_fg_stale_on ? "on" : "OFF",
          (unsigned long long)g_fg_stale_blocks, (unsigned long long)g_mv_calls,
          (unsigned long long)g_fg_call_hist[0], (unsigned long long)g_fg_call_hist[1],
          (unsigned long long)g_fg_call_hist[2], (unsigned long long)g_fg_call_hist[3], g_fg_cut_on ? "on" : "OFF",
          (unsigned long long)g_mv_cuts, (unsigned long long)g_mv_cuts_flag, (unsigned long long)g_mv_cuts_fov,
-         (unsigned long long)g_fg_cut_blocks, g_fg_hdr ? "10-bit" : "8-bit",
+         (unsigned long long)g_fg_cut_blocks, (unsigned long long)g_fg_mv_corrupt_blocks,
+         (unsigned)g_fg_mv_corrupt_max, g_fg_hdr ? "10-bit" : "8-bit",
          g_fg_reg_fmt < 0 ? "not known yet" : g_fg_reg_fmt ? "10-bit" : "8-bit", (unsigned long long)g_fg_fmt_blocks,
          g_fg_fmt_block ? " (PAUSED now)" : "");
     lsfg_hdr_counters_append();
@@ -1074,6 +1072,11 @@ static void present_now(const present_job &j)
             }
             else
                 g_cap_have = 0;
+        }
+        if (__atomic_load_n(&g_ui_real_left, __ATOMIC_ACQUIRE) > 0)
+        {
+            capture_image(j.real, j.seq, "real", j.gens, j.target);
+            __atomic_sub_fetch(&g_ui_real_left, 1, __ATOMIC_ACQ_REL);
         }
         g_last_real_rc = rc;
         g_real_flips++;
@@ -1220,8 +1223,15 @@ static void present_frame_job(const frame_job &j)
 #endif
 #if G6_MVFG
     mvfg_after_chain(j.seq, chain_ran); /* phase 2: the UI masks' self-check */
-#endif
-#if G6_MVFG
+    if (chain_ran && g_fg_tags_cpu)
+    {
+        ps5vk_flush_cpu_cache((const void *)&g_fg_tags_cpu[FG_TAG_MVC], 12);
+        const uint32_t bad = g_fg_tags_cpu[FG_TAG_MVC + (uint32_t)((j.seq + 1ull) % 3ull)];
+        if (bad > g_fg_mv_corrupt_max)
+            g_fg_mv_corrupt_max = bad;
+        if (bad >= 64u)
+            g_fg_mv_corrupt_blocks++;
+    }
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
     present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame, use_post});
 #else
@@ -1407,22 +1417,8 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * buffers never hold an old generated frame (the game keeps presenting them).
          * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
 #if G6_FSR3
-        /* the hybrid (mvfg.inc, /data/ps5-fg-hybrid): with FSR3, LSFG generates first and its UI pixels are saved;
-         * FSR3 then uses the frame count LSFG's Record used (g_hybrid_noadv) and the UI pixels go back over its frame */
-        const bool hybrid = g_hybrid_on && g_fsr3_on && g_fsr3_ready && g_fg_ready && !g_fg_copy && !g_fg_hdr &&
-                            gens >= 1 && gens <= 2;
-        bool hy_lsfg = false;
-        if (hybrid)
-        {
-            const uint64_t c0 = g_backend->Count();
-            hy_lsfg = g_backend->Record(cmd, gens, target) && lh_ok;
-            g_hybrid_noadv = g_backend->Count() != c0;
-            if (hy_lsfg && g_hybrid_noadv)
-                hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, false);
-        }
         /* the sharpening pass, once (post_rcas.inc): the real frame's dispatch before the generator's, which then
-         * builds its frames from the sharpened pictures. FSR3 (v0.9: the hybrid too - its restore below grades
-         * LSFG's UI pixels the same way; the sharpening leaves UI pixels alone anyway), or MOTION. */
+         * builds its frames from the sharpened pictures. FSR3 or MOTION. */
         {
             const chain_slot &ps = g_slots[(seq - 1) % 3];
             const bool prev_ran = ps.seq == seq - 1 && __atomic_load_n(&ps.state, __ATOMIC_ACQUIRE) == SLOT_CALLED;
@@ -1436,20 +1432,6 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                                          ? mvfg_record(cmd, seq, gens, target)
                                          : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
                                                     : (g_backend->Record(cmd, gens, target) && lh_ok)));
-        if (hybrid && hy_lsfg && g_hybrid_noadv && has_gens)
-        {
-            /* FSR3 read the sharpened pictures (post_slot from post_rcas_once): the UI pixels put back get the same
-             * colour grade; otherwise the old path grades every frame afterwards, these pixels with it */
-            float vib = 0.0f, con = 0.0f;
-            if (post_slot >= 0)
-            {
-                const post_push pp = post_constants(seq);
-                vib = pp.vibrance;
-                con = pp.contrast;
-            }
-            hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, true, vib, con);
-        }
-        g_hybrid_noadv = false;
         /* LSFG generated (or tried): the game's motion snapshot, and the Guard on its frames (mvfg.inc) */
         if (!(g_fsr3_on && g_fsr3_ready) && !(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
@@ -1614,11 +1596,26 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         else
             g_last_flip_tsc = now;
 
-        /* back-pressure from the display: while VideoOut still holds more than one frame's flips */
+        /* back-pressure from the display: while VideoOut still holds more than one frame's flips.
+         * At 60 Hz 2x (g_gens == 1), if pending stays >= 2 for 2+ consecutive flips (e.g. after menu close),
+         * drain back to <= 1 so take_buffer() stops hitting guard_waits (+16.7 ms latency) on every frame. */
         {
-            const int64_t limit = (int64_t)g_gens + 1;
+            static int s_over_run = 0;
+            int64_t limit = (int64_t)g_gens + 1;
             const uint64_t w0 = tsc();
             int64_t p = vo_pending((int32_t)b);
+#if G6_FSR3
+            const bool drain = g_fsr3_on; /* #153's drain: with FSR3 only (owner: Arctco's FSR3 work leaves MOTION alone) */
+#else
+            const bool drain = false;
+#endif
+            if (drain && g_gens == 1 && p >= 2)
+            {
+                if (++s_over_run >= 2)
+                    limit = 1;
+            }
+            else
+                s_over_run = 0;
             int spins = 0;
             while (p > limit && spins < 200)
             {
@@ -1630,6 +1627,8 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             {
                 g_bp_waits++;
                 g_bp_wait_ns += TSC_NS(w0, tsc());
+                if (p <= 1)
+                    s_over_run = 0;
             }
         }
         /* the gate: this frame's DCB goes to the GPU when we return, so hold it until the previous frame's

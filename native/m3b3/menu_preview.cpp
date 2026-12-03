@@ -60,18 +60,17 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = v[id];
     s.hdr = hdr;
-    static const char *const NAMES[] = {"AUTO", "SHARP", "CLEAN UI", "LIGHT", "NIGHT DRIVE", "CUSTOM"};
-    s.npresets = 5;
-    for (int k = 0; k < 6; k++)
+    static const char *const NAMES[] = {"AUTO", "SHARP", "LIGHT", "NIGHT DRIVE", "CUSTOM"};
+    s.npresets = 4;
+    for (int k = 0; k < 5; k++)
         s.preset_names[k] = NAMES[k];
     static const char *const HELP[] = {
         "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
         "The sharpest picture (FSR3 on a Pro, MOTION on a base):\nSets 40→120 · FSR3 · sharp MED · color SUBTLE · blur OFF",
-        "The cleanest HUD and menus: LSFG’s, over FSR3’s picture:\nSets 40→120 · HYBRID · sharp LOW · blur OFF",
         "The lightest on the GPU: LSFG at half flow, no sharpening:\nSets 40→120 · LSFG · sharp OFF · flow 50% · blur OFF",
         "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
-    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 5 ? v[IT_PRESET] : 5;
+    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 4 ? v[IT_PRESET] : 4;
     s.preset_help = HELP[p];
     s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
     s.out_now = out_now >= 0 ? out_now : v[IT_OUTPUT];

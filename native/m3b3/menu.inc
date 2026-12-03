@@ -301,7 +301,7 @@ static void mx_pad(int s, uint32_t pressed)
 }
 
 /* ---- presets ---- */
-#define MP_BUILTIN 4
+#define MP_BUILTIN 3
 #define MP_USER_MAX 10
 #define MP_AUTO_VAL -2 /* a player's "key=auto": what AUTO picks on this console */
 #define MP_DIR "/data/ps5-fg-presets"
@@ -330,7 +330,7 @@ struct mp_key
 };
 static const mp_key MP_KEYS[] = {
     {"mode", IT_MODE, {"40-120", "60-120", "30-60", "unlocked", "off"}},
-    {"generator", IT_GEN, {"motion", "lsfg", "fsr3", "hybrid", nullptr}},
+    {"generator", IT_GEN, {"motion", "lsfg", "fsr3", nullptr, nullptr}},
     {"sharpness", IT_RCAS, {"off", "low", "med", "high", nullptr}},
     {"color", IT_COLOR, {"off", "subtle", "vivid", "cinema", nullptr}},
     {"blur", IT_BLUR, {"on", "off", nullptr, nullptr, nullptr}},
@@ -345,7 +345,7 @@ static const mp_key MP_KEYS[] = {
 /* the built-in presets, worked out for this console, screen and output (memory only) */
 static void mp_builtin(int k, mp_preset &p)
 {
-    static const char *const NAMES[MP_BUILTIN] = {"AUTO", "SHARP", "CLEAN UI", "LIGHT"};
+    static const char *const NAMES[MP_BUILTIN] = {"AUTO", "SHARP", "LIGHT"};
     const bool pro = g_menu_model == 2, hdr = menu_hdr_now();
     snprintf(p.name, sizeof(p.name), "%s", NAMES[k]);
     p.file[0] = 0;
@@ -362,9 +362,7 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_FLOW] = 0;
     if (k == 1) /* SHARP: the best picture */
         p.v[IT_GEN] = G6_FSR3 && pro ? GEN_FSR3 : GEN_MOTION, p.v[IT_RCAS] = 2, p.v[IT_COLOR] = 1;
-    else if (k == 2) /* CLEAN UI: LSFG's HUD and menus (over FSR3's picture; the hybrid runs as FSR3 in HDR) */
-        p.v[IT_GEN] = G6_FSR3 ? GEN_HYBRID : GEN_LSFG;
-    else if (k == 3) /* LIGHT: the least GPU time */
+    else if (k == 2) /* LIGHT: the least GPU time */
         p.v[IT_GEN] = GEN_LSFG, p.v[IT_FLOW] = 1, p.v[IT_RCAS] = 0;
 }
 static void mp_builtins(void)
@@ -440,11 +438,8 @@ static const char *mp_make_help(int shown, bool stock)
     else if (shown == 1)
         snprintf(l1, sizeof(l1), "The sharpest picture (FSR3 on a Pro, MOTION on a base):");
     else if (shown == 2)
-        snprintf(l1, sizeof(l1), G6_FSR3 ? "The cleanest HUD and menus: LSFG’s, over FSR3’s picture:"
-                                         : "The cleanest HUD and menus: LSFG:");
-    else if (shown == 3)
         snprintf(l1, sizeof(l1), "The lightest on the GPU: LSFG at half flow, no sharpening:");
-    else if (shown > 3)
+    else if (shown > 2)
         snprintf(l1, sizeof(l1), "Yours, from /data/ps5-fg-presets/%s:", g_mp[shown].file);
     else if (stock)
         snprintf(l1, sizeof(l1), "The shipped defaults: nothing set yet. AUTO is the");
@@ -802,7 +797,7 @@ static void menu_read_switches(void)
     mx_load();
     g_ival[IT_MODE] = menu_mode_from_switches();
 #if G6_FSR3
-    g_ival[IT_GEN] = flag_on("fsr3") ? (flag_on("hybrid") ? GEN_HYBRID : GEN_FSR3) : flag_on("lsfg") ? GEN_LSFG : GEN_MOTION;
+    g_ival[IT_GEN] = flag_on("fsr3") ? GEN_FSR3 : flag_on("lsfg") ? GEN_LSFG : GEN_MOTION;
 #else
     g_ival[IT_GEN] = flag_on("lsfg") ? GEN_LSFG : GEN_MOTION; /* MOTION unless /data/ps5-fg-lsfg (mvfg.inc) */
 #endif
@@ -819,6 +814,8 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+    g_ival[IT_WEATHER] = flag_on("patch-weather") ? 1 : 0;
+    g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
     /* the output: 4K only with GAME TAA and /data/ps5-fg-output-4k (upscale_live.inc switches it through the game's
      * reset); otherwise the game's own 1440p */
     g_ival[IT_UPSCALER] = flag_on("upscaler-taa") ? UPS_TAA : UPS_OFF; /* OFF unless picked */
@@ -843,8 +840,8 @@ static void menu_write_switches(void)
     }
     const int gen = g_ival[IT_GEN];
 #if G6_FSR3
-    flag_set("fsr3", gen == GEN_FSR3 || gen == GEN_HYBRID);
-    flag_set("hybrid", gen == GEN_HYBRID); /* LSFG's HUD over FSR3's frame (loop_label_inline.inc) */
+    flag_set("fsr3", gen == GEN_FSR3);
+    flag_set("hybrid", false); /* the hybrid is gone (2026-12-03): an old switch is cleared */
 #endif
     flag_set("lsfg", gen == GEN_LSFG);
     flag_set("mvfg", gen == GEN_MOTION); /* the old opt-in flag, kept in step for older builds */
@@ -881,6 +878,11 @@ static void menu_write_switches(void)
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
+    flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
+    /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
+    flag_set("profile-balanced", g_ival[IT_RES] == 1);
+    flag_set("profile-fast", g_ival[IT_RES] == 2);
+    flag_set("profile-perf", g_ival[IT_RES] == 3);
     if (g_ival[IT_UPSCALER] != UPS_PSSR) /* live: upscale_live.inc puts its hook in / out */
         flag_set("upscaler-taa", g_ival[IT_UPSCALER] == UPS_TAA);
     menu_render_write(); /* live: upscale_live.inc asks for the game's reset (the render as its row was read) */
@@ -1717,9 +1719,9 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
-         "guard %d flow %d lsfghdr %d | overlay %d noblur %d skipintro %d | your XML patches on %d of %d)\n",
+         "guard %d flow %d lsfghdr %d | overlay %d noblur %d skipintro %d weather %d resolution %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_UIMASK], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW],
-         g_ival[IT_LSFGHDR],
-         g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], mx_count_on(), g_mx_n);
+         g_ival[IT_LSFGHDR], g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_WEATHER], g_ival[IT_RES],
+         mx_count_on(), g_mx_n);
 }

@@ -81,11 +81,10 @@ static volatile int g_mv_left = 0;
 static bool g_mv_flag_seen = false;
 /* the UI-layer capture (/data/ps5-ui-capture; UI-free generation, phase 1): the game composites its UI from its own
  * 3840x2160 RGBA8 layer (premultiplied, blended ONE / ONE_MINUS_SRC_ALPHA onto the display buffer after the scene's
- * composite - dcbprobe 7/8). Its image descriptor (T#, as the game's compose draw reads it; identical across frames
- * and sessions so far) is installed on the views; mvview.comp sees the 3840x2160 size and writes the layer's RGBA at
- * every 3rd texel. UI_CAPTURES captures (each as soon as the previous one is saved); for each, the real frames of its
- * seq and seq+1 (/data/ps5-cap-NN-<seq>-real.raw, mvview_before_present) - the frame the layer belongs to is one of them.
- * /data/ps5-fg-uidesc.txt (8 hex words) overrides the descriptor. */
+ * composite - dcbprobe 7/8). Its image descriptor (T#, as the game's compose draw reads it; auto-discovered by
+ * dcbprobe.inc or overridden via /data/ps5-fg-uidesc.txt) is installed on the views; mvview.comp sees the 3840x2160
+ * size and writes the layer's RGBA at every 3rd texel. UI_CAPTURES captures; for each, the real frames of seq and
+ * seq+1 are captured alongside (mvview_before_present). */
 #define UI_CAPTURES 3
 static uint32_t g_mv_ui_words[8] = {0xfbdd0800u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
                                     0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbdf06u};
@@ -250,8 +249,8 @@ static bool mv_install_hook(void)
 static void mv_save(uint64_t seq, uint64_t index)
 {
     char path[96];
-    snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-%s-%02llu-%llu.bin", g_mv_rec_ui ? "ui" : "mv", (unsigned long long)index,
-             (unsigned long long)seq);
+    snprintf(path, sizeof(path), "/data/ps5-framegen-logs/ps5-%s-%02llu-%llu.bin", g_mv_rec_ui ? "ui" : "mv",
+             (unsigned long long)index, (unsigned long long)seq);
     const uint64_t t0 = tsc();
     int64_t written = -1;
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
@@ -392,9 +391,7 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
 {
     const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
     /* 2026-12-02: the UI layer's descriptor at start too, not only when a UI capture is armed (bring-up thread, not the
-     * worker). The built-in one is a base PS5's: on a PS5 Pro 13.60 (stock eboot, PSSR kept, TileHeap 4700 MiB) the
-     * compose draw read 0xfbdbf80000 (dcbprobe), the built-in 0xfbdd080000 was another image and the self-check refused
-     * the masks (1-5 of 25 points the UI mark). Taken only if it is a 3840x2160 RGBA8 view like the built-in one. */
+     * worker). Taken only if it is a 3840x2160 RGBA8 view like the built-in one; manual file overrides auto-discovery. */
     {
         FILE *const f = fopen("/data/ps5-fg-uidesc.txt", "r");
         if (f)
@@ -404,8 +401,12 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
                             w[2] == g_mv_ui_words[2] && w[3] == g_mv_ui_words[3];
             fclose(f);
             if (ok)
+            {
                 memcpy(g_mv_ui_words, w, sizeof(w));
-            flog(L, "mvview: /data/ps5-fg-uidesc.txt %s (UI layer %#llx)\n", ok ? "taken" : "IGNORED (not 8 words of a 3840x2160 view)",
+                __atomic_store_n(&g_uiauto_state, 2, __ATOMIC_RELEASE); /* manual file overrides auto-discovery */
+            }
+            flog(L, "mvview: /data/ps5-fg-uidesc.txt %s (UI layer %#llx)\n",
+                 ok ? "taken" : "IGNORED (not 8 words of a 3840x2160 view)",
                  (unsigned long long)(((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8));
         }
     }
@@ -554,12 +555,11 @@ static void mvview_poll(void)
              (unsigned long long)g_mv_calls);
     }
     g_mv_flag_seen = want;
-    /* the UI-layer capture: consecutive frames, with the real frames captured alongside (/data/ps5-cap-*) */
+    /* the UI-layer capture: consecutive frames, with the real frames captured alongside */
     const bool ui_want = sw_on("/data/ps5-ui-capture"); /* the cached switch (no /data I/O on the worker) */
     if (ui_want && !g_mv_ui_flag_seen && g_mv_ready && __atomic_load_n(&g_mv_left, __ATOMIC_ACQUIRE) == 0 &&
         __atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) == MV_IDLE)
     {
-        /* an optional override of the descriptor: 8 hex words */
         FILE *const f = fopen("/data/ps5-fg-uidesc.txt", "r");
         if (f)
         {
@@ -568,20 +568,33 @@ static void mvview_poll(void)
                 memcpy(g_mv_ui_words, w, sizeof(w));
             fclose(f);
         }
-        /* the GPU reads through this descriptor: its base must be mapped (a GPU fault is worse than a skipped capture) */
         const uint64_t base = ((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8;
         void *start = nullptr, *end = nullptr;
         uint32_t prot = 0;
         const int q = sceKernelQueryMemoryProtection
                           ? sceKernelQueryMemoryProtection((void *)(uintptr_t)base, &start, &end, &prot)
                           : -1;
-        const bool mapped = q == 0 && (uint64_t)(uintptr_t)start <= base && base + 3840ull * 2160ull * 4ull <= (uint64_t)(uintptr_t)end;
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "uicap: UI layer %#llx: query rc %d, mapping %#llx .. %#llx prot %#x -> %s\n",
+        const uint64_t need_end = base + 3840ull * 2160ull * 4ull;
+        bool mapped = q == 0 && (uint64_t)(uintptr_t)start <= base;
+        uint64_t covered = mapped ? (uint64_t)(uintptr_t)end : 0;
+        for (int sp = 1; mapped && covered < need_end && sp < 16; sp++)
+        {
+            void *s2 = nullptr, *e2 = nullptr;
+            uint32_t p2 = 0;
+            if (sceKernelQueryMemoryProtection((void *)(uintptr_t)covered, &s2, &e2, &p2) != 0 ||
+                (uint64_t)(uintptr_t)s2 != covered || (uint64_t)(uintptr_t)e2 <= covered)
+                mapped = false;
+            else
+                covered = (uint64_t)(uintptr_t)e2;
+        }
+        mapped = mapped && covered >= need_end;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "uicap: UI layer %#llx: query rc %d, mapping %#llx .. %#llx prot %#x -> %s\n",
              (unsigned long long)base, q, (unsigned long long)(uintptr_t)start, (unsigned long long)(uintptr_t)end, prot,
              mapped ? "capturing" : "NOT mapped as expected - no capture");
         if (mapped)
         {
-            int fd = open("/data/ps5-mv-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            int fd = open("/data/ps5-framegen-logs/ps5-mv-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
             g_mv_index = 0;
@@ -592,9 +605,8 @@ static void mvview_poll(void)
             g_mv_ui = true;
             g_mv_spacing = 1;
             __atomic_store_n(&g_mv_left, UI_CAPTURES, __ATOMIC_RELEASE);
-            /* the real frames: the frame capture (loop_label_inline.inc), armed per UI capture in mvview_before_present */
             g_capture_index = 0;
-            fd = open("/data/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+            fd = open("/data/ps5-framegen-logs/ps5-cap-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0)
                 close(fd);
         }
@@ -657,15 +669,14 @@ static void mvview_record(VkCommandBuffer cmd, uint64_t seq, uint64_t misses_now
 }
 
 /* the present thread, before frame seq is presented: a UI-layer capture whose chain ran in this frame gets its real
- * frames - this one and the next (real only: the synchronous writes are what lost the first run's paired capture) */
+ * frames - this one and the next (real only, independent of the staged 4-frame capture) */
 #define UI_REAL_FRAMES 2
 static void mvview_before_present(uint64_t seq, bool ran)
 {
     if (!ran || !g_mv_rec_ui || __atomic_load_n(&g_mv_state, __ATOMIC_ACQUIRE) != MV_RECORDED || seq != g_mv_rec_seq ||
-        __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0)
+        __atomic_load_n(&g_ui_real_left, __ATOMIC_ACQUIRE) > 0)
         return;
-    g_capture_real_only = true;
-    __atomic_store_n(&g_capture_left, UI_REAL_FRAMES, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ui_real_left, UI_REAL_FRAMES, __ATOMIC_RELEASE);
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "uicap: seq %llu ran -> its real frames %llu and %llu captured with it\n",
          (unsigned long long)seq, (unsigned long long)seq, (unsigned long long)seq + 1);
 }

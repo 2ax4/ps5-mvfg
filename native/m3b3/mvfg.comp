@@ -81,17 +81,14 @@ const uint STALE = 0x80000000u;
 /* a slot whose frame starts a camera cut (HANDOFF item 55): tagged frame | CUT. Only B's tag is tested for it: the motion
  * from the frame before the cut to the cut frame is meaningless; the block after (A = the cut frame) is ordinary. */
 const uint CUT = 0x40000000u;
-/* the tags buffer: 0..15 the generators' (0..2 the snapshot slots, 3 the HUD check, 4..8 its votes - 9..11 cleared
- * with them - 15 the HUD elements' hold counters: FSR3 PR #128 fix2); the UI masks' from 16 so they never meet:
- * 16..18 the mask slots (the frame each holds), 19 the size PASS 10 saw (w << 16 | h), 20 the last frame PASS 10 ran for
- * (diagnostics), 21 the self-check's block, 32..63 its counts (one word per invocation: set << 16 | agreeing) */
-#define TAGS 256 /* 64..223: the self-check's brightness sums (5 floats per invocation) */
-/* the UI masks: 1 bit a 4K pixel (bit x & 31 of word y * MW + x / 32), 3 slots by frame, two planes each: plane 0 any
- * UI (alpha > 0), plane 1 opaque UI (alpha >= 250/255) - the self-check's (uimask run 5: UI fading in or out is
- * partly see-through, its display alpha not 255 yet, and turned the masks off for 3 frames seven times) */
-const uint OW = 3840u, OH = 2160u, MW = OW / 32u, MN = MW * OH, UIM_TAG = 16u, UIS_STAMP = 21u, UIS_TAG = 32u;
-/* after the 3 slots x 2 planes: the UI layer's colour at the self-check's 64 x 64 grid points, 4096 words a slot
- * (packUnorm4x8), written by PASS 10 with the masks; and the self-check's brightness sums in the tags */
+/* the tags buffer (256 words): 0..15 upstream layout (0..2 snap slots, 3 HUD check, 4..8 HUD votes, 9 MOTION NaN/Inf,
+ * 10 FSR3 NaN/Inf, 11 too-long MVs, 12..14 FSR3 frame tags / 13 Guard dref, 15 HUD hold counters); 16.. ours:
+ *   16..18 UI mask slot frame tags, 19 PASS 11 size diag, 20 PASS 11 last frame diag, 21 self-check stamp,
+ *   24..26 3-slot MV-corruption counters (PASS 0 / fi_mv_prep -> PASS 6 / fi_resolve / CPU telemetry),
+ *   32..63 self-check counts (32 invocations), 64..223 self-check brightness sums (5 floats x 32). */
+#define TAGS 256
+const uint OW = 3840u, OH = 2160u, MW = OW / 32u, MN = MW * OH;
+const uint UIM_TAG = 16u, UIS_STAMP = 21u, MVC_TAG = 224u, UIS_TAG = 32u;
 const uint SAMP_OFF = 6u * MN, UIS_STAT = 64u;
 /* the self-check's grid point i (0..4095): 64 columns 60 px apart from x 30, 64 rows 33 px apart from y 16 */
 ivec2 grid_pt(uint i) { return ivec2(int(i % 64u) * 60 + 30, int(i / 64u) * 33 + 16); }
@@ -379,7 +376,7 @@ void main()
 layout(set = 0, binding = 0, rgba16f) uniform image2D lvl0;
 layout(std430, set = 0, binding = 1) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 2) readonly buffer Snap { uvec2 px[]; } snap;
-layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[16]; } tags;
+layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[TAGS]; } tags;
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
 bool a_shows(ivec2 o, vec4 v, uint base)
 {
@@ -430,7 +427,7 @@ layout(std430, set = 0, binding = 5) buffer Tags { uint tag[TAGS]; } tags;
 layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[TAGS]; } tags;
 #endif
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
-layout(std430, set = 0, binding = 7) readonly buffer Masks { uint w[]; } masks; // the UI masks (PASS 10)
+layout(std430, set = 0, binding = 7) readonly buffer Masks { uint w[]; } masks; // the UI masks (PASS 11)
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
 /* the largest channel, and the per-channel difference of two colours - functions because the resolve writes them out
  * dozens of times and has to stay within what the console's shader compiler takes */
@@ -658,12 +655,27 @@ vec4 bytes(vec3 c, float a)
  * grey test was for dark asphalt at night), so the scene just outside each point (11 pixels out) must be seen moving
  * too: rim still while the world around it moves = up; few rim votes = down; anything else (a still or plain scene)
  * keeps the last answer. */
+/* #153 (Arctco) HUD rules, bit 15: set only by fsr3.inc for FSR3's pass 7 (owner: Arctco's FSR3 work must not touch
+ * MOTION) - the PQ -> SDR remap of the HUD tests in HDR, the phone box's 40 / 16 votes and 12-block hold, and holds
+ * that latch only while the centre of the screen moves. MOTION's pass 7 keeps main's rules. */
+const uint ARC_HUD = 32768u;
+vec3 hud_rgb(sampler2D s, ivec2 q)
+{
+    const vec3 v = fetch(s, q).rgb;
+    if ((pc.hud_mask & 2048u) == 0u || (pc.hud_mask & ARC_HUD) == 0u)
+        return v;
+    /* ST.2084 PQ (0..255 where 203-nit SDR white = ~148) -> SDR-equivalent 0..255 so HDR HUD edges match SDR tests */
+    const vec3 p = pow(clamp(v * (1.0 / 255.0), vec3(0.0), vec3(1.0)), vec3(0.0126833135));
+    const vec3 lin = pow(max(p - vec3(0.8359375), vec3(0.0)) / max(vec3(18.8515625) - vec3(18.6875) * p, vec3(1e-6)),
+                         vec3(6.2773946));
+    return pow(clamp(lin * (10000.0 / 203.0), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)) * 255.0;
+}
 bool rim_px(ivec2 q, ivec2 in_)
 {
-    const vec3 a = fetch(frameA, q).rgb, b = fetch(frameB, q).rgb;
+    const vec3 a = hud_rgb(frameA, q), b = hud_rgb(frameB, q);
     const vec3 d = abs(a - b);
     const float lo = min(b.r, min(b.g, b.b)), hi = mx3(b);
-    const vec3 i = fetch(frameB, in_).rgb;
+    const vec3 i = hud_rgb(frameB, in_);
     return mx3(d) < 6.0 && lo > 80.0 && hi - lo < 12.0 &&
            (b.r + b.g + b.b) - (i.r + i.g + i.b) >= 12.0;
 }
@@ -673,14 +685,14 @@ bool rim_px(ivec2 q, ivec2 in_)
  * and 4 in, in A and in B (offline: 22..26 of 26 points with the minimap up, 0..3 with it off or 40 px off the rim). */
 bool step_in(sampler2D s, ivec2 q, ivec2 o)
 {
-    const vec3 r = fetch(s, q).rgb;
-    const vec3 a = abs(r - fetch(s, q - o).rgb), b = abs(r - fetch(s, q + o).rgb);
+    const vec3 r = hud_rgb(s, q);
+    const vec3 a = abs(r - hud_rgb(s, q - o)), b = abs(r - hud_rgb(s, q + o));
     return a.r + a.g + a.b >= 18.0 && b.r + b.g + b.b >= 18.0;
 }
 bool rim_step(ivec2 q, ivec2 o) { return step_in(frameA, q, o) && step_in(frameB, q, o); }
 bool moving_px(ivec2 q)
 {
-    const vec3 d = abs(fetch(frameA, q).rgb - fetch(frameB, q).rgb);
+    const vec3 d = abs(hud_rgb(frameA, q) - hud_rgb(frameB, q));
     return mx3(d) >= 6.0;
 }
 /* on the minimap panel's rounded rectangle, grown by `grow` pixels */
@@ -703,11 +715,11 @@ bool compass_in(sampler2D s)
         float dark = 1e9;
         for (int i = 15; i <= 20; ++i)
         {
-            const vec3 v = fetch(s, ivec2(1920, 70) + DIRS[d] * i).rgb;
+            const vec3 v = hud_rgb(s, ivec2(1920, 70) + DIRS[d] * i);
             dark = min(dark, mx3(v));
         }
         rmax = max(rmax, dark);
-        const vec3 f = fetch(s, FILL[d]).rgb;
+        const vec3 f = hud_rgb(s, FILL[d]);
         flo = min(flo, min(f.r, min(f.g, f.b)));
         fhi = max(fhi, mx3(f));
     }
@@ -741,11 +753,19 @@ const uint FG_HUD_GROUPS = 128u;
  * ones in the high 16 - one slot per element, so five fit in tags 4..8). The
  * status bars are a thin horizontal health bar in this game: only 4..11 / 1..2 votes with it up (offline, four pairs,
  * 0 / 0 without), so their own lower threshold. */
-bool votes_up(uint e, uint nv, uint nh) { return e == 1u ? (nv >= 4u && nh >= 1u) : (nv >= 6u && nh >= 3u); }
+bool votes_up(uint e, uint nv, uint nh)
+{
+    if (e == 1u)
+        return nv >= 4u && nh >= 1u;
+    if (e == 3u && (pc.hud_mask & ARC_HUD) != 0u)
+        return nv >= 40u && nh >= 16u;
+    return nv >= 6u && nh >= 3u;
+}
 /* the elements stay up for HUD_HOLD blocks after their last vote (tags.tag[15], six bits each, kept by pass 7
  * half_ 0): a damage flash or a pulsing bar changes every pixel for a few frames and no still edge votes - the bars
- * were warped with the world then (capture 17532..17534) */
+ * were warped with the world then (capture 17532..17534). Phone gets a shorter hold (12 blocks). */
 const uint HUD_HOLD = 60u;
+const uint HUD_HOLD_PHONE = 12u;
 bool element_up(uint e, bool fresh)
 {
     const uint v = tags.tag[4u + e];
@@ -761,16 +781,10 @@ bool in_up_box(ivec2 q, bool money, bool bars, bool popup, bool phone, bool noti
 #if PASS == 7
 void main()
 {
-    /* phase 2: the UI masks' self-check (half_ 2, one group of 64). The game's 8-bit display buffer has alpha 255 on its
-     * UI (build 27's mark; uicap run 2: 99.97 % of the layer's opaque pixels, 9-16 % of the world in daylight). On a
-     * 64 x 64 grid, each invocation 64 points: how many are in B's mask, and how many of those are 255 in B. The CPU
-     * (mvfg_after_chain) turns the masks on only while they agree - a layer that is not the UI cannot. It proves the
-     * layer is UI, not that it is the right frame's (run 2 showed that; the block's place in the stream is fixed). */
+    /* phase 2: the UI masks' self-check (half_ 2, one group of 64; first 32 invocations do the work, 128 points each). */
     if (pc.half_ == 2u)
     {
         const uint li = gl_LocalInvocationIndex;
-        /* uimask run 3: of this one-group dispatch only invocations 0..31 ever wrote (words 32..63 never arrived, in
-         * every block): the first 32 do the work, 128 points each (point k * 32 + li: the whole 64 x 64 grid) */
         if (li >= 32u)
             return;
         const bool have = masks_for(pc.seq);
@@ -848,7 +862,8 @@ void main()
                 const uint j = i - base;
                 const int x = b.x + 4 + 12 * int(j % nx), y = b.y + 4 + 10 * int(j / nx);
                 const vec4 A0 = fetch(frameA, ivec2(x, y)), B0 = fetch(frameB, ivec2(x, y));
-                const vec3 a0 = A0.rgb, b0 = B0.rgb;
+                const bool arcv = (pc.hud_mask & ARC_HUD) != 0u; /* #153: FSR3's pass 7 only (hud_rgb) */
+                const vec3 a0 = arcv ? hud_rgb(frameA, ivec2(x, y)) : A0.rgb, b0 = arcv ? hud_rgb(frameB, ivec2(x, y)) : B0.rgb;
                 vec3 d = abs(a0 - b0);
                 /* 2026-12-01: or the same edge under a screen-wide tint (a damage flash moves every pixel's value
                  * but not the edge between two of them): the point within 40, the edge's step within 10 */
@@ -860,7 +875,7 @@ void main()
                 {
                     const ivec2 q = ivec2(x, y) + (k == 0 ? ivec2(4, 0) : ivec2(0, 4));
                     const vec4 A1 = fetch(frameA, q), B1 = fetch(frameB, q);
-                    const vec3 a1 = A1.rgb, b1 = B1.rgb;
+                    const vec3 a1 = arcv ? hud_rgb(frameA, q) : A1.rgb, b1 = arcv ? hud_rgb(frameB, q) : B1.rgb;
                     d = abs(a1 - b1);
                     const vec3 c = abs(b0 - b1), s = abs((a0 - a1) - (b0 - b1));
                     const bool still = d0 < 8.0 && max(d.r, max(d.g, d.b)) < 8.0;
@@ -887,13 +902,26 @@ void main()
     }
     if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u)
         return;
-    /* 2026-12-01: the hold counters (tags.tag[15], a byte per element) from the last block's votes, before they go */
+    /* 2026-12-01: the hold counters (tags.tag[15], 6 bits per element) from the last block's votes, before they go.
+     * Gate latching on actual center-screen motion so standing still over textured scenery never latches empty boxes. */
     {
+        const bool arc = (pc.hud_mask & ARC_HUD) != 0u; /* #153's latch gate and phone hold: FSR3 only */
+        uint moved = 0u;
+        for (int gy = 0; arc && gy < 4; ++gy)
+            for (int gx = 0; gx < 6; ++gx)
+            {
+                const ivec2 sp = ivec2(768 + gx * 460, 540 + gy * 360);
+                const vec3 sd = abs(hud_rgb(frameA, sp) - hud_rgb(frameB, sp));
+                if (max(sd.r, max(sd.g, sd.b)) >= 6.0)
+                    moved++;
+            }
+        const bool sceneMoving = !arc || moved >= 4u;
         uint hold = 0u;
         for (uint e = 0u; e < HUD_ELEMENTS; ++e)
         {
             const uint c = (tags.tag[15] >> (6u * e)) & 63u, v = tags.tag[4u + e];
-            const uint n = votes_up(e, v & 0xffffu, v >> 16) ? HUD_HOLD : (c > 0u ? c - 1u : 0u);
+            const uint hmax = (arc && e == 3u) ? HUD_HOLD_PHONE : HUD_HOLD;
+            const uint n = (sceneMoving && votes_up(e, v & 0xffffu, v >> 16)) ? hmax : (c > 0u ? c - 1u : 0u);
             hold |= n << (6u * e);
         }
         tags.tag[15] = hold;
@@ -1765,67 +1793,386 @@ void main()
     const vec4 gen = imageLoad(outImg, o);
     imageStore(outImg, o, vec4(mix(gen.rgb, her.rgb, a), gen.a));
 }
-#elif PASS == 9 // ---------------- the hybrid: LSFG's UI pixels kept over FSR3's generated frame ----------------
-/* 2026-12-02 (owner: "build the hybrid"). LSFG works on the finished frames alone, so the game's UI - still or
- * animated - comes out clean; FSR3 and MOTION move pixels with the game's motion vectors, which describe the world,
- * not the UI. In hybrid mode (mvfg.inc, /data/ps5-fg-hybrid with Generator FSR3) LSFG generates first, this pass
- * saves its UI pixels (half_ 0 / 1: generation 0 / 1), FSR3 generates, and this pass puts them back (half_ 2 / 3).
- * UI = the game's own mark in its 8-bit display buffer (alpha 255 on everything it draws as UI; the world is 0, 85 or
- * 170 - mvfg.comp ui_px) in frame A or B, at the pixel or 2 px beside it (outlines, a small move). SDR only: 10-bit
- * buffers carry no mark. The saved words live in MOTION's snapshot buffer, which nothing reads while FSR3 runs. */
-layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1
-layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j
-layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // (not used)
-layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys; // (not used)
-layout(std430, set = 0, binding = 4) buffer Save { uint w[]; } save;
-layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[16]; } tags; // (not used)
-layout(set = 0, binding = 6, rgba8) uniform image2D outImg;
-bool ui_mark(sampler2D s, ivec2 q, ivec2 hi) { return texelFetch(s, clamp(q, ivec2(0), hi), 0).a >= 0.86; }
-/* post_rcas.comp's apply_color, its SDR half (the hybrid is SDR only): keep the two the same */
-vec3 grade(vec3 c)
+#elif PASS == 9 // ---------------- the LSFG Guard (#153, Arctco): MOTION's Guard (PASS 8) with LPZ Framegen v1.2.1's head fix
+/* and HDR (LSFG's 10-bit views, the exact UI masks for the alpha mark). Dispatched for LSFG only (mvfg.inc
+ * lsfg_guard_record); MOTION keeps PASS 8 exactly as main has it. Its hud_mask bits are this pass's own (set by
+ * lsfg_guard_record): 1 sw 10-bit, 11 HDR output, 12 the exact masks, 14 the head fix. The hybrid that used this
+ * pass number is gone (owner, 2026-12-03). */
+/* 2026-12-02 (owner: "fix lossless"). LSFG generates the frame from the two real frames alone; on the player's head and
+ * hair its pixel-by-pixel guess flips from frame to frame (ghosting, flicker). After LSFG has written its generated
+ * frames, this pass finds the player with the game's own depth and motion (the snapshot pass 0 takes every block, as
+ * for MOTION) and, inside her outline, puts the CURRENT real frame moved by her own vector in place of LSFG's pixels.
+ * The idea and its tests follow LPZ Framegen's "Guard" (github.com/Lilpez/LPZ-Framegen, GPL-3.0, source/vg/
+ * vg_guard.comp): her depth taken where a third-person camera puts her, "near", "upright" (the point a little lower on
+ * the screen is not much nearer: a floor is), the same vector as its neighbourhood, far background close by.
+ * Five steps, one pipeline (pc.half_): 0 = her reference depth (one invocation, tags.tag[13]); 1 = a coarse mask of
+ * 8x8 render blocks holding something that near (keys, from GUARD_K0); 2 = that mask grown by GUARD_GROW blocks (keys,
+ * from GUARD_K1); 4 = one record per render pixel inside the mask (keys, from GUARD_P): her vector at the nearest
+ * point around, whether that point is "upright" with "far background close by", and how much of the pixel's 3x3
+ * neighbourhood is her; 3 = the generated frame at pc.t, from those records: blocks outside the mask are left as the
+ * generator made them (one read).
+ * 2026-12-02, v0.8: step 4 is new. Until then step 3 made every test itself (about 45 buffer reads) for each 4K pixel
+ * inside the mask, once per generated frame: on a PS5 Pro the Guard was MOTION's most expensive part (about 2 ms a
+ * real frame with the player close to the camera, 36 -> 38 fps without it). The tests now run once per render pixel
+ * and block; the count around the source point uses the vector found around that point, not around the generated
+ * pixel (the same on a body that moves as one).
+ * The keys buffer is MOTION's (its pass 1 clears both halves; the resolves have read them by now); MOTION does not
+ * run while LSFG generates. */
+layout(set = 0, binding = 0) uniform sampler2D frameA; // frame j-1 (t = 0)
+layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j   (t = 1): the real frame the player is taken from
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // (MOTION's; not used here)
+layout(std430, set = 0, binding = 3) buffer Keys { uint k[]; } keys;
+layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
+layout(std430, set = 0, binding = 5) buffer Tags { uint tag[TAGS]; } tags;
+layout(set = 0, binding = 6, rgba8) uniform image2D outImg; // LSFG's generated frame: read, and the player written in
+layout(std430, set = 0, binding = 7) readonly buffer Masks { uint w[]; } masks; // the UI masks (PASS 11)
+const uint GUARD_BW = RW / 8u;                     // the masks' stride: up to 320 x 180 blocks of 8x8 render pixels
+uint guard_bw() { return (pc.rw + 7u) / 8u; }       // the live render's blocks
+uint guard_bh() { return (pc.rh + 7u) / 8u; }
+const uint GUARD_K0 = 0u, GUARD_K1 = 65536u;       // the two masks in the keys buffer
+const int GUARD_GROW = 6;                          // 48 render px: her outline moves with her vector between frames
+const uint GUARD_P = RN;                           // the records: the keys buffer's second half, one a render pixel
+const uint GUARD_OK = 1u << 24;                    // the record's point is upright, with far background close by
+/* a record: her vector in 1/8 render px (12 bits each, +-256 px), GUARD_OK, and 7 bits of "how much is her" */
+uint gpack(vec2 m, bool ok, float a)
 {
-    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    if (pc.con > 0.0)
+    const ivec2 v = clamp(ivec2(round(m * 8.0)) + 2048, ivec2(0), ivec2(4095));
+    return uint(v.x) | (uint(v.y) << 12) | (ok ? GUARD_OK : 0u) | (uint(clamp(a, 0.0, 1.0) * 127.0 + 0.5) << 25);
+}
+vec2 gvec(uint rec) { return (vec2(float(rec & 4095u), float((rec >> 12) & 4095u)) - 2048.0) / 8.0; }
+uint gslot() { return slot_of(pc.seq) * RN; }
+uint gidx_rel(ivec2 q) { return uint(clamp(q.y, 0, int(pc.rh) - 1)) * RW + uint(clamp(q.x, 0, int(pc.rw) - 1)); }
+float gdepth(ivec2 q) { return uintBitsToFloat(snap.px[gslot() + gidx_rel(q)].y); }
+vec2 gmv(ivec2 q) { return unpackHalf2x16(snap.px[gslot() + gidx_rel(q)].x); }
+/* frame j-1's depth (A's), from its own slot: the resolve reads it there too */
+float gdepth_a(ivec2 q) { return uintBitsToFloat(snap.px[slot_of(pc.seq - 1u) * RN + gidx_rel(q)].y); }
+/* ---- 10-bit buffers (HDR output, LSFG only: hud_mask bit 1, 2026-12-02). When LSFG's own 10-bit path puts
+ * 2_10_10_10 descriptors on these views, bit 1 is clear and bit 11 alone says "HDR" (no alpha mark). With 10-bit
+ * the exact UI masks of both frames stand for the alpha mark (hud_mask bit 12). ---- */
+bool g10() { return (pc.hud_mask & 2u) != 0u; }
+vec4 gunpack(vec4 b)
+{
+    if (!g10())
+        return b;
+    const uvec4 u = uvec4(b * 255.0 + 0.5);
+    const uint w = u.r | (u.g << 8) | (u.b << 16) | (u.a << 24);
+    return vec4(float(w & 1023u), float((w >> 10) & 1023u), float((w >> 20) & 1023u), 0.0) / 1023.0 +
+           vec4(0.0, 0.0, 0.0, float(w >> 30));
+}
+vec4 genc(vec3 c, float a2)
+{
+    if (!g10())
+        return vec4(c, a2);
+    const uvec3 v = uvec3(clamp(c * 1023.0 + 0.5, vec3(0.0), vec3(1023.0)));
+    const uint w = v.r | (v.g << 10) | (v.b << 20) | (uint(clamp(a2 + 0.5, 0.0, 3.0)) << 30);
+    return vec4(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u), float(w >> 24)) / 255.0;
+}
+vec3 gtexel(sampler2D s, ivec2 q) { return gunpack(texelFetch(s, clamp(q, ivec2(0), textureSize(s, 0) - 1), 0)).rgb; }
+vec3 s4k(sampler2D s, vec2 p)
+{
+    const vec2 fsz = vec2(textureSize(s, 0));
+    if (!g10())
+        return textureLod(s, (p + 0.5) / fsz, 0.0).rgb;
+    const ivec2 i = ivec2(floor(p));
+    const vec2 f = p - vec2(i);
+    return mix(mix(gtexel(s, i), gtexel(s, i + ivec2(1, 0)), f.x), mix(gtexel(s, i + ivec2(0, 1)), gtexel(s, i + ivec2(1, 1)), f.x),
+               f.y);
+}
+bool gmask(uint frame, ivec2 q)
+{
+    q = clamp(q, ivec2(0), ivec2(int(OW) - 1, int(OH) - 1));
+    return ((masks.w[slot_of(frame) * 2u * MN + uint(q.y) * MW + uint(q.x >> 5)] >> uint(q.x & 31)) & 1u) != 0u;
+}
+bool gmasks_on()
+{
+    return (pc.hud_mask & 4096u) != 0u && tags.tag[UIM_TAG + slot_of(pc.seq)] == pc.seq &&
+           tags.tag[UIM_TAG + slot_of(pc.seq - 1u)] == pc.seq - 1u;
+}
+bool uimark(bool b, vec2 p)
+{
+    if ((pc.hud_mask & (2u | 2048u)) != 0u)
     {
-        c = clamp(c + pc.con * c * (1.0 - c) * (c - 0.5) * 4.0, vec3(0.0), vec3(1.0));
-        luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        if (!gmasks_on())
+            return false;
+        const uint f = b ? pc.seq : pc.seq - 1u;
+        const ivec2 i = ivec2(floor(p));
+        return gmask(f, i) || gmask(f, i + ivec2(1, 0)) || gmask(f, i + ivec2(0, 1)) || gmask(f, i + ivec2(1, 1));
     }
-    if (pc.vib > 0.0)
+    const ivec2 q = ivec2(round(p));
+    return (b ? texelFetch(frameB, clamp(q, ivec2(0), textureSize(frameB, 0) - 1), 0)
+              : texelFetch(frameA, clamp(q, ivec2(0), textureSize(frameA, 0) - 1), 0)).a >= 0.784;
+}
+float her_part(vec2 r, ivec2 ri, out vec3 her)
+{
+    her = vec3(0.0);
+    const uint here = keys.k[GUARD_P + uint(ri.y) * RW + uint(ri.x)];
+    if ((here & GUARD_OK) == 0u)
+        return 0.0;
+    const vec2 bm = gvec(here);
+    const vec2 src = r - bm * (1.0 - pc.t);
+    const ivec2 si = clamp(ivec2(round(src)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
+    if (keys.k[GUARD_K1 + uint(si.y >> 3) * GUARD_BW + uint(si.x >> 3)] == 0u)
+        return 0.0;
+    const uint there = keys.k[GUARD_P + uint(si.y) * RW + uint(si.x)];
+    const float a = float(there >> 25) / 127.0;
+    if (a <= 0.0)
+        return 0.0;
+    if (length(gvec(there) - bm) > 1.5 + 0.15 * length(bm))
+        return 0.0;
+    const vec2 fsz = vec2(textureSize(frameB, 0));
+    const vec2 so = (src + 0.5) * pc.s;
+    if (any(lessThan(so, vec2(1.0))) || any(greaterThanEqual(so, fsz - 1.0)))
+        return 0.0;
+    if (uimark(true, so - 0.5))
+        return 0.0;
+    her = s4k(frameB, so - 0.5);
+    return a;
+}
+/* ---- the head fix (LPZ Framegen v1.2.1's per-pixel check on her outline and around her, SDR + HDR) ---- */
+const uint GUARD_HEADFIX = 1u << 14;
+bool in_box(sampler2D s, vec2 p, vec3 G)
+{
+    const float TOL = 0.045;
+    vec3 mn = vec3(1.0), mx = vec3(0.0);
+    for (int j = 0; j < 9; ++j)
     {
-        const float mx = max(c.r, max(c.g, c.b));
-        const float mn = min(c.r, min(c.g, c.b));
-        c = clamp(mix(vec3(luma), c, 1.0 + pc.vib * (1.0 - (mx - mn))), vec3(0.0), vec3(1.0));
+        const vec3 c = s4k(s, p + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5);
+        mn = min(mn, c);
+        mx = max(mx, c);
     }
-    return c;
+    return all(greaterThanEqual(G, mn - TOL)) && all(lessThanEqual(G, mx + TOL));
+}
+vec2 gfollow(vec2 r, vec2 m, out ivec2 sp, out bool ok)
+{
+    const ivec2 lm = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
+    sp = clamp(ivec2(round(r)), ivec2(0), lm);
+    for (int j = 0; j < 3; ++j)
+    {
+        sp = clamp(ivec2(round(r - m * (1.0 - pc.t))), ivec2(0), lm);
+        m = gmv(sp);
+    }
+    ok = length(r - m * (1.0 - pc.t) - vec2(sp)) <= 1.5;
+    return m;
+}
+bool head_fix(ivec2 o, vec2 r, ivec2 ri, vec3 G, out vec3 res)
+{
+    res = G;
+    const ivec2 osz = imageSize(outImg);
+    if (o.x > osz.x / 4 && o.x < osz.x * 3 / 4 && o.y > osz.y * 11 / 20)
+        return false; /* LPZ's car zone */
+    const float e = float(pc.rw) / 2304.0;
+    const vec2 m0 = gmv(ri);
+    const float d00 = gdepth(ri);
+    const float rr0 = clamp(length(m0) + 6.0, 6.0, 160.0);
+    bool near_ = false;
+    for (int j = 0; j < 12 && !near_; ++j)
+    {
+        const float an = float(j & 3) * 1.5708 + 0.785 + float(j >> 2) * 0.39;
+        const float rj = j < 4 ? rr0 : (j < 8 ? 12.0 : 56.0) * e;
+        const ivec2 q = ivec2(round(r + vec2(cos(an), sin(an)) * rj));
+        const float dq = gdepth(q), rel = length(gmv(q) - m0);
+        near_ = (rel > 2.0 + 0.2 * length(m0) && (j < 8 || rel * 0.8 + 6.0 > rj)) || dq > d00 * 1.6 + 1e-6 ||
+                d00 > dq * 1.6 + 1e-6;
+    }
+    if (!near_)
+        return false;
+    ivec2 sa;
+    bool oka;
+    const vec2 ma = gfollow(r, m0, sa, oka);
+    const float da = gdepth(sa);
+    float bd = -1.0;
+    vec2 mb = vec2(0.0);
+    for (int j = 0; j < 12; ++j)
+    {
+        const float an = float(j & 3) * 1.5708 + float(j >> 2) * 0.5236;
+        const float rj = (j < 4 ? 4.0 : j < 8 ? 9.0 : 18.0) * e;
+        const ivec2 q = ri + ivec2(round(vec2(cos(an), sin(an)) * rj));
+        const float dq = gdepth(q);
+        if (dq > bd)
+        {
+            bd = dq;
+            mb = gmv(q);
+        }
+    }
+    vec2 mh = ma;
+    float dh = da;
+    if (bd > da * 1.1 + 1e-6 || !oka)
+    {
+        ivec2 sb;
+        bool okb;
+        mb = gfollow(r, mb, sb, okb);
+        const float db = gdepth(sb);
+        if (okb && (db > da || !oka))
+        {
+            mh = mb;
+            dh = db;
+        }
+    }
+    const vec2 cr = r - mh * (1.0 - pc.t), pr = r + mh * pc.t;
+    const vec2 co = (cr + 0.5) * pc.s - 0.5, po = (pr + 0.5) * pc.s - 0.5;
+    const vec2 OS = vec2(osz), RL = vec2(float(pc.rw) - 1.0, float(pc.rh) - 1.0);
+    bool c_ok = length(gmv(ivec2(round(cr))) - mh) < 1.0 + 0.1 * length(mh);
+    bool p_ok = tags.tag[slot_of(pc.seq - 1u)] == pc.seq - 1u && gdepth_a(ivec2(round(pr))) <= dh * 1.15 + 1e-5;
+    c_ok = c_ok && all(greaterThanEqual(co, vec2(1.0))) && all(lessThan(co, OS - 2.0)) &&
+           all(greaterThanEqual(cr, vec2(0.0))) && all(lessThan(cr, RL)) && !uimark(true, co);
+    p_ok = p_ok && all(greaterThanEqual(po, vec2(1.0))) && all(lessThan(po, OS - 2.0)) &&
+           all(greaterThanEqual(pr, vec2(0.0))) && all(lessThan(pr, RL)) && !uimark(false, po);
+    if (!(c_ok || p_ok))
+        return false;
+    if ((c_ok && in_box(frameB, co, G)) || (p_ok && in_box(frameA, po, G)))
+        return false;
+    if (in_box(frameB, vec2(o), G) && in_box(frameA, vec2(o), G))
+        return false;
+    const vec3 cs = s4k(frameB, co), ps = s4k(frameA, po);
+    res = c_ok ? cs : ps;
+    if (c_ok && p_ok)
+    {
+        const ivec2 ci = ivec2(round(cr));
+        const float d0 = gdepth(ci);
+        int flips = 0;
+        for (int j = 0; j < 4; ++j)
+        {
+            const float dq = gdepth(ci + ivec2(j == 0 ? 1 : j == 1 ? -1 : 0, j == 2 ? 1 : j == 3 ? -1 : 0));
+            if (dq > d0 * 1.3 + 1e-6 || d0 > dq * 1.3 + 1e-6)
+                flips++;
+        }
+        if (flips >= 3)
+            res = (cs + ps) * 0.5;
+    }
+    return true;
 }
 void main()
 {
-    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    const ivec2 osz = imageSize(outImg);
-    if (p.x >= osz.x || p.y >= osz.y)
+    /* only a fresh slot: frame j's own motion and depth (not a menu's left-over motion, not a camera cut) */
+    if (tags.tag[slot_of(pc.seq)] != pc.seq)
         return;
-    const uint g = pc.half_ & 1u;
-    const uint idx = g * uint(osz.x * osz.y) + uint(p.y * osz.x + p.x);
-    if (pc.half_ < 2u)
+    if (pc.half_ == 0u)
     {
-        const ivec2 hi = osz - 1;
-        bool ui = false;
-        for (int j = 0; j < 5 && !ui; ++j)
+        if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u)
+            return;
+        float dref = 0.0; /* reversed depth: larger = nearer. Where she stands: a row of points below the centre */
+        for (int j = 0; j < 5; ++j)
+            dref = max(dref, gdepth(ivec2(int(float(pc.rw) * (0.44 + 0.03 * float(j))), int(float(pc.rh) * 0.62))));
+        tags.tag[13] = floatBitsToUint(dref);
+        return;
+    }
+    const float dref = uintBitsToFloat(tags.tag[13]);
+    const float lim = dref * 0.6;
+    if (!(dref > 0.0))
+        return;
+    if (pc.half_ == 1u)
+    {
+        const uvec2 b = gl_GlobalInvocationID.xy;
+        if (b.x >= guard_bw() || b.y >= guard_bh())
+            return;
+        uint near = 0u;
+        for (int j = 0; j < 16 && near == 0u; ++j)
+            near = gdepth(ivec2(b * 8u) + ivec2((j & 3) * 2 + 1, (j >> 2) * 2 + 1)) >= lim ? 1u : 0u;
+        keys.k[GUARD_K0 + b.y * GUARD_BW + b.x] = near;
+        return;
+    }
+    if (pc.half_ == 2u)
+    {
+        const ivec2 b = ivec2(gl_GlobalInvocationID.xy);
+        if (b.x >= int(guard_bw()) || b.y >= int(guard_bh()))
+            return;
+        uint any_ = 0u;
+        for (int y = -GUARD_GROW; y <= GUARD_GROW && any_ == 0u; ++y)
+            for (int x = -GUARD_GROW; x <= GUARD_GROW && any_ == 0u; ++x)
+            {
+                const ivec2 q = clamp(b + ivec2(x, y), ivec2(0), ivec2(int(guard_bw()) - 1, int(guard_bh()) - 1));
+                any_ = keys.k[GUARD_K0 + uint(q.y) * GUARD_BW + uint(q.x)];
+            }
+        keys.k[GUARD_K1 + uint(b.y) * GUARD_BW + uint(b.x)] = any_;
+        return;
+    }
+    if (pc.half_ == 4u)
+    {
+        /* one record per render pixel inside the grown mask (the pixels outside it are never read) */
+        const ivec2 q0 = ivec2(gl_GlobalInvocationID.xy);
+        if (q0.x >= int(pc.rw) || q0.y >= int(pc.rh))
+            return;
+        if (keys.k[GUARD_K1 + uint(q0.y >> 3) * GUARD_BW + uint(q0.x >> 3)] == 0u)
+            return;
+        /* the nearest point around: her depth and her vector there (a dotted hair edge moves with her) */
+        float bd = -1.0;
+        vec2 bm = vec2(0.0);
+        ivec2 bq = q0;
+        for (int j = 0; j < 9; ++j)
         {
-            const ivec2 q = p + (j == 0 ? ivec2(0) : ivec2(j == 1 ? 2 : j == 2 ? -2 : 0, j == 3 ? 2 : j == 4 ? -2 : 0));
-            ui = ui_mark(frameA, q, hi) || ui_mark(frameB, q, hi);
+            const ivec2 q = q0 + (j == 0 ? ivec2(0) : j < 5 ? ivec2(j == 1 ? 3 : j == 2 ? -3 : 0, j == 3 ? 3 : j == 4 ? -3 : 0)
+                                                         : ivec2((j & 1) == 1 ? 7 : -7, j < 7 ? 7 : -7));
+            const float dq = gdepth(q);
+            if (dq > bd)
+            {
+                bd = dq;
+                bm = gmv(q);
+                bq = q;
+            }
         }
-        /* a saved UI pixel never packs to 0 (its alpha byte is forced to 255); 0 = not UI */
-        save.w[idx] = ui ? packUnorm4x8(vec4(imageLoad(outImg, p).rgb, 1.0)) : 0u;
+        uint rec = 0u;
+        if (bd >= lim)
+        {
+            /* upright: 3 % of the screen lower is not much nearer (on a floor every row down is nearer; on a body not) */
+            const int dy = max(int(pc.rh) * 3 / 100, 8);
+            bool ok = !(gdepth(bq + ivec2(0, dy)) > bd * 1.07);
+            /* far background close by (a floor seen from above has none: that is not her) */
+            if (ok)
+            {
+                bool far_ = false;
+                for (int j = 0; j < 16 && !far_; ++j)
+                {
+                    const float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.39;
+                    const ivec2 q = bq + ivec2(round(vec2(cos(an), sin(an)) * (j < 8 ? 40.0 : 110.0) * (float(pc.rw) / 2304.0)));
+                    far_ = gdepth(q) < bd * 0.75;
+                }
+                ok = far_;
+            }
+            /* how much of this pixel's neighbourhood is her: near, and moving with that vector */
+            const float tolm = 1.5 + 0.15 * length(bm);
+            int n = 0;
+            for (int j = 0; j < 9; ++j)
+            {
+                const ivec2 q = q0 + ivec2(j % 3 - 1, j / 3 - 1);
+                if (gdepth(q) >= lim && length(gmv(q) - bm) <= tolm)
+                    n++;
+            }
+            rec = gpack(bm, ok, smoothstep(3.0, 6.0, float(n)));
+        }
+        keys.k[GUARD_P + uint(q0.y) * RW + uint(q0.x)] = rec;
         return;
     }
-    const uint v = save.w[idx];
-    if (v != 0u)
-    {
-        /* v0.9: FSR3's frame came from the sharpened, graded pictures (pc.vib / pc.con set): the same grade here */
-        const vec3 c = unpackUnorm4x8(v).rgb;
-        imageStore(outImg, p, vec4(pc.vib > 0.0 || pc.con > 0.0 ? grade(c) : c, imageLoad(outImg, p).a));
-    }
+    /* half_ 3: the generated frame at time pc.t */
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 osz = imageSize(outImg);
+    if (o.x >= osz.x || o.y >= osz.y)
+        return;
+    /* 2026-12-02: never over the HUD. The HUD has no depth of its own: with a wall or a roof near the camera behind
+     * it (near, upright, sky beside it: "her" by every test), the Guard wrote the real frame, moved by the wall's
+     * vector, over the compass - its letters and markers slid along with the wall between two real frames (13.00
+     * captures in a fast pan: the S 60 px beside its place in each generated frame, a marker cut in half). The
+     * compass bar (its letters and its line are see-through) is left to the generator; so is any opaque UI, by the
+     * game's alpha (below, 8-bit buffers) - the minimap's panel and the markers on its rim are that, so the player
+     * standing behind the minimap is still drawn right up to it. */
+    if (o.x >= 1320 && o.x < 2520 && o.y >= 30 && o.y < 170)
+        return;
+    const vec2 r = (vec2(o) + 0.5) / pc.s - 0.5; /* render coordinates */
+    const ivec2 ri = clamp(ivec2(round(r)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
+    if (keys.k[GUARD_K1 + uint(ri.y >> 3) * GUARD_BW + uint(ri.x >> 3)] == 0u)
+        return;
+    /* opaque UI at this pixel in either real frame (8-bit: alpha mark; 10-bit: exact UI masks): left alone */
+    if (uimark(false, vec2(o)) || uimark(true, vec2(o)))
+        return;
+    const vec4 gen = gunpack(imageLoad(outImg, o));
+    vec3 her;
+    const float a = her_part(r, ri, her);
+    vec3 G = mix(gen.rgb, her, a);
+    /* LSFG: the head fix on her outline (part her) and around her - after the silhouette */
+    vec3 fixed_;
+    if ((pc.hud_mask & GUARD_HEADFIX) != 0u && a < 0.999 && head_fix(o, r, ri, G, fixed_))
+        G = fixed_;
+    if (a > 0.0 || G != gen.rgb)
+        imageStore(outImg, o, genc(G, gen.a));
 }
 #elif PASS == 11 // ---------------- UI mask (#138's pass 10): the game's UI layer (frame j+1's, live) -> 1 bit a pixel, slot j+1 ---------
 layout(set = 0, binding = 0) uniform texture2D ui_tex; // the game's UI layer through its own descriptor (mvview's view)

@@ -62,7 +62,9 @@ enum
     IT_OVERLAY, /* game patches */
     IT_BLUR,
     IT_SKIPINTRO,
-    IT_XML,    /* -> the players' own XML patches */
+    IT_WEATHER, /* "Dynamic weather" (HSgod's weather_fix, next launch) */
+    IT_RES,     /* the game's launch render resolution (next launch, native/one/patches.inc) */
+    IT_XML,     /* -> the players' own XML patches */
     IT_OUTPUT,  /* upscaling: the output resolution (live, GAME TAA) */
     IT_RENDER,  /* upscaling: the render resolution, live */
     IT_UPSCALE, /* the main page: -> the upscaling page */
@@ -84,8 +86,7 @@ enum
 {
     GEN_MOTION,
     GEN_LSFG,
-    GEN_FSR3,
-    GEN_HYBRID
+    GEN_FSR3
 };
 enum
 {
@@ -161,24 +162,24 @@ struct md_item
     bool info = false;             /* an action row that only tells something: no chevron */
     bool greyed = false;           /* shown, not changeable now (help says why) */
 };
-static const char *const MD_GEN_NAMES[4] = {"MOTION", "LSFG", "FSR3", "HYBRID"};
+static const char *const MD_GEN_NAMES[3] = {"MOTION", "LSFG", "FSR3"};
 static const md_item MD_IT[IT_COUNT] = {
     {"★", "Preset", 0, {}, ""}, /* values and help from md_state: the built-in presets and the players' own */
     {"⚡", "Mode", 5, {"40→120", "60→120", "30→60", "UNLOCKED", "OFF", "OTHER"}, ""}, /* help: MD_MODE_HELP */
-    {"✦", "Generator", G6_FSR3 ? 4 : 2, {"MOTION", "LSFG", "FSR3", "HYBRID"}, ""},  /* help: MD_GEN_HELP */
+    {"✦", "Generator", G6_FSR3 ? 3 : 2, {"MOTION", "LSFG", "FSR3"}, ""},  /* help: MD_GEN_HELP */
     {"◈", "Sharpness", 4, {"OFF", "LOW", "MED", "HIGH"},
      "FidelityFX RCAS sharpening on real & generated frames.\nSkips HUD elements. Applies at once (SDR + HDR)."},
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, scene changes, the character guard, LSFG’s\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "The stats overlay, motion blur, skip intro and your own\nXML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "Resolution, overlay, motion blur, skip intro, weather\nand your own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
     {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
     {"◉", "Character guard", 2, {"ON", "OFF"},
-     "The player from the real frame inside their outline:\nno ghosting around them. SDR, MOTION and LSFG."},
+     "The player from the real frame inside their outline:\nno ghosting around them. MOTION (SDR) and LSFG."},
     {"≋", "LSFG flow scale", 4, {"AUTO", "50%", "75%", "100%"},
      "LSFG’s optical-flow resolution: lower is faster.\nApplies at the next launch."},
     {"☀", "LSFG in HDR", 2, {"OFF", "ON"}, "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
@@ -188,6 +189,10 @@ static const md_item MD_IT[IT_COUNT] = {
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
+    {"☀", "Dynamic weather", 2, {"OFF", "ON"},
+     "Rain, clouds & storms instead of always sunny.\nHSgod’s fix (experimental). At the next launch."},
+    {"▦", "Launch resolution", 4, {"QUALITY 1440P", "BALANCED 1260P", "FAST 1188P", "PERF 1116P"},
+     "The game’s launch render resolution, upscaled to 4K:\nlower is faster (GPU headroom). At the next launch."},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
     {"▦", "Output", 2, {"1440P", "4K"}, ""}, /* help: MD_OUT_HELP */
@@ -206,11 +211,10 @@ static const char *const MD_MODE_HELP[6] = {
     "No 30 fps cap and no frame generation: real frames\nonly, as fast as the game runs. At the next launch.",
     "No frame generation: the game’s own 30 fps, real\nframes only. The frame rate: at the next launch.",
     "Your /data switches make a mix no mode stands for.\nLeft / right picks a mode."};
-static const char *const MD_GEN_HELP[4] = {
+static const char *const MD_GEN_HELP[3] = {
     "The game’s own motion vectors: the sharpest picture.\nThe character guard (Tuning) keeps the player clean.",
     "Lossless Scaling’s frame generation: the cleanest HUD\nand menus. Its flow scale (Tuning) sets its cost.",
-    "AMD FidelityFX FSR 3.1 frame generation: sharp, and\nnative in HDR.",
-    "FSR3’s picture with LSFG’s HUD and menus on top.\nSDR only: in HDR it runs as FSR3."};
+    "AMD FidelityFX FSR 3.1 frame generation: sharp, and\nnative in HDR."};
 static const char *const MD_HUD_HELP[4] = {
     "The minimap and HUD from the real frame while they\nare seen, their rectangles kept sharp.",
     "The minimap and HUD boxes always from the real frame.\nBest in HDR, where seeing them is harder.",
@@ -268,7 +272,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
         else if (id == IT_MODE)
             it.help = MD_MODE_HELP[v >= 0 && v <= MODE_OTHER ? v : 0];
         else if (id == IT_GEN)
-            it.help = MD_GEN_HELP[v >= 0 && v <= GEN_HYBRID ? v : 0];
+            it.help = MD_GEN_HELP[v >= 0 && v <= GEN_FSR3 ? v : 0];
         else if (id == IT_HUD)
             it.help = MD_HUD_HELP[v >= 0 && v <= HUD_OTHER ? v : 0];
         else if (id == IT_SAVE)
@@ -305,16 +309,16 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
 static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
-    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_XML};
+    static const int PATCHES[] = {IT_RES, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_XML};
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;
-    if (gen != GEN_LSFG) /* MOTION and FSR3 (the hybrid's picture) read the masks; LSFG does not */
+    if (gen != GEN_LSFG || s.hdr) /* MOTION, FSR3 and LSFG in HDR read the exact UI masks */
         tuning[n++] = IT_UIMASK;
     tuning[n++] = IT_SCENE;
-    if ((gen == GEN_MOTION || gen == GEN_LSFG) && !s.hdr)
+    if (gen == GEN_LSFG || (gen == GEN_MOTION && !s.hdr))
         tuning[n++] = IT_GUARD;
-    if (gen == GEN_LSFG || gen == GEN_HYBRID)
+    if (gen == GEN_LSFG)
         tuning[n++] = IT_FLOW;
     if (gen == GEN_LSFG && s.hdr)
         tuning[n++] = IT_LSFGHDR;
