@@ -6,8 +6,12 @@
  *
  * When a profile is applied (at this payload's start, before the launch hook reads the patches' switches):
  *   - on request: the folder /data/ps5-fg-profile-<id> exists -> that profile is applied and the folder removed;
- *   - by itself, once: no SETTINGS switch is set at all and no profile was applied before -> the built-in profile for
- *     this console model and firmware, if there is one. A console with settings of its own is left as it is.
+ *   - by itself: no SETTINGS switch is set at all -> the built-in profile for this console model and firmware: the
+ *     11.60 Pro's working profile, else "default" (v0.9 TEST 4: the game's motion blur off, as every preset has it).
+ *     The menu always leaves the generator's and the HUD's switches, so "no settings" means the menu never wrote here:
+ *     a clean install, or every switch deleted by hand. A console with settings of its own is left as it is, the
+ *     game's blur included. (Up to TEST 3 this was once per console: the mark below kept a console whose switches were
+ *     all deleted on the defaults, and testers had been told to delete them while keeping the logs folder.)
  * What happened is in the loader log, and the last applied profile's id in <logs>/ps5-fg-profile.txt.
  * Included by ps5fg.c after patches.inc (gp_model) - FG_PROFILE_ROOT and the two hooks below exist for the host test. */
 #ifndef FG_PROFILE_ROOT
@@ -24,18 +28,27 @@ struct fg_profile {
     uint32_t fw;       /* 0x11600000 = 11.60 (the low 16 bits are ignored); 0 = any */
     const char *on[FG_PROFILE_MAX_ON];
 };
-/* the switches the in-game menu writes: a profile sets all of these, the listed ones on and the rest off */
+/* the switches the in-game menu writes (menu.inc menu_write_switches, 2026-12-03; up to TEST 3 this was the v0.5 list)
+ * and the older game-patch ones: a profile sets all of these, the listed ones on and the rest off. The players' XML
+ * entries (xml-*) and presets are not settings here: a profile leaves them as they are. */
 static const char *const FG_SETTINGS[] = {
-    "mvfg", "lsfg", "gens0", "gens1", "huddetect", "hudalways", "nostale", "nocut", "nohudmask", "lsfg-hdr",
-    "flow50", "flow75", "flow100", "nosuspend", "stats",
+    "mvfg", "lsfg", "fsr3", "hybrid", "gens0", "gens1", "huddetect", "hudalways", "nohudmask", "nostale", "nocut",
+    "noguard", "nouimask", "uimaskdebug", "lsfg-hdr", "flow50", "flow75", "flow100", "antilag", "nosuspend", "stats",
+    "rcas-low", "rcas-med", "rcas-high", "color-subtle", "color-vivid", "color-cinema",
+    "upscaler-taa", "render-1080", "render-720", "output-4k", "noauto",
+    "profile-balanced", "profile-fast", "profile-perf",
     "patch-fps-unlock", "patch-fps-40", "patch-fps-full", "patch-120hz", "patch-noblur", "patch-fpscounter",
-    "patch-gpumem", "patch-skipintro", "patch-closefix"};
+    "patch-gpumem", "patch-skipintro", "patch-closefix", "patch-weather"};
 static const struct fg_profile FG_PROFILES[] = {
     /* the settings every 11.60 Pro session of the picture work ran with (2026-11-29 .. 12-01): 40 -> 120 with motion
      * vectors (the default generator: no switch), the display at 120 Hz, the game locked to 40, motion blur off (it
      * smears what moves by itself and reads as ghosting), no intro logos, the close-game fix */
     {"pro-11.60", "Working profile - PS5 Pro 11.60", GP_MODEL_PRO, 0x11600000u,
      {"patch-fps-40", "patch-120hz", "patch-noblur", "patch-skipintro", "patch-closefix", "nosuspend", NULL}},
+    /* any other console (v0.9 TEST 4): the stock defaults with the game's motion blur off, as every preset has it -
+     * blur smears what moves, and frame generation makes ghosts of it. Its id is not balanced / fast / perf / s<NN>:
+     * /data/ps5-fg-profile-<those> are the launch resolution's switches (patches.inc) */
+    {"default", "Default - motion blur off", GP_MODEL_UNKNOWN, 0u, {"patch-noblur", NULL}},
 };
 #define FG_PROFILE_N (sizeof(FG_PROFILES) / sizeof(FG_PROFILES[0]))
 
@@ -52,7 +65,7 @@ static int fg_switch_on(const char *sw) {
     return stat(path, &st) == 0;
 }
 static void fg_profile_apply(const struct fg_profile *p, const char *why) {
-    char path[128], set[256], cleared[384];
+    char path[128], set[256], cleared[768]; /* FG_SETTINGS grew to 45 names (TEST 4) */
     size_t ns = 0, nc = 0;
     set[0] = cleared[0] = 0;
     for (size_t i = 0; i < sizeof(FG_SETTINGS) / sizeof(FG_SETTINGS[0]); i++) {
@@ -82,7 +95,7 @@ static void fg_profile_apply(const struct fg_profile *p, const char *why) {
     out("profile: \"%s\" (%s) applied - %s. On:%s.%s%s%s Change any of it in the in-game menu.\n", p->title, p->id, why, set,
         nc ? " Switched off:" : "", nc ? cleared : "", nc ? "." : "");
 }
-/* at the payload's start: a requested profile, else the console's own one on a console that has no settings yet */
+/* at the payload's start: a requested profile, else the console's built-in one on a console that has no settings */
 static void fg_profiles(int model, uint32_t fw) {
     char path[128];
     struct stat st;
@@ -94,23 +107,26 @@ static void fg_profiles(int model, uint32_t fw) {
             return;
         }
     }
-    if (stat(FG_PROFILE_MARK, &st) == 0)
-        return; /* a profile was applied before, or this console had its own settings: nothing by itself */
     for (size_t i = 0; i < sizeof(FG_SETTINGS) / sizeof(FG_SETTINGS[0]); i++)
         if (fg_switch_on(FG_SETTINGS[i])) {
+            if (stat(FG_PROFILE_MARK, &st) == 0)
+                return; /* said before (or a profile was applied then): nothing to do */
             int fd = open(FG_PROFILE_MARK, O_WRONLY | O_CREAT | O_TRUNC, 0777);
             if (fd >= 0) {
                 (void)write(fd, "own settings\n", 13);
                 close(fd);
             }
             out("profile: this console has settings of its own: left as they are (a profile is applied with the folder "
-                "/data/ps5-fg-profile-<id>; built in: %s)\n", FG_PROFILES[0].id);
+                "/data/ps5-fg-profile-<id>; built in: %s, %s)\n",
+                FG_PROFILES[0].id, FG_PROFILES[FG_PROFILE_N - 1].id);
             return;
         }
+    /* no settings at all: the menu never wrote here - whatever the mark says (the logs folder outlives the switches) */
     for (size_t i = 0; i < FG_PROFILE_N; i++) {
         const struct fg_profile *p = &FG_PROFILES[i];
         if ((p->model == GP_MODEL_UNKNOWN || p->model == model) && (!p->fw || (p->fw & 0xffff0000u) == (fw & 0xffff0000u))) {
-            fg_profile_apply(p, "no settings on this console yet, and it is the profile for this model and firmware");
+            fg_profile_apply(p, "no settings on this console (a clean install, or its switches were deleted), and it is "
+                                "the profile for this model and firmware");
             return;
         }
     }

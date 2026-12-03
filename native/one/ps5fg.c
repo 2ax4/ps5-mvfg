@@ -288,7 +288,10 @@ static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our c
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
-#include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or once) */
+#include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or on a clean console) */
+#if ONE_TESTER
+#include "cleanup.inc" /* v0.9 TEST 4: what earlier test rounds left in /data, removed at the start */
+#endif
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif
@@ -510,14 +513,18 @@ static void sensors_finish(void) {
 #endif
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
  * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
- * rules were off for days), so they are listed at every start. Not listed (v0.5.1): what the in-game menu writes - the
- * players' own settings - and the files the launcher and the payload keep there. */
+ * rules were off for days), so they are listed at every start. Not listed: what the in-game menu writes - the players'
+ * own settings, FG_SETTINGS (profiles.inc; up to TEST 3 a v0.5.1 list here, so colour, sharpening and presets were
+ * listed too) - their presets and XML entries, and the files the launcher and the payload keep there. */
 static int switch_is_normal(const char *sw) {
-    static const char *const SAME[] = {"mvfg", "lsfg", "gens0", "gens1", "huddetect", "hudalways", "nostale", "nocut",
-                                       "nohudmask", "lsfg-hdr", "stats", "nosuspend", "patches", "loader.txt",
-                                       "auto.txt", "auto.pid", "autoarm", "armed.pid", "events.txt", "sensors.txt",
-                                       "m2inj.txt"};
+    static const char *const SAME[] = {"patches",     "presets",      "loader.txt", "loader-prev.txt", "auto.txt",
+                                       "auto.pid",    "autoarm",      "armed.pid",  "events.txt",      "sensors.txt",
+                                       "m2inj.txt",   "pad.txt",      "preset-list.txt", "xml-list.txt", "uimask-ok.txt",
+                                       "profile.txt"};
     static const char *const START[] = {"flow", "patch-", "xml-", "profile-"};
+    for (size_t i = 0; i < sizeof(FG_SETTINGS) / sizeof(FG_SETTINGS[0]); i++)
+        if (!strcmp(sw, FG_SETTINGS[i]))
+            return 1;
     for (size_t i = 0; i < sizeof(SAME) / sizeof(SAME[0]); i++)
         if (!strcmp(sw, SAME[i]))
             return 1;
@@ -557,6 +564,9 @@ int main(void) {
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
+#if ONE_TESTER
+    fg_cleanup(); /* first: a debug switch left by an earlier test is neither a setting nor worth reporting */
+#endif
     {
         int64_t mib = 0;
         fg_profiles(gp_model(&mib), kernel_get_fw_version()); /* before the switches are read and reported */
