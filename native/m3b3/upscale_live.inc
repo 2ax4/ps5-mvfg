@@ -371,6 +371,135 @@ static bool ul_request_reset(const char *why, bool say)
     return true;
 }
 
+/* ---- the L3+R3 effect at a lower render (2026-12-04, HANDOFF items 120-122) ----
+ * The full-screen effect L3+R3 starts draws its own scene into a render-size pair (colour RGBA8 + mask 8_8), and its
+ * tonemap (then a blur and a composite) samples an OUTPUT-size pair. As launched the two sizes are the same and the
+ * picture is right. At a lower render, the game's reset makes a separate output-size pair (2560x1440) that no pass of
+ * the frame draws into: the tonemap samples memory that now holds streamed texture pages - the tiles testers called a
+ * "zoom". The game keeps both in a global at eboot +0xe7c5590: per image (colour at +0x00, mask at +0x18) the
+ * render-size texture object, and 8 bytes on a render-target view of the output-size one (view vtable eboot
+ * +0xa398cf8, its texture object at +8). A texture object (vtable eboot +0xa398c50): base address +0x18, height << 16
+ * | width +0x38, format and flags +0x3c, its descriptor-heap entry +0x78 (32 bytes, the T#; the heap is the game's
+ * 4 MiB one, 32-byte entries). Here, after each reset of ours with the hook in: when the two objects' sizes differ and
+ * their formats match, every heap entry byte-identical to the output-size image's (two descriptor sets hold one each)
+ * gets the render-size descriptor of its own set (the nearest entry whose words 0-3 are the render-size image's), so
+ * the effect samples the scene it drew, as at the launch size (sampling is by UV, so the size does not matter).
+ * Checked by hand on the Pro 13.00 first (native/m2r/pokecopy.c copied the four entries live): the effect's picture
+ * was right again. */
+#define UL_FX_GLOBAL (GAME_BASE + 0xe7c5590ull)
+#define UL_VT_TEX (GAME_BASE + 0xa398c50ull)
+#define UL_VT_RTV (GAME_BASE + 0xa398cf8ull)
+#define UL_FX_SCAN (2ull << 20)     /* the heap searched on each side of the output-size image's own entry */
+#define UL_FX_NEAR (256ull * 32ull) /* how far from a copy its set's render-size entry may be */
+
+/* [p, p + n) mapped with at least `need` (1 read, 3 read + write) - the only gate before the game's memory here */
+static bool ul_mem_ok(uint64_t p, uint64_t n, uint32_t need)
+{
+    if (!sceKernelQueryMemoryProtection || p < 0x10000ull || p >= 0x0000800000000000ull || !n)
+        return false;
+    void *s = nullptr, *e = nullptr;
+    uint32_t pr = 0;
+    if (sceKernelQueryMemoryProtection((void *)(uintptr_t)p, &s, &e, &pr) != 0)
+        return false;
+    return (pr & need) == need && (uint64_t)(uintptr_t)s <= p && p + n <= (uint64_t)(uintptr_t)e;
+}
+static inline uint64_t ul_q(uint64_t p) { return *(const volatile uint64_t *)(uintptr_t)p; }
+
+/* a texture object's heap entry, checked (its T#'s word 0 is the object's base >> 8, or alt's: an entry re-pointed
+ * here before); 0 if anything is off */
+static uint64_t ul_tex_entry(uint64_t t, uint64_t alt)
+{
+    if (!t || (t & 7) || !ul_mem_ok(t, 0x80, 1) || ul_q(t) != UL_VT_TEX)
+        return 0;
+    const uint64_t e = ul_q(t + 0x78), base = ul_q(t + 0x18);
+    if (!e || (e & 0x1f) || !base || (base & 0xff) || !ul_mem_ok(e, 32, 3))
+        return 0;
+    const uint32_t w0 = *(const volatile uint32_t *)(uintptr_t)e;
+    return w0 == (uint32_t)(base >> 8) || (alt && w0 == (uint32_t)(alt >> 8)) ? e : 0;
+}
+
+static uint32_t g_ul_fx_fixed = 0;  /* heap entries re-pointed this launch */
+static uint32_t g_ul_fx_said = ~0u; /* the reset count the "not found" line was written for */
+static void ul_fx_check(void)
+{
+    const uint32_t resets = __atomic_load_n(&g_ul_resets_done, __ATOMIC_ACQUIRE);
+    if (!ul_mem_ok(UL_FX_GLOBAL, 0x30, 1))
+        return;
+    static const char *const what[2] = {"colour", "mask"};
+    for (int k = 0; k < 2; k++)
+    {
+        const uint64_t g = UL_FX_GLOBAL + 0x18ull * (uint64_t)k;
+        const uint64_t rt = ul_q(g), rv = ul_q(g + 8);
+        const uint64_t ot = (rv && !(rv & 7) && ul_mem_ok(rv, 0x10, 1) && ul_q(rv) == UL_VT_RTV) ? ul_q(rv + 8) : 0;
+        const uint64_t er = ul_tex_entry(rt, 0), eo = er ? ul_tex_entry(ot, ul_q(rt + 0x18)) : 0;
+        if (!er || !eo)
+        {
+            if (g_ul_fx_said != resets && g_ul_applied != UL_KEEP)
+            {
+                g_ul_fx_said = resets;
+                flog(UL_LOG, "upscale: the L3+R3 effect's %s images were not found (eboot +0xe7c5590: %#llx / %#llx, "
+                             "objects %s / %s): its picture is not checked\n",
+                     what[k], (unsigned long long)rt, (unsigned long long)rv, er ? "ok" : "not a texture",
+                     eo ? "ok" : "not a texture");
+            }
+            continue;
+        }
+        const uint64_t ir = ul_q(rt + 0x38), io = ul_q(ot + 0x38);
+        if (rt == ot || (uint32_t)ir == (uint32_t)io || (ir >> 32) != (io >> 32))
+            continue; /* one pair (the same size), or not the pair this is about (another format) */
+        uint32_t R[8], O[8];
+        for (int i = 0; i < 8; i++)
+        {
+            R[i] = ((const volatile uint32_t *)(uintptr_t)er)[i];
+            O[i] = ((const volatile uint32_t *)(uintptr_t)eo)[i];
+        }
+        if (memcmp(R, O, 16) == 0)
+            continue; /* done already */
+        static uint64_t failed[2] = {};
+        const uint64_t key = eo ^ ((uint64_t)O[0] << 32) ^ R[0];
+        if (failed[k] == key)
+            continue; /* found no copy to re-point for this pair before: said once */
+        void *s = nullptr, *e = nullptr;
+        uint32_t pr = 0;
+        if (sceKernelQueryMemoryProtection((void *)(uintptr_t)eo, &s, &e, &pr) != 0 || (pr & 3u) != 3u)
+            continue;
+        const uint64_t ms = (uint64_t)(uintptr_t)s, me = (uint64_t)(uintptr_t)e;
+        const uint64_t lo = eo - (eo - ms < UL_FX_SCAN ? (eo - ms) & ~31ull : UL_FX_SCAN);
+        const uint64_t hi = me - eo < UL_FX_SCAN ? me : eo + UL_FX_SCAN;
+        int n = 0, orphans = 0;
+        for (uint64_t a = lo; a + 32 <= hi; a += 32)
+        {
+            if (memcmp((const void *)(uintptr_t)a, O, 32) != 0)
+                continue;
+            uint64_t y = 0; /* this set's render-size entry: the nearest one, either side */
+            for (uint64_t d = 32; d <= UL_FX_NEAR && !y; d += 32)
+            {
+                if (a + d + 32 <= hi && memcmp((const void *)(uintptr_t)(a + d), R, 16) == 0)
+                    y = a + d;
+                else if (a >= lo + d && memcmp((const void *)(uintptr_t)(a - d), R, 16) == 0)
+                    y = a - d;
+            }
+            if (!y)
+            {
+                orphans++;
+                continue;
+            }
+            volatile uint64_t *dst = (volatile uint64_t *)(uintptr_t)a;
+            const volatile uint64_t *src = (const volatile uint64_t *)(uintptr_t)y;
+            for (int i = 3; i >= 0; i--) /* word 0 (the base) last */
+                dst[i] = src[i];
+            n++;
+        }
+        g_ul_fx_fixed += (uint32_t)n;
+        failed[k] = n ? 0 : key;
+        flog(UL_LOG, "upscale: the L3+R3 effect's %s: its tonemap samples an output-size image (%ux%u, %#llx) no pass "
+                     "draws at this render - %d descriptor(s) now show the render-size one it drew (%ux%u, %#llx)%s\n",
+             what[k], (uint32_t)io & 0xffffu, (uint32_t)io >> 16, (unsigned long long)ul_q(ot + 0x18), n,
+             (uint32_t)ir & 0xffffu, (uint32_t)ir >> 16, (unsigned long long)ul_q(rt + 0x18),
+             orphans ? " (some copies had no render-size entry near them: left)" : "");
+    }
+}
+
 /* with the live switches (the worker, twice a second) */
 static void ul_poll(void)
 {
@@ -428,6 +557,10 @@ static void ul_poll(void)
              *(volatile uint32_t *)(uintptr_t)(UL_G_RENDER + 4), *(volatile uint32_t *)(uintptr_t)UL_G_POST,
              *(volatile uint32_t *)(uintptr_t)(UL_G_POST + 4));
     }
+    /* the L3+R3 effect's pair (above): once no reset is pending or running */
+    if (!g_ul_req_open && *(volatile uint8_t *)(uintptr_t)UL_RESET_PENDING == 0 &&
+        *(volatile uint8_t *)(uintptr_t)UL_IN_RESET == 0)
+        ul_fx_check();
     /* the wanted mode is not the one the images were made with: ask for the game's reset */
     if (!g_ul_req_open && g_ul_mode != g_ul_applied)
     {
