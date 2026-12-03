@@ -69,6 +69,12 @@ static const struct fw_profile FW_PROFILES[] = {
      * timeouts or command-build failures. Short session, visual quality unconfirmed: tested stays 0.
      * Base-console builds require SF_POOL_BYTES=0 and the base PS5 GPU-memory game patch. */
     {0x04500000u, "4.50", 0, 0, 4, 12, 0},
+    /* Base PS5 CFI-1216A, 12.02 (raw 0x12020000, 2026-11-30 .. 12-03): the 11.40 row's values (fallback 0, always
+     * safe). Full sessions on v0.5 .. v0.9 at 30 -> 60 on a 60 Hz 1080p display (SDR), no marker timeouts or
+     * build failures: LSFG Quality, 1080p render: 29.9 real + 29.9 generated fps, 100 % on time; FSR3 at the
+     * game's 1440p: 29.96 + 29.8; MOTION (v0.9, GAME TAA 1080p): 30 + 30. Needs SF_POOL_BYTES=0 and the GPU memory
+     * -1 GiB game patch (automatic since v0.5). */
+    {0x12020000u, "12.02", 1, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 
