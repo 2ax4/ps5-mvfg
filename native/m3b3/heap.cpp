@@ -401,9 +401,9 @@ static bool direct_free(void *p)
  * refused a 6,848-byte request in the middle of compiling MOTION's resolve once that shader had grown from 12,958 to
  * 15,981 words (/data/ps5-heap.txt: "SYSTEM HEAP REFUSED"), and Mesa does not check - the game closed in
  * nir_opt_copy_prop_vars. Every compile before had fitted in what the game happened to leave free. So while a compile
- * runs (lsfg_heap_scope: MOTION's, FSR3's and the sharpening pass's pipelines) small blocks come from an arena of our
- * own instead: the 32 MiB stack of module_start's thread test, which was never freed or used again. Outside a scope
- * nothing changes; a block is recognised by its address whoever frees it, and whenever.
+ * runs (lsfg_heap_scope: LSFG's, MOTION's, FSR3's and the sharpening pass's pipelines; LSFG's since 2026-12-03) small
+ * blocks come from an arena of our own instead: the 32 MiB stack of module_start's thread test, which was never freed or
+ * used again. Outside a scope nothing changes; a block is recognised by its address whoever frees it, and whenever.
  * Size classes (16-byte steps to 1 KiB, then four an octave), a free list each, new blocks cut from the top; no
  * splitting or joining - a compile's blocks all come back at its end and the next one asks for the same sizes. With
  * no room left the request goes to the system heap as before. */
@@ -415,6 +415,8 @@ static size_t g_arena_size = 0, g_arena_used = 0, g_arena_live = 0, g_arena_live
 static void *g_arena_free[ARENA_CLASSES];
 static volatile int g_arena_scope = 0;
 static unsigned long long g_arena_allocs = 0, g_arena_full = 0;
+static unsigned long long g_arena_full_bytes = 0; /* what the requests it had no room for asked for, in all */
+static size_t g_arena_full_max = 0;               /* and the largest of them */
 
 static uint32_t arena_class(size_t size, size_t *cap)
 {
@@ -473,8 +475,12 @@ static void *arena_alloc(size_t size)
         g_arena_live += cap;
         if (g_arena_live > g_arena_live_peak)
             g_arena_live_peak = g_arena_live;
-    } else
+    } else {
         g_arena_full++;
+        g_arena_full_bytes += size;
+        if (size > g_arena_full_max)
+            g_arena_full_max = size;
+    }
     heap_unlock();
     return p;
 }
@@ -500,6 +506,14 @@ static bool arena_free(void *p)
     g_arena_live -= cap;
     heap_unlock();
     return true;
+}
+/* the bytes the requests it had no room for asked for (they went to the system heap), and the largest */
+extern "C" void lsfg_heap_arena_misses(unsigned long long *bytes, size_t *largest)
+{
+    heap_lock();
+    *bytes = g_arena_full_bytes;
+    *largest = g_arena_full_max;
+    heap_unlock();
 }
 /* module_start hands over a block nobody else uses (its thread test's stack) */
 extern "C" void lsfg_heap_arena(void *base, size_t size)
