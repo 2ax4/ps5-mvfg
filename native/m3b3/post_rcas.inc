@@ -6,24 +6,31 @@
  * generators' analysis (motion, optical flow, the HUD check) never sees sharpened edges.
  *
  * Two ways, per block:
- *   - Sharpened once (2026-12-02; MOTION and FSR3 with 8-bit buffers): one dispatch, before the generator records -
- *     the ring's frame -> its picture. The generator's resolve then reads the two sharpened pictures instead of the
+ *   - Sharpened once (2026-12-02; MOTION and FSR3, 10-bit buffers too since 2026-12-03): one dispatch, before the
+ *     generator records - the ring's frame -> its picture. The generator's resolve then reads the two sharpened pictures instead of the
  *     ring's frames (its own descriptor sets over them: mvfg_post_sets / fsr3_post_sets), so the generated frames are
  *     built from sharpened pixels and need no pass of their own. Before, a block ran five full-screen dispatches (the
  *     real frame, and each generated frame through a scratch image and back): about 2.5 fps of a PS5 Pro's 40 in
  *     MOTION (36.6 with the real frame's dispatch alone, 35.2 with all five, measured with the profiling switches).
- *   - As before (LSFG, the hybrid, 10-bit buffers): the real frame -> its picture, then each generated frame
+ *   - With 10-bit buffers the pictures hold the same 2:10:10:10 words as the ring (post_rcas.comp packs them back), so
+ *     MOTION's resolve unpacks them as it does the ring's (mvfg.comp px()); FSR3 with hardware 10-bit reads them
+ *     through their own 2_10_10_10 raw views, swapped in for the ring's right before its resolves (lsfg_hdr.inc
+ *     fsr3_post_hw_views), in software 10-bit as bytes. /data/ps5-fg-sharp1-hdr-off (live) keeps the old way there.
+ *     (10-bit was left out at first for the raw views: FSR3's ring views carry format 50 while it records.)
+ *   - As before (LSFG, the 2-picture fallback): the real frame -> its picture, then each generated frame
  *     OutputView(g, target) -> the picture nobody reads now -> OutputView(g, target). That picture is slot r + 1:
  *     frame seq - 2's, whose presentation is over before this block may run.
  *   - Uses 0 ps5vk raw-view slots: temporarily clears lsfg_hdr's format-50 overrides while recording post dispatches
  *     and restores them right after, so post_rcas.comp always reads/writes exact raw 32-bit pixels (SDR or 2:10:10:10).
+ *     (FSR3's resolve, sharpened once with hardware 10-bit, puts two pictures in its own 5 slots, not more.)
  *   - Degrades cleanly on OOM: tries 3 pictures (~96 MiB, sharpened-once capable), falls back to 2 pictures (~64 MiB,
  *     reusing picture[target] as generated-frame scratch before sharpening the real frame) if the 3rd fails, or disables
  *     cleanly if fewer than 2 can be allocated.
  *
  * Live switches (also exposed in menu.inc):
  *   /data/ps5-fg-rcas-low | -med | -high        (default: OFF)
- *   /data/ps5-fg-color-subtle | -vivid | -cinema (default: OFF) */
+ *   /data/ps5-fg-color-subtle | -vivid | -cinema (default: OFF)
+ *   /data/ps5-fg-sharp1-hdr-off                  (default: sharpened once with 10-bit buffers too) */
 
 #include "post_spv.h"
 
@@ -53,7 +60,8 @@ struct post_push
 static bool g_post_ready = false;
 static volatile int g_post_rcas = 0;  /* 0 = OFF, 1 = LOW, 2 = MED, 3 = HIGH */
 static volatile int g_post_color = 0; /* 0 = OFF, 1 = SUBTLE, 2 = VIVID, 3 = CINEMA */
-static uint64_t g_post_blocks = 0, g_post_dispatches = 0, g_post_once_blocks = 0;
+static uint64_t g_post_blocks = 0, g_post_dispatches = 0, g_post_once_blocks = 0, g_post_once_hdr_blocks = 0;
+static volatile bool g_post_once_hdr = true; /* sharpened once with 10-bit buffers (opt-out: /data/ps5-fg-sharp1-hdr-off) */
 
 static VkPipeline g_post_pipe[POST_PASSES] = {};
 static VkPipelineLayout g_post_playout[POST_PASSES] = {};
@@ -438,10 +446,23 @@ static void post_rcas_poll(void)
     {
         fsr3_tried = true;
         const bool once = fsr3_post_sets(g_post_dev, g_post_pool, g_post_view);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: FSR3 sharpened once: %s\n",
-             once ? "yes (one dispatch a block)" : "no (its sets failed: five dispatches a block)");
+        /* with hardware 10-bit its resolve reads them through their own 2_10_10_10 raw views (lsfg_hdr.inc) */
+        const bool hw10 = once && lh_post_views(g_post_view, g_post_mapped);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: FSR3 sharpened once: %s; with hardware 10-bit: %s\n",
+             once ? "yes (one dispatch a block)" : "no (its sets failed: five dispatches a block)",
+             hw10 ? "yes (the pictures' 2_10_10_10 views)" : "no (five dispatches a block)");
     }
 #endif
+    const bool once_hdr = !sw_on("/data/ps5-fg-sharp1-hdr-off"); /* opt-out */
+    static bool once_hdr_logged = false;
+    if (once_hdr != g_post_once_hdr || !once_hdr_logged)
+    {
+        once_hdr_logged = true;
+        g_post_once_hdr = once_hdr;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: sharpened once with 10-bit buffers %s\n",
+             once_hdr ? "ON (MOTION / FSR3 build their frames from the sharpened pictures)"
+                      : "off (/data/ps5-fg-sharp1-hdr-off: five dispatches a block, as before)");
+    }
     if (rcas != g_post_rcas || color != g_post_color)
     {
         static const char *const kRcasNames[4] = {"OFF", "LOW", "MED", "HIGH"};
@@ -502,8 +523,23 @@ static int post_rcas_once(VkCommandBuffer cmd, uint64_t seq, int ring_idx, bool 
     (void)gen_fsr3;
 #endif
     const bool mv = gen_mvfg && g_fg_post_sets;
-    if (g_post_imgs < 3 || !post_wanted(ring_idx) || g_fg_hdr || g_lh_installed || FG_PROF(10) || (!fs && !mv))
+    if (g_post_imgs < 3 || !post_wanted(ring_idx) || FG_PROF(10) || (!fs && !mv))
         return -1;
+    /* 10-bit buffers: the pictures hold the ring's packed words. MOTION unpacks them itself; FSR3 with hardware 10-bit
+     * needs their raw views (fsr3_post_hw_views), without it (lsfg-hdr unavailable) it unpacks them too. */
+    /* (t36 review) only once the output has settled: the game's buffers and ours registered in the same format, no
+     * pause for a format change pending. The moment HDR is switched on in-game, the detector says 10-bit while our
+     * buffers (and FSR3's ring views) are still 8-bit until the pause takes hold, and a block recorded then with the
+     * pictures' 10-bit views crashed the game (base PS5, 4.51, FSR3, hardware 10-bit). The old way meanwhile, as
+     * test27 shows it survives the switch. */
+    const bool hdr_settled = g_fg_reg_fmt == (g_fg_hdr ? 1 : 0) && !g_fg_fmt_block && !g_fg_veto_clash;
+#if G6_FSR3
+    if (g_fg_hdr && (!g_post_once_hdr || !hdr_settled || (fs && g_fsr3_hw_hdr && !g_lh_post_ok)))
+        return -1;
+#else
+    if (g_fg_hdr && (!g_post_once_hdr || !hdr_settled))
+        return -1;
+#endif
     /* the count the generator's record is about to give this frame */
 #if G6_FSR3
     const uint64_t count = g_backend->Count();
@@ -516,6 +552,12 @@ static int post_rcas_once(VkCommandBuffer cmd, uint64_t seq, int ring_idx, bool 
      * of the stream, the one of the block before has - a frame's lag on a HUD that appears or goes */
     const post_push pc = post_constants(seq - 1);
     const int prev = (ring_idx + 2) % 3;
+    /* ps5vk builds image descriptors at record time: the ring's format-50 raw views (FSR3, hardware 10-bit) off for
+     * these dispatches, which read and write raw words, and back for the generator's passes (post_rcas_record too) */
+    const uint32_t save_inst = g_lh_installed;
+    const uint32_t save_fmt = g_lh_installed_fmt;
+    if (save_inst)
+        lh_install(0, 0);
     /* the frame before: its own block sharpened it - unless that block did not run, or did not sharpen (the pass
      * just switched on, another generator until now). Then here, from the ring: it still holds that frame. */
     if (!(prev_ran && g_post_slot_count[prev] == count - 1))
@@ -526,12 +568,15 @@ static int post_rcas_once(VkCommandBuffer cmd, uint64_t seq, int ring_idx, bool 
     }
     post_dispatch(cmd, POST_P_RCAS, g_post_set_real[ring_idx], pc);
     g_post_slot_count[ring_idx] = count;
+    if (save_inst)
+        lh_install(save_inst, save_fmt);
     g_fg_post_pre = mv;
 #if G6_FSR3
     g_fsr3_post_pre = fs;
 #endif
     g_post_blocks++;
     g_post_once_blocks++;
+    g_post_once_hdr_blocks += g_fg_hdr ? 1u : 0u;
     g_post_dispatches++;
     return ring_idx;
 }
@@ -597,8 +642,10 @@ static void post_rcas_counters_append(void)
 {
     static const char *const kRcasNames[4] = {"OFF", "LOW", "MED", "HIGH"};
     static const char *const kColorNames[4] = {"OFF", "SUBTLE", "VIVID", "CINEMA"};
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt", "post: %s | rcas %s color %s | blocks %llu (sharpened once %llu) dispatches %llu\n",
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+         "post: %s | rcas %s color %s | blocks %llu (sharpened once %llu, 10-bit %llu%s) dispatches %llu\n",
          g_post_ready ? "ready" : "unavailable", kRcasNames[g_post_rcas], kColorNames[g_post_color],
          (unsigned long long)g_post_blocks, (unsigned long long)g_post_once_blocks,
+         (unsigned long long)g_post_once_hdr_blocks, g_post_once_hdr ? "" : ", off for 10-bit",
          (unsigned long long)g_post_dispatches);
 }

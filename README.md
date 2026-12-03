@@ -22,9 +22,10 @@ The compass is protected per pixel with 8-bit buffers (MOTION and FSR3): its cen
 game's own alpha, its letters by colour, its line by its rows - so the world behind it is interpolated like the rest of
 the picture instead of being held as a rectangle. With 10-bit buffers its box is kept from the nearer real frame.
 
-**Sharpening and colour** (the menu's Sharpness and Color & contrast rows; RCAS). With MOTION or FSR3 and 8-bit buffers
-the real frame is sharpened once and the generated frames are built from the sharpened pictures: one full-screen pass
-a real frame, where v0.7 ran five. LSFG and 10-bit buffers sharpen every shown frame, as before.
+**Sharpening and colour** (the menu's Sharpness and Color & contrast rows; RCAS). With MOTION or FSR3 the real frame
+is sharpened once and the generated frames are built from the sharpened pictures: one full-screen pass a real frame,
+where v0.7 ran five. 10-bit buffers too (`/data/ps5-fg-sharp1-hdr-off` keeps the old way there); LSFG sharpens every
+shown frame, as before.
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
