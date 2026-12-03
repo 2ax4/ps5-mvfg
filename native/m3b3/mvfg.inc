@@ -460,7 +460,10 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
         /* where the game's UI was last time (the search's or a check's confirmation), unless /data/ps5-fg-uidesc.txt
          * named a layer */
         if (last && uim_base(g_mv_ui_words) == 0xfbdd080000ull && last != 0xfbdd080000ull)
+        {
             uim_words(last, g_mv_ui_words);
+            g_fg_ui_mapped = false; /* the worker's mapping walk checks this base before a mask pass reads it */
+        }
         const uint8_t km = uim_okmodes(uim_base(g_mv_ui_words));
         g_fg_uim_known[0] = (km & 1u) != 0;
         g_fg_uim_known[1] = (km & 2u) != 0;
@@ -1066,8 +1069,10 @@ static void mvfg_poll(void)
         }
         mapped = mapped && covered >= need_end;
         static bool logged = false;
-        if (want != g_fg_uimask_want || mapped != g_fg_ui_mapped || !logged)
+        static uint64_t logged_base = 0;
+        if (want != g_fg_uimask_want || mapped != g_fg_ui_mapped || !logged || base != logged_base)
         {
+            logged_base = base;
             flog("/data/ps5-framegen-logs/ps5-worker.txt",
                  "live: exact UI masks %s; UI layer %#llx %s (rc %d, %#llx .. %#llx prot %#x; %d mapping(s) to %#llx)\n",
                  want ? "wanted" : "OFF (/data/ps5-fg-nouimask)", (unsigned long long)base,
