@@ -880,13 +880,18 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
              (unsigned long long)g_fg_uim_checks, (unsigned long long)seq, hdr ? "HDR" : "SDR", nset, ngood, r,
              vx > 0 ? __builtin_sqrt(vx) : 0.0, g_fg_uimask_on ? "ON" : "off", (unsigned long long)g_fg_uim_passes,
              (unsigned long long)g_fg_uim_few, (unsigned long long)g_fg_uim_disagree);
-    /* too little to judge: under 8 points, or (HDR) a UI of one brightness (no correlation to measure) */
-    if (nset < 8 || (hdr && vx < 100.0))
+    /* too little to judge: under 8 points, or a UI of one brightness (no correlation to measure) */
+    if (nset < 8 || vx < 100.0)
     {
         g_fg_uim_few++;
         return;
     }
-    if (hdr ? r >= 0.90 : (uint64_t)ngood * 5u >= (uint64_t)nset * 4u)
+    /* SDR: the alpha mark AND the brightness; HDR: the brightness, as before. 2026-12-03 (owner's PS5 Pro 13.00, PSSR at
+     * 35 %): the layer read there was not the UI (its SHOW view: blocks over the road and the trees), yet a few checks
+     * passed the mark test (109 of 109 points) at brightness r -0.35 .. 0.20 - the masks came on for a few blocks at a
+     * time and the layer was remembered for the next session. The right layer's r is 0.995 .. 0.999 (#138, offline). */
+    const bool bright = r >= 0.90;
+    if (hdr ? bright : bright && (uint64_t)ngood * 5u >= (uint64_t)nset * 4u)
     {
         g_fg_uim_bad_run = 0;
         if (++g_fg_uim_good_run >= 2 && !g_fg_uimask_on)
