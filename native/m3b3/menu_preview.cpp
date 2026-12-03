@@ -66,10 +66,8 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
         s.preset_names[k] = NAMES[k];
     static const char *const HELP[] = {
         "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
-        "The best picture: MOTION, sharper, the cinema grade:
-Sets 40→120 · MOTION · sharp MED · color CINEMA · blur OFF",
-        "The most GPU headroom: FSR3, no sharpening:
-Sets 40→120 · FSR3 · sharp OFF · blur OFF",
+        "The best picture: MOTION, sharper, the cinema grade:\nSets 40→120 · MOTION · sharp MED · color CINEMA · blur OFF",
+        "The most GPU headroom: FSR3, no sharpening:\nSets 40→120 · FSR3 · sharp OFF · blur OFF",
         "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
     const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 4 ? v[IT_PRESET] : 4;
@@ -137,7 +135,11 @@ int main(int argc, char **argv)
     for (int i = 0; i < 6; i++)
         check("mode", i, MD_MODE_HELP[i]);
     for (int i = 0; i < 4; i++)
-        check("generator", i, MD_GEN_HELP[i]), check("hud", i, MD_HUD_HELP[i]), check("output", i, MD_OUT_HELP[i / 2][i % 2]);
+    {
+        if (i < 3) /* MOTION / LSFG / FSR3 (the hybrid is gone) */
+            check("generator", i, MD_GEN_HELP[i]);
+        check("hud", i, MD_HUD_HELP[i]), check("output", i, MD_OUT_HELP[i / 2][i % 2]);
+    }
     for (int i = 0; i < UPS_COUNT; i++)
         check("upscaler", i, MD_UPS_HELP[i]);
     check("upscaler stuck", 0, MD_UPS_STUCK_HELP);
