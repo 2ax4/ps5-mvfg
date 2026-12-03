@@ -146,7 +146,7 @@ one or more of the `/data/ps5-fg-*` switches, written at once and kept for the n
 page's: every launch starts native); a row whose switches were set by hand to a mix no value stands for shows OTHER /
 MIXED and leaves them alone until it is changed. Four pages, each showing only the rows that apply now:
 - **Main:** Preset, Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`: frame generation, the frame-rate patch and
-  120 Hz output in one row; the frame rate applies at the next launch), Generator, Sharpness (RCAS), Color & contrast.
+  120 Hz output in one row; the frame rate applies at once, #167), Generator, Sharpness (RCAS), Color & contrast.
 - **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), UI masks (`ON` / `OFF` / `SHOW`: exact masks from the game's own UI
   layer in SDR and HDR, auto-discovered at runtime), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
   Character guard (with LSFG head fix in SDR and HDR), LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
