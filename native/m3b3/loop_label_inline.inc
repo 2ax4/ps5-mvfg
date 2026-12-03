@@ -26,6 +26,7 @@ struct label_slot
 {
     uint64_t handle, buf, mode, arg;
     uint32_t label;
+    bool gpu_flip; /* gens 0, nothing of ours on top: the game's own flip went into its DCB (off_direct_ok) */
 };
 static label_slot g_lslots[FLIP_RING];
 static volatile uint64_t g_worker_done = 0; /* the last seq the worker finished (worker writes) */
@@ -84,6 +85,17 @@ static uint32_t g_driver_flags = 0;
 /* the live A/B /data/ps5-fg-hidegens: the chains keep running inline, only the real frames are shown - artifacts
  * that stay come from the inline chain disturbing the game, artifacts that go are LSFG's interpolation */
 static volatile bool g_hide_gens = false;
+/* 2026-12-03: no generated frames (Mode OFF, UNLOCKED, /data/ps5-fg-gens0) and nothing of ours drawn over the picture
+ * (menu closed, stats overlay off, no capture): the hook lets the game's own flip into its DCB after our label, so the
+ * GPU flips the game's buffer the moment the frame is done - as the game does without us. Before, every such frame
+ * waited for its label on the worker, was CPU-copied into one of our buffers (~4.6 ms of flush + stream for a 4K
+ * frame) and flipped from the present thread: ~5 ms later on screen and a core busy for it. The game's buffers are
+ * in the registered set (the reghook appends ours after them, same handle, same indices), and its flip packet is the
+ * one the pause already passes through. /data/ps5-fg-off-copy (opt-out, live) goes back to the copy. */
+static volatile bool g_off_direct = true;
+static bool g_off_direct_logged = false;
+static bool g_off_prev_gpu = false; /* the hook: the last published frame was flipped by the GPU */
+static uint64_t g_off_gpu_flips = 0, g_off_copied = 0, g_off_switches = 0, g_off_waits_present = 0;
 /* the frame capture: when /data/ps5-fg-capture appears, the present thread writes everything it shows for the next
  * CAPTURE_FRAMES frames (gen 1/3, gen 2/3, real - or gen 1/2, real at 30 -> 60 - as tiled 64KB_R_X, the display layout) to
  * /data/ps5-cap-NN-<seq>-<kind>.raw, with /data/ps5-framegen-logs/ps5-cap-index.txt; native/tools/detile_frames.py turns them
@@ -666,6 +678,18 @@ static void poll_live_switches(void)
     struct stat st;
     menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
     uint32_t want = g_gens_auto;
+    {
+        const bool od = !sw_on("/data/ps5-fg-off-copy");
+        if (od != g_off_direct || !g_off_direct_logged)
+        {
+            g_off_direct = od;
+            g_off_direct_logged = true;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                 "live: no generated frames -> %s (/data/ps5-fg-off-copy %s)\n",
+                 od ? "the game's own flip, straight from its buffer (no copy)" : "copied into our buffers and flipped",
+                 od ? "absent" : "present");
+        }
+    }
     if (sw_on("/data/ps5-fg-gens0"))
         want = 0;
     else if (sw_on("/data/ps5-fg-gens1"))
@@ -836,6 +860,10 @@ static void label_counters_append(void)
          (unsigned long long)g_queue_max, (unsigned long long)g_direct_frames,
          (unsigned long long)(g_present_last_ns / 1000), (unsigned long long)g_copies,
          (unsigned long long)(g_flush_ns / 1000000ull), (unsigned long long)(g_ntcopy_ns / 1000000ull));
+    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+         "no-gen frames: direct_flips %llu copied %llu switches %llu waited_for_present %llu (direct flip %s)\n",
+         (unsigned long long)g_off_gpu_flips, (unsigned long long)g_off_copied, (unsigned long long)g_off_switches,
+         (unsigned long long)g_off_waits_present, g_off_direct ? "on" : "off: /data/ps5-fg-off-copy");
     flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "multi: gens %u vblank_us %llu period_ticks %llu refresh_rc 0x%08x restore_rate %d | made by gens: 0:%llu 1:%llu "
          "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu | 30->60 at 120 Hz %s "
@@ -1477,6 +1505,26 @@ static void direct_frame(const label_slot &f, uint64_t seq)
     present_now(present_job{f, seq, 0, 0, src, true});
 }
 
+/* a frame the GPU flipped itself (the hook let the game's flip through): nothing to copy or show. Its bookkeeping, so
+ * that the next frame of ours finds the pipeline where it expects it: shown, its copy flag up, and its GPU time for
+ * Anti-Lag (the label wait, which holds up nothing on screen now) */
+static void gpu_flip_frame(const label_slot &f, uint64_t seq)
+{
+    g_slots[seq % 3].state = SLOT_NONE;
+    drain_presents();
+    raise_copy_flag(seq);
+    g_off_gpu_flips++;
+    g_gen_made[0]++;
+    g_real_only++;
+    g_real_flips++;
+    if (g_buf_bytes == MENU_FRAME_BYTES)
+        g_menu_last_show = tsc(); /* our loop is on screen: the menu shortcut works (menu.inc's pad hook) */
+    __atomic_store_n(&g_present_started, seq, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_present_done, seq, __ATOMIC_RELEASE);
+    if (f.label)
+        (void)wait_label(f.label);
+}
+
 static void queue_frame_job(const frame_job &j)
 {
     if (!g_present_thread_ok)
@@ -1520,12 +1568,22 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         g_rate_rc = sceVideoOutSetFlipRate(h, g_hold2 ? 1 : 0); /* 2 vblanks a flip while 30 -> 60 is held */
         g_rate_calls++;
     }
+    if (f.gpu_flip)
+    {
+        gpu_flip_frame(f, seq);
+        if (first && g_backend)
+            g_backend->Reset();
+        request_counters();
+        return;
+    }
     const uint32_t gens = g_gens;
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     /* run 230716: the first frame after arming goes out real-only, straight; LSFG starts its history over */
     if (first || gens == 0 || !g_inline_on || !sceAgcCbNop || !src || !g_backend->FrameMapped() || !g_copy_flag)
     {
         g_slots[seq % 3].state = SLOT_NONE;
+        if (gens == 0)
+            g_off_copied++;
         direct_frame(f, seq);
         if (first && g_backend)
             g_backend->Reset();
@@ -1696,6 +1754,14 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         stop_loop("burst complete");
 }
 
+/* the hook: may this frame go out on the game's own flip? No generated frames, and nothing of ours in the picture -
+ * the menu and the stats overlay are drawn into our copy, and a capture reads it */
+static bool off_direct_ok(void)
+{
+    return g_off_direct && g_gens == 0 && !g_hold2 && !g_menu_open && !menu_stats_on() &&
+           __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) <= 0 && __atomic_load_n(&g_ui_real_left, __ATOMIC_ACQUIRE) <= 0;
+}
+
 typedef uint64_t (*fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
@@ -1830,20 +1896,48 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         const uint64_t n = g_flip_seq + 1;
         if (n - g_worker_done < FLIP_RING - 2)
         {
+            /* no generated frames and nothing of ours to draw: the game's own flip after the label (g_off_direct).
+             * Only once every frame before it is on screen - the last one flipped by the GPU too, or shown by us - so
+             * that a flip of ours can never reach VideoOut after this one. The switch from copies: the worker shows
+             * a copied frame before it is done with it, so wait for the worker (at most 50 ms, once per switch: the
+             * last frame's GPU time plus its copy). A frame with a chain is shown only after the next hook (which
+             * puts its chain in), so after generation one more frame goes by copy first. */
+            const bool want_gpu = off_direct_ok();
+            bool gpu_flip = want_gpu && g_off_prev_gpu;
+            if (want_gpu && !gpu_flip)
+            {
+                const uint64_t prev = g_flip_seq, w0 = tsc();
+                g_off_waits_present++;
+                while ((int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) < 0 &&
+                       TSC_NS(w0, tsc()) < 50000000ull && !g_stopped)
+                    usleep(200);
+                if (g_stopped) /* paused during the wait: as above, the game flips it itself */
+                    return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
+                gpu_flip = (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) >= 0;
+            }
             uint32_t *const flush = sceAgcCbReleaseMem((void *)a, 45, 12, 1, 0, nullptr, 0, 0, 0, 1, 0, 0);
             uint32_t *const done = flush ? sceAgcCbReleaseMem((void *)a, 40, 0x30c, 0, 0, (void *)g_label, 1,
                                                               (uint64_t)(uint32_t)n, 0, 0, 0, 0)
                                          : nullptr;
             if (done)
             {
-                /* frame n-1's chain, inline in the game's DCB after frame n's label (item 42) */
-                inline_chain_into((void *)a, done, g_flip_seq);
+                /* frame n-1's chain, inline in the game's DCB after frame n's label (item 42); none before a
+                 * frame the GPU flips (frame n-1 had none: it is already shown) */
+                uint64_t ret = (uint64_t)(uintptr_t)done;
+                if (gpu_flip)
+                    ret = ((fn6)g_orig_setflip)(a, b, c, d, e, f); /* the game's flip, as it asked, after the label */
+                else
+                    inline_chain_into((void *)a, done, g_flip_seq);
+                if (gpu_flip != g_off_prev_gpu)
+                    g_off_switches++;
+                g_off_prev_gpu = gpu_flip;
                 label_slot *const slot = &g_lslots[n % FLIP_RING];
                 slot->handle = b;
                 slot->buf = c;
                 slot->mode = d;
                 slot->arg = e;
                 slot->label = (uint32_t)n;
+                slot->gpu_flip = gpu_flip;
 #if G6_MVVIEW
                 mvview_on_flip(n); /* frame n's inputs (its apply ran earlier in this frame), for the calibration */
 #endif
@@ -1852,10 +1946,11 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 g_es_next_frame = n + 1; /* what the game records from here on is frame n+1 (the early snapshot) */
 #endif
                 g_hook_calls++;
-                return (uint64_t)(uintptr_t)done;
+                return ret;
             }
         }
         g_label_fallbacks++;
+        g_off_prev_gpu = false;
         if (n - g_worker_done >= FLIP_RING - 2)
             fg_pause("worker too far behind");
         else
