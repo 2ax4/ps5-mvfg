@@ -24,7 +24,7 @@ static const char *const FG_CLEANUP_NAMES[] = {
     "ps5-fg-uimaskdebug", /* the UI masks drawn magenta / cyan: the menu's UI mask SHOW now lasts one session */
     "ps5-fg-uidesc.txt",  /* a hand-written UI layer, which overrides the automatic search */
     /* captures and dumps */
-    "ps5-fg-capture", "ps5-fg-replay", "ps5-fg-dcbdump", "ps5-fg-dcbdump-deep", "ps5-mv-calib",
+    "ps5-fg-capture", "ps5-fg-replay", "ps5-fg-dcbdump", "ps5-fg-dcbdump-deep", "ps5-fg-dcbdump-noheap", "ps5-mv-calib",
     /* test overrides */
     "ps5-fg-allow-weather-fix"};
 #define FG_CLEANUP_MAX 48

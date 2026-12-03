@@ -82,7 +82,7 @@ def tsharps(b):
         if typ not in T_TYPES:
             continue
         base = ((d[1] & 0xff) << 32 | d[0]) << 8
-        if not 0x100000000 <= base < 0x10000000000:
+        if not 0x100000000 <= base < 0x1000000000000:  # 48-bit: the texture pool lives at 0x800_0000_0000 and up
             continue
         w = ((d[1] >> 30) | ((d[2] & 0xfff) << 2)) + 1
         h = ((d[2] >> 14) & 0x3fff) + 1
