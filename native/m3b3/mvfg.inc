@@ -235,9 +235,6 @@ static VkDescriptorSet g_fg_set_uimask = VK_NULL_HANDLE;
 static void *g_fg_tags_mapped = nullptr;
 static volatile bool g_fg_uimask_want = true;  /* /data/ps5-fg-nouimask turns it off (live) */
 static volatile bool g_fg_uimask_debug = false; /* /data/ps5-fg-uimaskdebug: the masked pixels tinted magenta (live) */
-/* /data/ps5-fg-uimask-motion (live; the menu's UI masks row: ALL, and SHOW): MOTION uses #138's exact UI masks too;
- * off (the default, ON): bsk's HUD rules (#164) stay MOTION's, as the owner asked - the masks are FSR3's either way */
-static volatile bool g_fg_uimask_motion = false;
 /* UI motion (2026-12-02, mvfg.comp PASS 12; #163's 11): with the exact masks, UI that moves with the world (prompts, markers) is
  * moved, not held; /data/ps5-fg-nouimotion turns it off (live) */
 static volatile bool g_fg_uimo_on = true;
@@ -981,11 +978,6 @@ static void mvfg_poll(void)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: UI mask debug view %s\n",
                  dbg ? "ON (/data/ps5-fg-uimaskdebug: masked pixels magenta in the generated frames)" : "off");
         g_fg_uimask_debug = dbg;
-        const bool um = sw_on("/data/ps5-fg-uimask-motion");
-        if (um != g_fg_uimask_motion)
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: MOTION's UI %s\n",
-                 um ? "from #138's exact UI masks (/data/ps5-fg-uimask-motion)" : "rules: #164's (bsk's), the default");
-        g_fg_uimask_motion = um;
         g_fg_ui_mapped = mapped;
         if (!mvfg_uimask_can() && g_fg_uimask_on)
         {
@@ -1597,9 +1589,9 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
      * At the block's end (mvview's place, uicap run 2: 3 of 3 exact) the resolves have given it milliseconds. A block
      * that only snapshots (after a gap) is too short: no mask then (its tag stays old: that frame falls back to the HUD
      * rules). The raw words go on mvview's colour view just before the dispatch; they are taken when it is recorded. */
-    /* (owner, 2026-12-03: MOTION keeps bsk's HUD rules unless /data/ps5-fg-uimask-motion asks for #138's masks, so the
-     * two can be compared; FSR3 uses the masks as #138 has it) */
-    const bool uim = mvfg_uimask_can() && g_fg_uimask_motion;
+    /* as #138 has it (owner, 2026-12-03: "merge the pr the way it was intended"): MOTION and FSR3 read the masks while the
+     * menu's UI masks row is ON (the default); OFF (/data/ps5-fg-nouimask) leaves MOTION on bsk's HUD rules (#164) */
+    const bool uim = mvfg_uimask_can();
     if (uim && g_fg_uimask_on)
         pc.hud_mask |= 512u; /* bit 9: the exact UI masks (the shader still checks both slots' tags) */
     if (uim && g_fg_uimask_debug)
