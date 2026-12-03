@@ -21,7 +21,9 @@
  *     it could go in. Every launch starts native, as main (ul_start_native: the four switches below are cleared, so
  *     nothing is remembered across launches); GAME TAA then puts the hook in live, until the game closes. OFF live: first back to the launch render and output through
  *     the game's reset (when a lower one runs), then the game's own slot-10 pointer back. A reset that does not take the
- *     launch render (3 tries): the hook stays in, passing the render the images were made with, until the next launch.
+ *     launch render: tried again (3 at once, then one every 5 s for a minute); after that the hook stays in, passing
+ *     the render the images were made with, until a later reset of the game's own takes the launch render (then the
+ *     hook goes out) or the next launch.
  *  1. Slot 10 hooked in the vtable (the same RELRO write as mvview's slot 13), only on the fallback upscaler: the
  *     original runs first, then the APPLIED mode, if any, lowers the render scale +0x90 and, for 4K output, sets the
  *     post-chain scale +0x94 = 1.0 (3840x2160; the game stores 2/3 = 2560x1440). Never a render scale above the one
@@ -38,7 +40,9 @@
  *  3. When the wanted mode differs from the applied one (a menu change), the
  *     worker sets 0xe3bdd40 = 1 - exactly what the game's own setter 0x852f9a0 does - only when the renderer is up, no
  *     reset is pending or running and the fallback upscaler is the active one. The game's render thread does the rest.
- *     At most 3 requests for one mode.
+ *     For one mode: 3 requests one after another, then one every 5 s, 15 in all (a reset that ran without calling slot
+ *     10 inside it did not take the mode: the log says so). The menu shows the sizes running now and "switching"
+ *     while a mode waits (ul_menu_state).
  *  4. The apply hook (mvview.inc) compares the upscaler's sizes +0x44..+0x50 before each call: a change is a camera
  *     cut for frame generation (no frame generated across it), and the worker logs the sizes. */
 
@@ -58,7 +62,9 @@
 #define UL_POST_1440 0x3f2aaaabu /* 2/3: the game's own post-chain scale */
 #define UL_POST_4K 0x3f800000u   /* 1.0 */
 #define UL_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
-#define UL_MAX_TRIES 3
+#define UL_MAX_TRIES 3   /* requests for one mode, one after another */
+#define UL_SLOW_TRIES 12 /* then one every UL_SLOW_NS (a minute), before giving up */
+#define UL_SLOW_NS 5000000000ull
 
 enum
 {
@@ -95,7 +101,8 @@ static volatile uint64_t g_ul_latches = 0;         /* new modes taken over insid
 static volatile uint32_t g_ul_s10_last[3] = {};    /* the last call in a reset: mode, +0x90 bits, +0x94 bits */
 static uint64_t g_ul_resets_req = 0, g_ul_req_tsc = 0;
 static bool g_ul_req_open = false;
-static int g_ul_tries = 0; /* requests for the wanted mode */
+static volatile int g_ul_tries = 0; /* requests for the wanted mode (the menu reads it: ul_menu_state) */
+static uint64_t g_ul_next_try = 0;   /* tsc: the next slow request */
 static volatile uint64_t g_ul_size_cuts = 0;
 
 /* written by the apply hook (render thread) when the sizes change, read by the worker (a sequence lock) */
@@ -201,8 +208,11 @@ static void ul_apply_after(uint64_t a, uint64_t b)
 /* the wanted mode from the switches (the worker's switch cache) */
 static uint32_t ul_switch_mode(void)
 {
-    const uint32_t r = sw_on(UL_FLAG_720) ? UL_720 : sw_on(UL_FLAG_1080) ? UL_1080 : UL_KEEP;
-    return r | (g_ul_out_ok && sw_on(UL_FLAG_OUT4K) ? UL_OUT4K : 0u);
+    uint32_t r = sw_on(UL_FLAG_720) ? UL_720 : sw_on(UL_FLAG_1080) ? UL_1080 : UL_KEEP;
+    const bool out4k = g_ul_out_ok && sw_on(UL_FLAG_OUT4K);
+    if (out4k && r == UL_KEEP)
+        r = UL_1080; /* 4K: 1080 in either way - one mode for the same images (no reset for nothing) */
+    return r | (out4k ? UL_OUT4K : 0u);
 }
 
 /* slot 10 <- ptr, over the pointer expected there (the RELRO page lifted for the store); false: not written */
@@ -316,6 +326,20 @@ static void ul_install(void)
          s90, ul_ld32(up, 0x94), ul_ld32(up, 0x44), rh, ul_ld32(up, 0x4c), ul_ld32(up, 0x50));
 }
 
+/* for the menu (any thread): 0 the images are made with the wanted mode (or the hook is out), 1 a mode waits for the
+ * game's reset (switching), 2 the resets did not take it (given up; OFF: the hook stays in until a later reset of the
+ * game's own or the next launch) */
+static int ul_menu_state(void)
+{
+    if (!__atomic_load_n(&g_ul_ready, __ATOMIC_ACQUIRE) || !__atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE))
+        return 0;
+    if (__atomic_load_n(&g_ul_stuck, __ATOMIC_ACQUIRE))
+        return 2;
+    if (__atomic_load_n(&g_ul_mode, __ATOMIC_ACQUIRE) == g_ul_applied)
+        return 0;
+    return g_ul_tries > UL_MAX_TRIES + UL_SLOW_TRIES ? 2 : 1;
+}
+
 /* the game's own reset request, when it is safe to ask (say: log a refusal) */
 static bool ul_request_reset(const char *why, bool say)
 {
@@ -385,10 +409,11 @@ static void ul_poll(void)
     {
         g_ul_req_open = false;
         flog(UL_LOG, "upscale: the game's reset ran within %.0f ms of the request; slot-10 calls inside resets %llu -> "
-                     "%llu (all calls incl. size queries %llu); images now made with %s (latches %llu)\n",
+                     "%llu (all calls incl. size queries %llu); images now made with %s (latches %llu)%s\n",
              (double)TSC_NS(g_ul_req_tsc, tsc()) / 1e6, (unsigned long long)s10_seen, (unsigned long long)s10,
              (unsigned long long)__atomic_load_n(&g_ul_s10_calls, __ATOMIC_ACQUIRE), ul_name(g_ul_applied),
-             (unsigned long long)__atomic_load_n(&g_ul_latches, __ATOMIC_ACQUIRE));
+             (unsigned long long)__atomic_load_n(&g_ul_latches, __ATOMIC_ACQUIRE),
+             s10 == s10_seen ? " - NO slot-10 call inside it: the mode was not taken" : "");
     }
     if (s10 != s10_seen)
     {
@@ -403,18 +428,34 @@ static void ul_poll(void)
     if (!g_ul_req_open && g_ul_mode != g_ul_applied)
     {
         static uint32_t said_for = ~0u;
-        if (g_ul_tries < UL_MAX_TRIES)
+        static int said_slow = -1;
+        const uint64_t now = tsc();
+        const int tries = g_ul_tries;
+        if (tries < UL_MAX_TRIES || (tries < UL_MAX_TRIES + UL_SLOW_TRIES && now >= g_ul_next_try))
         {
-            if (ul_request_reset(g_ul_tries ? "the last reset did not take the mode, again" : "render resolution changed",
+            if (tries < UL_MAX_TRIES)
+                said_slow = -1;
+            else if (said_slow != (int)g_ul_mode)
+            {
+                said_slow = (int)g_ul_mode;
+                flog(UL_LOG, "upscale: %d resets did not take %s: trying again every %llu s for a minute\n",
+                     UL_MAX_TRIES, ul_name(g_ul_mode), (unsigned long long)(UL_SLOW_NS / 1000000000ull));
+            }
+            if (ul_request_reset(tries ? "the last reset did not take the mode, again" : "render resolution changed",
                                  said_for != g_ul_mode))
-                g_ul_tries++;
+            {
+                g_ul_tries = tries + 1;
+                g_ul_next_try = now + NS_TO_TSC(UL_SLOW_NS);
+            }
             said_for = g_ul_mode;
         }
-        else if (g_ul_tries == UL_MAX_TRIES)
+        else if (tries == UL_MAX_TRIES + UL_SLOW_TRIES)
         {
-            g_ul_tries++;
-            flog(UL_LOG, "upscale: %d resets did not take %s: giving up until it is changed again\n", UL_MAX_TRIES,
-                 ul_name(g_ul_mode));
+            g_ul_tries = tries + 1;
+            said_slow = -1;
+            flog(UL_LOG, "upscale: %d resets did not take %s: giving up until it is changed again (a reset of the "
+                         "game's own still takes it)\n",
+                 UL_MAX_TRIES + UL_SLOW_TRIES, ul_name(g_ul_mode));
             if (g_ul_removing)
             {
                 g_ul_removing = false;
@@ -424,6 +465,14 @@ static void ul_poll(void)
                      ul_name(g_ul_applied));
             }
         }
+    }
+    /* stuck (OFF picked, the resets did not take the launch render), and a later reset took it after all (the game's
+     * own, e.g. HDR switched: the hook latches the wanted UL_KEEP inside any reset) - finish OFF now */
+    if (__atomic_load_n(&g_ul_stuck, __ATOMIC_ACQUIRE) && !taa && g_ul_applied == UL_KEEP)
+    {
+        __atomic_store_n(&g_ul_stuck, false, __ATOMIC_RELEASE);
+        g_ul_removing = true;
+        flog(UL_LOG, "upscale: Upscaler OFF: a later reset took the launch render - the hook goes out now\n");
     }
     /* OFF: the images are at the launch render again and no reset is pending or running - the game's pointer back */
     if (g_ul_removing && !g_ul_req_open && g_ul_mode == UL_KEEP && g_ul_applied == UL_KEEP &&

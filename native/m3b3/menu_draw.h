@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.9 TEST 2"
+#define MD_VERSION "V0.9 TEST 3"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -234,9 +234,14 @@ static const char *const MD_OUT_HELP[2][2] = {
      "Back to 1440p at the game’s next reset (a moment).\nStays at 4K if the game cannot reset now."},
     {"The game’s TAA upscales to 3840x2160 from 1080p or\n720p below. Applies at once. Costs GPU time.",
      "4K at the game’s next reset (a moment). The render\ngoes to 1080p. Costs GPU time."}};
-/* the Output row greyed: Upscaler OFF (or the game did not launch at its own 1440p) */
+/* the Output row greyed: Upscaler OFF */
 static const char *const MD_OUT_OFF_HELP =
     "The game’s own 1440p, no upscaling.\nPick GAME TAA for 4K.";
+/* ... the game did not launch at its own 1440p (Launch resolution), or its upscaler is not hooked */
+static const char *const MD_OUT_NOLIVE_HELP =
+    "4K output needs the game’s own 1440p launch: Launch\nresolution QUALITY 1440P (Game patches).";
+/* ... PSSR runs */
+static const char *const MD_OUT_PSSR_HELP = "PSSR upscales to the game’s own output.\nShown only.";
 
 /* what the pages are built from */
 struct md_state
@@ -251,6 +256,9 @@ struct md_state
     bool render_off; /* the Render resolution row greyed: Upscaler OFF */
     bool out_off;    /* the Output row greyed: Upscaler OFF, or no live output */
     bool ups_stuck;  /* Upscaler OFF picked, but the hook stays in until the next launch (upscale_live.inc) */
+    bool ups_greyed; /* the Upscaler row can change nothing (no live upscaler, or another launch render) */
+    /* when set (menu.inc, with what runs now): the Upscaler and Render rows' help, the greyed Output row's help */
+    const char *ups_help = nullptr, *render_help = nullptr, *out_off_help = nullptr;
 };
 /* pages 0-2 and 4: the rows that apply now (md_build_pages), with the item each one is (page 3 is built in menu.inc) */
 static md_item g_md_rows[MD_PAGES][MD_MAX_ITEMS];
@@ -288,7 +296,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             const int o = v == OUT_4K ? OUT_4K : OUT_1440;
             it.help = MD_OUT_HELP[o][s.out_now >= 0 && s.out_now != o];
             if (s.out_off)
-                it.greyed = true, it.help = MD_OUT_OFF_HELP;
+                it.greyed = true, it.help = s.out_off_help ? s.out_off_help : MD_OUT_OFF_HELP;
         }
         else if (id == IT_RENDER)
         {
@@ -298,12 +306,18 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                 it.vals[j] = j < it.nvals ? MD_RENDER_VALS[top + j] : nullptr;
             if (s.render_off)
                 it.greyed = true, it.help = MD_RENDER_OFF_HELP;
+            else if (s.render_help)
+                it.help = s.render_help;
         }
         else if (id == IT_UPSCALER) /* the ones past MD_UPS_PICK: shown only */
         {
             for (int j = 0; j < MD_MAX_VALS; j++)
                 it.vals[j] = j < UPS_COUNT ? MD_UPS_NAMES[j] : nullptr;
-            it.help = v == UPS_OFF && s.ups_stuck ? MD_UPS_STUCK_HELP : MD_UPS_HELP[v >= 0 && v < UPS_COUNT ? v : UPS_OFF];
+            it.help = s.ups_help                  ? s.ups_help
+                      : v == UPS_OFF && s.ups_stuck ? MD_UPS_STUCK_HELP
+                                                    : MD_UPS_HELP[v >= 0 && v < UPS_COUNT ? v : UPS_OFF];
+            if (s.ups_greyed)
+                it.greyed = true;
         }
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;

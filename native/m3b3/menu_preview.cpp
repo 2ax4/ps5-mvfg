@@ -78,6 +78,17 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     s.render_off = v[IT_UPSCALER] != UPS_TAA; /* the Render resolution row greyed while the Upscaler is OFF */
     s.out_off = v[IT_UPSCALER] != UPS_TAA; /* the Output row greyed while the Upscaler is OFF */
     s.ups_stuck = false;
+    /* the Upscaling rows' live help (menu.inc menu_ups_helps builds it from the sizes running now): samples */
+    if (v[IT_UPSCALER] == UPS_TAA)
+    {
+        s.ups_help = "The game’s own TAA upscales from the render below.\nNow: 1920x1080 → 2560x1440.";
+        s.render_help = "Below the output: more fps, a softer picture.\nNow: 1920x1080 → 2560x1440.";
+    }
+    else if (v[IT_UPSCALER] == UPS_OFF)
+    {
+        s.ups_help = "The game’s upscaler as shipped, nothing changed in it.\nNow: 2560x1440, no upscaling.";
+        s.render_help = "Below the output: more fps, a softer picture.\nNow: 2560x1440, no upscaling.";
+    }
     md_build_pages(s);
 }
 
