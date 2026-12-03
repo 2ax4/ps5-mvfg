@@ -454,6 +454,7 @@ static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
 #define GT_STEP ((const volatile uint32_t *)(uintptr_t)0x0afab4a0ull) /* the game's frame step (data, RW segment) */
 #define GT_STEP_STOCK 0x3d088889u   /* 1/30 s: as shipped */
 #define GT_STEP_PATCHED 0x39aec33eu /* what every frame-rate patch writes there (game_patches.h, the XML's) */
+#define GT_STEP_RW ((volatile uint32_t *)(uintptr_t)0x0afab4a0ull)
 static uint32_t g_game_fps = 0; /* the game's frame rate to keep; 0 = free (no cap of ours) */
 static const char *g_game_fps_why = "not read yet";
 static uint32_t g_game_step = 0;
@@ -495,6 +496,44 @@ static uint64_t period_for(uint32_t gens, uint64_t vb)
 {
     const uint64_t k = game_vblanks(vb);
     return vb * (k > gens + 1 ? k : (uint64_t)gens + 1);
+}
+/* the frame-rate lock at once. The frame-rate patches are applied at launch, so a Mode switched to 40 -> 120 during
+ * play left a game launched in 30 -> 60 at its stock 30 (30 + 2 generated = an uneven 90 on a 120 Hz output) until the
+ * next launch. Of "40 LOCK"'s six writes only the frame step matters with this module running: it is data (1/30 s as
+ * shipped, 1/3000 s patched = the game measures its frame time); two of the others are the game's own stores to it
+ * (never seen putting 1/30 s back during play; counted if they do) and three set the game's flip rate, which the flip
+ * hook overrides. So the worker writes the step itself: patched for 40 -> 120, 60 -> 120 and UNLOCKED; the stock value
+ * back for 30 -> 60 and OFF, only where it wrote it. Nothing is written over a value this build does not know (another
+ * mod's patch). /data/ps5-fg-nolivestep turns this off. */
+static bool g_step_ours = false;
+static uint64_t g_step_writes = 0, g_step_restores = 0;
+static void live_step(void)
+{
+    if (sw_on("/data/ps5-fg-nolivestep"))
+        return;
+    const int m = g_ival[IT_MODE];
+    const bool want = m == MODE_40_120 || m == MODE_60_120 || m == MODE_UNLOCKED;
+    const bool stock = m == MODE_30_60 || m == MODE_OFF;
+    const uint32_t cur = *GT_STEP;
+    if (want && cur == GT_STEP_STOCK)
+    {
+        *GT_STEP_RW = GT_STEP_PATCHED;
+        g_step_writes++;
+        if (g_step_writes <= 8 || g_step_writes % 100 == 0)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                 "live: the game's frame step 1/30 s -> measured (the frame-rate lock at once; write %llu%s, read back %08x)\n",
+                 (unsigned long long)g_step_writes, g_step_ours ? " - the game had put 1/30 s back" : "", *GT_STEP);
+        g_step_ours = true;
+    }
+    else if (stock && g_step_ours && cur == GT_STEP_PATCHED)
+    {
+        *GT_STEP_RW = GT_STEP_STOCK;
+        g_step_ours = false;
+        g_step_restores++;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "live: the game's frame step back to 1/30 s (the stock 30 fps; restore %llu, read back %08x)\n",
+             (unsigned long long)g_step_restores, *GT_STEP);
+    }
 }
 static void measure_refresh(int32_t handle)
 {
@@ -581,6 +620,19 @@ static void poll_live_switches(void)
         want = 0;
     else if (sw_on("/data/ps5-fg-gens1"))
         want = 1;
+    /* the frame-rate lock at once, and the game's frame rate read again (a change retimes the limiter) */
+    live_step();
+    {
+        const uint32_t fps_was = g_game_fps, step_was = g_game_step;
+        game_fps_read();
+        if (g_game_fps != fps_was || g_game_step != step_was)
+        {
+            g_period_ticks = period_for(g_gens, g_vblank_ticks);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                 "live: game frame rate %u -> %u fps (0 = free; step %08x) - %s; limiter %.2f fps base\n", fps_was,
+                 g_game_fps, g_game_step, g_game_fps_why, g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
+        }
+    }
     if (want != g_gens)
     {
         const uint32_t was = g_gens;
