@@ -278,7 +278,13 @@ float max_cardinal_curr(ivec2 rm, float nCenter, ivec2 hiM)
  * the shadow of the place it came from (a second shadow). With the bit: the ground is warped like any other, and its
  * low frequencies - the shadow - are swapped for those at the pixel's own screen place, from the unwarped real frames.
  * SDR (gamma: a shadow scales) by a ratio, 10-bit PQ (about logarithmic: a shadow shifts) by an offset. */
-bool shadow_move() { return (pc.flags & 131072u) != 0u; }
+/* compiled out unless FSR3_SHADOW_MOVE=1 (#182 review, 2026-12-03): rejected on the console (it fires on smoke,
+ * particles and grass), and built in, the lean resolve (pass 15) needs 96 VGPRs instead of 80 even with the bit off
+ * (the host build of the console's compiler): fewer waves in flight for everyone. The PC replay builds it in. */
+#ifndef FSR3_SHADOW_MOVE
+#define FSR3_SHADOW_MOVE 0
+#endif
+bool shadow_move() { return FSR3_SHADOW_MOVE != 0 && (pc.flags & 131072u) != 0u; }
 
 /* 2026-12-03, bit 18 (/data/ps5-fg-fsr3-fillfix, fsr3.inc), from the capture fgcap-g1 (real | gen | real crops):
  *  - a hole (no B pixel was scattered here: what is here at time t only A shows - it left the screen, or is hidden in

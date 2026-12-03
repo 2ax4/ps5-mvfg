@@ -66,7 +66,9 @@ static volatile bool g_fsr3_allbarriers = false; /* live diagnostic /data/ps5-fg
 static volatile bool g_fsr3_dbg = false;         /* live diagnostic /data/ps5-fg-fsr3-dbg: fi_resolve tints each pixel by branch */
 /* live A/B /data/ps5-fg-fsr3-shadowmove (2026-12-03): fi_resolve bit 17 - where a screen-stationary shadow lies on
  * moving ground (the player's car's), the ground's texture is warped and the shadow kept at its screen place, in place
- * of holding the pixel at the real frame (the road behind and under the car at 30 fps) */
+ * of holding the pixel at the real frame (the road behind and under the car at 30 fps). Compiled out of the
+ * console's resolve (fi_resolve.comp FSR3_SHADOW_MOVE, #182 review): the switch changes nothing there; the PC replay
+ * has it */
 static volatile bool g_fsr3_shmove = false;
 /* live A/B /data/ps5-fg-fsr3-fillfix (2026-12-03): fi_resolve bit 18 - (1) holes (content only frame A shows: off the
  * screen or hidden in B) warped by A's own vectors, solved for the A pixel that lands here, in place of the filled-in
@@ -754,7 +756,7 @@ static void fsr3_poll(void)
         {
             g_fsr3_shmove = shmove;
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 shadow on moving ground %s (/data/ps5-fg-fsr3-shadowmove)\n",
-                 shmove ? "MOVED (ground warped, shadow kept at its screen place)" : "held (real frame)");
+                 shmove ? "on - but compiled out of this build (fi_resolve.comp FSR3_SHADOW_MOVE=0)" : "off");
         }
     }
     const bool want = g_fsr3_ready && flag;

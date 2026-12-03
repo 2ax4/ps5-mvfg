@@ -70,7 +70,8 @@ python -I native/tools/replay/replay.py run <name> [--flags 40000] [--not 0] [--
 
 - `--flags` (hex) is OR'd into the resolve's flags. Bits that matter:
   - `40000`: bit 18, `fill_fix()`, all of the 2026-12-03 changes
-  - `20000`: bit 17, `shadow_move()` (rejected on the console)
+  - `20000`: bit 17, `shadow_move()` (rejected on the console). It is compiled out of the console's resolve
+    (`FSR3_SHADOW_MOVE=0`, which keeps the lean resolve at 80 VGPRs); `build.sh` builds it into the replay's.
 - `--not` (hex) clears bits.
 - The base flags are what the console sends for these settings: `512 | 256`, plus `128 | 1` for 10-bit frames.
   10-bit frames use the software 2:10:10:10 variant (`HW_HDR=0`), because lavapipe has no PS5 raw views. SDR uses the
