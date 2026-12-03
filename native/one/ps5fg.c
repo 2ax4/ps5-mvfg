@@ -12,6 +12,9 @@
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
  * Progress: stdout/klog ("ps5-fg:") and /data/ps5-framegen-logs/ps5-fg-loader.txt.
+ * Before step 1, at every start: /data/ps5-fg/settings.txt is brought in step with the /data/ps5-fg-* switches
+ * (settings.inc: a person's edit of it is applied, then it is written again) and /data/ps5-fg/report.zip is written
+ * (report.inc: the logs and the settings in one file to send with a problem report).
  */
 #include <sys/stat.h>
 #include <errno.h>
@@ -299,6 +302,10 @@ static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our c
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
 #include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or once) */
+#include "settings.inc" /* /data/ps5-fg/settings.txt: every switch in one file a person can read and edit */
+#define RP_XML_DIR UP_DIR
+#define RP_PSP_XML UP_PSP_XML
+#include "report.inc"   /* /data/ps5-fg/report.zip: the logs and the settings in one file to send */
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif
@@ -536,6 +543,25 @@ static int switch_is_normal(const char *sw) {
             return 1;
     return 0;
 }
+/* the report bundle (report.inc), with what is known at the start: the build, the firmware and the console as the
+ * profiles see them. The game is not running yet, so its own version is not known here: the launch hook's "game
+ * check" line says whether the copy is the build this was made for - in the loader log, which is in the bundle (this
+ * launch's lines are in the next start's bundle, as ps5-fg-loader-prev.txt). */
+static void one_report(int model, int64_t dms_mib, uint32_t fw) {
+    char head[900];
+    static char on[2048];
+    snprintf(head, sizeof(head),
+             "build: ps5-fg one payload (" ONE_NAME ")\n"
+             "made for: " TITLE_ID " version " UP_APPVER ", code fingerprint %016lx\n"
+             "firmware: %x.%02x (%#x)\n"
+             "console: %s (direct memory %lld MiB)\n"
+             "game: " TITLE_ID "; the version of your copy is checked when it launches - see the \"game check\" lines of the "
+             "loader log\n",
+             (unsigned long)FP_HASH, (fw >> 24) & 0xff, (fw >> 16) & 0xff, fw,
+             model == GP_MODEL_PRO ? "PS5 Pro" : model == GP_MODEL_BASE ? "base PS5" : "not known", (long long)dms_mib);
+    st_on_line(on, sizeof(on));
+    rp_bundle(head, on);
+}
 static void report_switches(void) {
     DIR *d = opendir("/data");
     if (!d)
@@ -569,7 +595,15 @@ int main(void) {
     raise_rights();
     {
         int64_t mib = 0;
-        fg_profiles(gp_model(&mib), kernel_get_fw_version()); /* before the switches are read and reported */
+        const int model = gp_model(&mib);
+        const uint32_t fw = kernel_get_fw_version();
+        /* settings.txt (settings.inc): a person's edit first - a profile below is applied "by itself" only on a
+         * console with no settings, and an edit is a setting; the file is written after the profile, so it shows
+         * what this launch really runs with */
+        (void)st_apply_edit("at the start");
+        fg_profiles(model, fw); /* before the switches are read and reported */
+        st_write(1);
+        one_report(model, mib, fw); /* report.zip: after the settings file, and after the last loader log was kept aside */
     }
     report_switches();
 #if ONE_TESTER

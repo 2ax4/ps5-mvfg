@@ -287,6 +287,7 @@ static void gp_apply_res_profile(pid_t pid, uintptr_t base, int prof, int keep_p
 }
 
 #include "user_patches.inc" /* the players' own XML patches */
+static void st_at_game_launch(void); /* settings.inc: a settings.txt edited while this payload waited for the launch */
 
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
 int one_patch_game(int pid);
@@ -296,6 +297,7 @@ int one_patch_game(int pid) {
         return 0;
     static int loaded_for; /* the players' files: read once for a game process */
     if (loaded_for != pid) {
+        st_at_game_launch(); /* before any switch is read for this game process */
         up_load();
         gp_list_presets();
         loaded_for = pid;

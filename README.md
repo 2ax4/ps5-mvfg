@@ -164,6 +164,39 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
   XML patches.
 
+**All settings in one file: `/data/ps5-fg/settings.txt`.** Every setting is a switch: an empty folder
+`/data/ps5-fg-<name>`, on while it is there. The menu writes them, and so can you over FTP - but there are about a
+hundred, so the payload also keeps one text file that shows them all, grouped, each with a few words on what it does:
+
+```
+## Mode and generator
+#lsfg                          ## Generator: LSFG (Lossless Scaling) in place of the motion-vector generator
+antilag                        ## Anti-Lag: the pre-input pacer (live)
+```
+
+- A name alone means the switch is **on**; `#name` (no space after the `#`) means **off**. Lines starting with `##`
+  are notes.
+- To change a setting, edit the file (take a `#` away, or put one in front), save it, and start frame generation again
+  (send the payload, or just launch the game when the auto-launcher is running). Your changes are applied once: the
+  loader log says `settings: settings.txt was edited - turned on: ...; turned off: ...`. Only the lines you changed are
+  applied, so what you set in the in-game menu since the file was written is kept.
+- The file is written again at every start from what is really switched on, so the menu's changes show up in it and
+  notes of your own are not kept. A switch this build does not know is listed under **Other**.
+- It never touches anything that is not a switch: the logs, `/data/ps5-fg-patches`, `/data/ps5-fg-presets`, lock
+  files. A name it does not accept (anything but `a-z`, `0-9`, `.`, `-`, up to 48 characters) is ignored and said in
+  the loader log. A switch that is a file with content, or a folder with files in it, is left alone and stays on.
+- The loose `/data/ps5-fg-<name>` folders still work exactly as before (the menu, `setup_console.py --flags`); the file
+  is only another way to see and set them. `settings.applied` next to it is the payload's own copy: leave it there.
+
+**One file to send with a problem: `/data/ps5-fg/report.zip`.** Written at every start of the payload (the one before
+is kept as `report-prev.zip`). It holds `report.txt` (date, build, firmware, console, the switches that are on, your
+XML patch files, the last 40 lines of the last session's loader log and of the module's log), every `.txt` log of
+`/data/ps5-framegen-logs/` up to 2 MiB, and `settings.txt` - at most 64 files and 16 MiB; frame captures (`.raw`) are
+never included, and `report.txt` names any log left out. To report a problem: close the game, start frame generation
+once more (so the session's logs are complete and get picked up), then copy `report.zip` over FTP and send it. It
+contains the logs as they are - nothing else from the console.
+Host tests: `bash native/one/tests/run_settings_test.sh`, `bash native/one/tests/run_report_test.sh`.
+
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,
 Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Three are built in
 and worked out for the console (base or Pro, by its direct memory) and the screen (120 Hz offered or not): **AUTO**
