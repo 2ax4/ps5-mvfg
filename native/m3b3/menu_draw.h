@@ -205,10 +205,10 @@ static const md_item MD_IT[IT_COUNT] = {
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
-    "40 real fps, 2 generated after each: 120 Hz output.\nA 120 Hz screen. The frame rate: at the next launch.",
-    "60 real fps, 1 generated after each: 120 Hz output. A\n120 Hz screen; dips in busy places. Rate: next launch.",
+    "40 real fps, 2 generated after each: 120 Hz output.\nA 120 Hz screen. Applies at once.",
+    "60 real fps, 1 generated after each: 120 Hz output. A\n120 Hz screen; dips in busy places. Applies at once.",
     "The game’s own 30 fps, 1 generated after each: 60 Hz.\nAny screen. The frame rate: at the next launch.",
-    "No 30 fps cap and no frame generation: real frames\nonly, as fast as the game runs. At the next launch.",
+    "No 30 fps cap and no frame generation: real frames\nonly, as fast as the game runs. Applies at once.",
     "No frame generation: the game’s own 30 fps, real\nframes only. The frame rate: at the next launch.",
     "Your /data switches make a mix no mode stands for.\nLeft / right picks a mode."};
 static const char *const MD_GEN_HELP[3] = {
