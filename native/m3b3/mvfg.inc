@@ -273,7 +273,8 @@ static uint64_t g_fg_uim_none = 0;
 #define UIM_SEARCHES 3
 static volatile bool g_fg_uim_search_want = false;
 static volatile bool g_fg_uim_newlayer = false; /* the worker took another layer: the present thread starts its streaks over */
-static uint32_t g_fg_uim_fail_run = 0;          /* present thread: checks in a row that did not agree, masks off */
+static uint32_t g_fg_uim_fail_run = 0;          /* present thread: checks in a row that did not agree */
+static bool g_fg_uim_confirmed = false;         /* present thread: a check agreed with this layer this session */
 static int g_fg_uim_searches = 0;               /* worker */
 static uint64_t g_fg_uim_okbase[8] = {};        /* the layers in FG_UIMASK_OK_FILE and their modes (1 SDR, 2 HDR) */
 static uint8_t g_fg_uim_okmode[8] = {};
@@ -295,14 +296,27 @@ static uint8_t uim_okmodes(uint64_t base)
             m |= g_fg_uim_okmode[i];
     return m;
 }
-/* present thread: a check that did not agree while the masks are off - after UIM_SEARCH_AFTER in a row, ask the worker
- * to look for the game's UI layer */
+/* present thread: a check that did not agree (too little UI, or disagreeing). Masks off: after UIM_SEARCH_AFTER in a
+ * row, ask the worker to look for the game's UI layer. Masks on from FG_UIMASK_OK_FILE and not confirmed this session:
+ * after UIM_SEARCH_AFTER in a row, back to the HUD rules until a check agrees - a remembered layer that is not the UI
+ * this launch (PSSR switched, another setup) and holds no opaque UI would never disagree, and the masks would stay on
+ * empty with the HUD rules off. */
 static void uim_no_agreement(void)
 {
-    if (g_fg_uimask_on || ++g_fg_uim_fail_run < UIM_SEARCH_AFTER)
+    if (++g_fg_uim_fail_run < UIM_SEARCH_AFTER)
         return;
     g_fg_uim_fail_run = 0;
-    g_fg_uim_search_want = true;
+    if (!g_fg_uimask_on)
+    {
+        g_fg_uim_search_want = true;
+        return;
+    }
+    if (g_fg_uim_confirmed)
+        return;
+    g_fg_uimask_on = false;
+    g_fg_uim_distrust = true; /* the remembered word is not enough again this session: an agreeing check first */
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: OFF - the remembered layer gave no agreeing check in %u: "
+         "back to the HUD rules until one agrees\n", UIM_SEARCH_AFTER);
 }
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 
@@ -807,6 +821,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         g_fg_uim_newlayer = false;
         g_fg_uim_good_run = g_fg_uim_bad_run = 0;
         g_fg_uim_fail_run = 0;
+        g_fg_uim_confirmed = false;
         g_fg_uim_distrust = false;
     }
     if (!g_fg_tags_mapped)
@@ -962,6 +977,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
     {
         g_fg_uim_bad_run = 0;
         g_fg_uim_fail_run = 0;
+        g_fg_uim_confirmed = true;
         if (++g_fg_uim_good_run >= 2 && !g_fg_uimask_on)
         {
             g_fg_uimask_on = true;
