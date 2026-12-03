@@ -1,6 +1,6 @@
 #version 450
 // mvcalib.comp - the game motion-vector calibration capture (2026-11-28, AI-assisted; mvview.inc, HANDOFF item 48,
-// MVFG-DESIGN.md phase 1). Copies the game's motion vectors and depth at FULL resolution (2560x1440), exactly:
+// MVFG-DESIGN.md phase 1). Copies the game's motion vectors and depth at the render size (pc.w x pc.h), exactly:
 // .x = the two half floats of the motion vector as stored (packHalf2x16 of values fetched from an RG16F texture is
 // lossless), .y = the depth's float bits. Read through the game's own descriptors (ps5vk_ps5_set_raw_view).
 #extension GL_EXT_samplerless_texture_functions : require
@@ -14,10 +14,10 @@ layout(set = 0, binding = 1) uniform texture2D depth_tex;
 layout(std430, set = 0, binding = 2) writeonly buffer Out { uvec2 px[]; } outb;
 layout(set = 0, binding = 3) uniform texture2D ui_tex;
 layout(std430, set = 0, binding = 4) writeonly buffer UiOut { uint px[]; } uib;
-layout(push_constant) uniform PC { uint mode; } pc;
-
-const uint W = 2560u;
-const uint H = 1440u;
+/* mode 0: w x h = this frame's render size (the motion texture's descriptor, at most 2560x1440 = the buffer's size);
+ * the slot holds w x h texels, rows w apart. 2026-12-03: it was a fixed 2560 row stride into a buffer made for
+ * 1344x756, written past the buffer's end. Mode 1 pushes only mode (uimocap.inc). */
+layout(push_constant) uniform PC { uint mode; uint w; uint h; } pc;
 
 uint ui_pair(ivec2 q)
 {
@@ -43,10 +43,10 @@ void main()
         }
         return;
     }
-    if (o.x >= W || o.y >= H)
+    if (o.x >= pc.w || o.y >= pc.h)
         return;
     const ivec2 s = ivec2(o);
     const vec2 mv = texelFetch(motion_tex, s, 0).xy;
     const float d = texelFetch(depth_tex, s, 0).x;
-    outb.px[o.y * W + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
+    outb.px[o.y * pc.w + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
 }
