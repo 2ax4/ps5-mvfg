@@ -715,6 +715,7 @@ static void fsr3_poll(void)
         if (noof != g_fsr3_noof)
         {
             g_fsr3_noof = noof;
+            g_fsr3_last_seq = ~0ull; /* the OF pyramid was not kept up while it was off: restart the history */
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 Optical Flow passes %s (/data/ps5-fg-fsr3-noof)\n",
                  noof ? "OFF (FI resolve only)" : "ON");
         }
@@ -783,6 +784,13 @@ static void fsr3_fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set,
 
 static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
+    /* an HDR switch changes how every frame is encoded: the history's frames are the other encoding */
+    static bool s_hdr = false;
+    if (g_fg_hdr != s_hdr)
+    {
+        s_hdr = g_fg_hdr;
+        g_fsr3_last_seq = ~0ull;
+    }
     const uint64_t count = g_backend->Advance();
     const uint32_t r = (uint32_t)(count % 3ull);
     const uint32_t cur = (uint32_t)(count & 1ull);
@@ -831,6 +839,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         }
         fg_bad_count(1, "fsr3");
 
+        /* (review of #158) one primed block, as before: every dmPrev read in fi_resolve.comp checks the slot's frame tag
+         * and falls back to B's depth when it is old, and a second primed block costs a generated frame per restart */
         const bool first = (g_fsr3_last_seq != seq - 1ull) || (count < 1ull);
         g_fsr3_last_seq = seq;
         g_fsr3_blocks++;
