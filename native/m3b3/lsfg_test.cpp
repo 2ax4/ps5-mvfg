@@ -1692,7 +1692,11 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * before the fault names the broken step. */
     lsfg_mark(81);
     {
-        void *stk = malloc(32u * 1024u * 1024u);
+        /* 40 MiB: the test's 32 MiB stack, and the arena below. 2026-12-03: with LSFG's compiles in the arena too
+         * (3.8 MiB cut, 0.9 MiB still held), MOTION's found 32 MiB full on a Pro 13.00 (88 requests went to the game's
+         * heap; 0 before) - its blocks are not split or joined, so it needs ~30 MiB cut for a 20 MiB peak. */
+        const size_t arena_bytes = 40u * 1024u * 1024u;
+        void *stk = malloc(arena_bytes);
         pthread_attr_t attr;
         int rc_set = -99, rc_create = -99;
         pthread_t th = {};
@@ -1712,7 +1716,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * own 32 MiB compile stacks then found no room in the heap's chunk on 13.00). It becomes the heap's arena
          * for small blocks while shaders are compiled (heap.cpp, lsfg_heap_scope). */
         if (stk)
-            lsfg_heap_arena(stk, 32u * 1024u * 1024u);
+            lsfg_heap_arena(stk, arena_bytes);
     }
 
     /* 1. load the driver's global vk* functions, then create the instance */
