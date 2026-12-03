@@ -127,6 +127,12 @@ static void fg_profiles(int model, uint32_t fw) {
         if ((p->model == GP_MODEL_UNKNOWN || p->model == model) && (!p->fw || (p->fw & 0xffff0000u) == (fw & 0xffff0000u))) {
             fg_profile_apply(p, "no settings on this console (a clean install, or its switches were deleted), and it is "
                                 "the profile for this model and firmware");
+            /* 2026-12-03: and the menu's AUTO preset on top, once. The console's model is not readable here before
+             * the game runs (a Pro 11.60 got "default": 30 -> 60 on a 120 Hz screen), and the screen never is; the
+             * module knows both, so it is asked to apply AUTO - what the menu recommends for this console and screen -
+             * at its start (m3b3/menu.inc), and removes the request. A console with settings is never asked. */
+            (void)mkdir(FG_PROFILE_ROOT "/ps5-fg-preset-auto", 0777);
+            out("profile: the menu's AUTO preset is asked for too (applied when frame generation starts)\n");
             return;
         }
     }

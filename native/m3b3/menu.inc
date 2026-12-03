@@ -1803,6 +1803,17 @@ static void menu_install(void)
 #endif
     menu_read_switches();
     g_menu_facts_hdr = menu_hdr_now(), g_menu_facts_120 = menu_screen_120();
+    /* a new install (2026-12-03): the payload found no settings on this console and asks for the AUTO preset - what
+     * this menu recommends for this console and screen (a Pro on a 120 Hz screen: 40 -> 120) - once
+     * (native/one/profiles.inc). Applied as if picked on the Preset row; the request is removed. */
+    if (flag_on("preset-auto"))
+    {
+        mp_apply(0);
+        menu_write_switches();
+        flag_set("preset-auto", false);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: a new install - the AUTO preset applied (mode %d, generator %d)\n",
+             g_ival[IT_MODE], g_ival[IT_GEN]);
+    }
     mpad_lock();
     menu_refresh();
     mpad_unlock();

@@ -165,7 +165,8 @@ static const struct {
  * removed by them: autoarm, auto-stop, guard), the data folders, a one-time profile request (profiles.inc removes its
  * folder itself), and every log, lock, list, image or package (by its ending). */
 static int st_not_switch(const char *name) {
-    static const char *const SAME[] = {"patches", "presets", "autoarm", "auto-stop", "guard", "armed", "auto"};
+    static const char *const SAME[] = {"patches", "presets", "autoarm", "auto-stop", "guard", "armed", "auto",
+                                       "preset-auto" /* the one-time request for the menu's AUTO preset (profiles.inc) */};
     static const char *const END[] = {".txt", ".pid", ".bin", ".img", ".bak", ".tmp", ".raw", ".zip",
                                       ".elf", ".xml", ".log", ".dll", ".png", ".json", ".applied"};
     const size_t n = strlen(name);
