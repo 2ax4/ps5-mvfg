@@ -97,9 +97,12 @@ void prep(uvec2 o)
             vec2 mv = texelFetch(motion_tex, q, 0).xy;
             if (bad_float(mv.x) || bad_float(mv.y))
             {
+                /* not counted as an overwritten texture (2026-12-03, owner's Pro, PSSR at 35 %): the game writes NaN in
+                 * normal frames, with its -10000 no-motion marker (the sky) - 6-12 % of the reads outdoors, 0 % indoors -
+                 * and the detector flagged 46 % of the blocks, FSR3 leaving the game's vectors for optical flow (or real
+                 * frames). An overwritten texture still shows as the huge finite values below and invalid depth. */
                 mv = vec2(0.0);
                 atomicAdd(s_bad, 1u);
-                cellBad = true;
             }
             else
             {
