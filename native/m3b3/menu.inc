@@ -1078,6 +1078,19 @@ static void menu_hz_bringup(int32_t handle)
 /* ---- the game's scePadReadState, through us ---- */
 typedef int32_t (*pad_read_fn)(int32_t, void *);
 static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
+/* a pick that goes through the game's reset (Render, Output, Upscaler OFF) takes our loop off the screen for 0.5 to
+ * 1.1 s, and the menu closed itself on every one (2026-12-03, TEST 3 on the Pro: 7 of 7). It stays open through such
+ * a gap: within 4 s of the last frame it was on, while a pick of the last 4 s or an Upscaling change still waits for
+ * its reset. The game still gets no buttons and presses still count; the menu is drawn again when our loop is back.
+ * A longer gap (the loop stopped, a layout the menu does not fit) closes it as before. */
+static volatile uint64_t g_menu_pick_t = 0; /* tsc of the last value change (menu_input) */
+static bool menu_gap_kept(uint64_t last, uint64_t now)
+{
+    if (!g_menu_open || !last || now < last || TSC_NS(last, now) >= 4000000000ull)
+        return false;
+    const uint64_t pick = g_menu_pick_t;
+    return (pick && pick <= now && TSC_NS(pick, now) < 4000000000ull) || menu_ups_state() == 1;
+}
 static void menu_input(uint32_t b, uint64_t now)
 {
     /* a press: down now and not down at any read in the last 150 ms (an empty read in between is not a release).
@@ -1103,7 +1116,7 @@ static void menu_input(uint32_t b, uint64_t now)
     g_mpad_prev = b;
     const uint64_t last = g_menu_last_show;
     const bool live = last && (now < last || TSC_NS(last, now) < 300000000ull);
-    if (!live) /* our loop is not on screen (stopped, or not a layout the menu fits): no menu */
+    if (!live && !menu_gap_kept(last, now)) /* our loop is not on screen (stopped, or not a layout the menu fits) */
     {
         if (g_menu_open)
             g_menu_open = false, g_menu_change++;
@@ -1209,6 +1222,7 @@ static void menu_input(uint32_t b, uint64_t now)
     else if (id == IT_OUTPUT)
         g_out_pick = next == OUT_4K ? OUT_4K : OUT_1440;
     g_menu_values++;
+    g_menu_pick_t = now; /* the menu stays open through the gap this pick may cause (menu_gap_kept) */
     menu_refresh();
 }
 /* this handle's buttons in, all handles' buttons out (those read in the last 0.1 s) */
