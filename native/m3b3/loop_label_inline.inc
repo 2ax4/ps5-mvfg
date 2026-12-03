@@ -493,10 +493,49 @@ static uint64_t period_for(uint32_t gens, uint64_t vb)
     const uint64_t k = game_vblanks(vb);
     return vb * (k > gens + 1 ? k : (uint64_t)gens + 1);
 }
+/* a screen refreshes at one of a few rates. A measurement taken while the game runs, or right after the
+ * output was switched to 120 Hz from the menu, can be far off (a base PS5 at 4.51, 2026-12-02: 131.08 Hz on a 119.88 Hz
+ * screen -> 40 -> 120's limiter at 32.77 fps instead of 39.96, a judder; 239 Hz three times at bring-up). So a reading
+ * must be within 1.5 % of a known rate; up to 4 readings, then the known rate the output was set to. */
+static double refresh_known(double hz)
+{
+    static const double KNOWN[] = {59.94, 60.0, 119.88, 120.0, 50.0, 100.0};
+    double best = 0.0;
+    for (double k : KNOWN)
+        if (hz > k * 0.985 && hz < k * 1.015 && (best == 0.0 || (hz > k ? hz - k : k - hz) < (hz > best ? hz - best : best - hz)))
+            best = k; /* the nearest: 119.88 and 120 are both within 1.5 % of either */
+    return best;
+}
+static uint64_t fit_vblank_checked(int32_t handle, int32_t *rc_out)
+{
+    uint64_t vb = 0;
+    double last_hz = 0.0;
+    for (int tries = 0; tries < 4; tries++)
+    {
+        vb = fit_vblank(handle, 240, rc_out);
+        const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
+        last_hz = hz;
+        if (vb && refresh_known(hz) > 0.0)
+            return vb;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "refresh: reading %d gave %.2f Hz - no screen's rate, measured again\n", tries + 1, hz);
+    }
+    /* (review, 2026-12-03) the nearest screen rate to the readings themselves - 131 Hz on a 119.88 Hz screen, 239 Hz =
+     * two vblanks counted as one - and only with nothing usable the output as the menu asked for it: g_hz_applied is
+     * set before the switch is tried, and the PS Patch System's forced 120 Hz never sets it */
+    const double fallback = (last_hz > 90.0 && last_hz < 150.0) || (last_hz > 180.0 && last_hz < 260.0) ? 119.88
+                            : last_hz > 40.0 && last_hz < 75.0                                      ? 59.94
+                            : g_hz_applied == 1                                                     ? 119.88
+                                                                                                    : 59.94;
+    flog("/data/ps5-framegen-logs/ps5-worker.txt",
+         "refresh: no reading matched a screen's rate - %.2f Hz (the output as set) assumed\n", fallback);
+    /* the last reading's rc stays: a failing WaitVblank still shows in g_refresh_rc and the counters */
+    return (uint64_t)((double)g_tsc_hz / fallback + 0.5);
+}
 static void measure_refresh(int32_t handle)
 {
     int32_t rc = 0;
-    const uint64_t vb = fit_vblank(handle, 240, &rc);
+    const uint64_t vb = fit_vblank_checked(handle, &rc);
     g_refresh_rc = rc;
     const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
     game_fps_read();
@@ -1718,7 +1757,10 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
  * the hook puts the chains into the game's stream and the present thread shows the frames (the block above) */
 static uint64_t g_poll_ns = 0, g_polls = 0;
 /* build 30: and kept in step while it runs (the writer thread, every 20 s, 1 s of vblanks): the limiter's period
- * follows the display's clock instead of one reading at the start. A reading more than 1 % off is not believed. */
+ * follows the display's clock instead of one reading at the start. A reading more than 1 % off is not believed, nor
+ * one more than 0.2 % from the screen's known rate (refresh_known): on a base PS5 at 4.51 (2026-12-02) a 120.61 Hz
+ * reading on a 119.88 Hz screen moved 40 -> 120's limiter to 40.02 fps, faster than the screen's 39.96 - a frame
+ * held one vblank short every ~17 s. Good readings there stay within 0.02 %. */
 static void refresh_track(void)
 {
     static uint64_t next = 0;
@@ -1732,6 +1774,17 @@ static void refresh_track(void)
     const uint64_t cur = g_vblank_ticks;
     if (!vb || !cur || vb > cur + cur / 100 || vb + cur / 100 < cur)
         return;
+    {
+        static int rejected = 0;
+        const double khz = refresh_known((double)g_tsc_hz / (double)cur), rhz = (double)g_tsc_hz / (double)vb;
+        if (khz > 0.0 && (rhz < khz * 0.998 || rhz > khz * 1.002))
+        {
+            if (rejected++ < 12)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                     "refresh: tracked %.3f Hz - more than 0.2 %% from the screen's %.2f Hz, not used\n", rhz, khz);
+            return;
+        }
+    }
     const uint64_t nv = (cur * 3 + vb) / 4; /* a quarter of the way: steady against one noisy reading */
     g_vblank_ticks = nv;
     g_period_ticks = period_for(g_gens, nv);
