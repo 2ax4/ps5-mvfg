@@ -26,4 +26,6 @@ rm -f "$HERE/$OUT"
 "$SDK/bin/prospero-clang" -Wall -Wextra -Werror -O2 -DPAYLOAD_ELF="\"$B/payload.elf\"" -o "$HERE/$OUT" \
   "$HERE/ps5fg_auto.c" 2>&1 | grep -v 'no version information' || true
 test -s "$HERE/$OUT" || { echo "BUILD FAILED: $OUT"; exit 1; }
-echo "$OUT $(sha256sum "$HERE/$OUT" | cut -c1-8) ($(stat -c %s "$HERE/$OUT") bytes); payload $(basename "$PAYLOAD") $(sha256sum "$PAYLOAD" | cut -c1-8)"
+sha256_short() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -c1-8; }
+file_size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+echo "$OUT $(sha256_short "$HERE/$OUT") ($(file_size "$HERE/$OUT") bytes); payload $(basename "$PAYLOAD") $(sha256_short "$PAYLOAD")"
