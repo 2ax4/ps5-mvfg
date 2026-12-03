@@ -262,13 +262,15 @@ static uint32_t g_dcbp_vbufs = 0, g_dcbp_vbufs_skipped = 0, g_dcbp_nested = 0;
 /* probe 11 (2026-12-04, the same garbage): the effect's tonemap reads its picture through no descriptor the copied
  * tables show, so a deep dump also copies the shader code of each pass in those links (kind 10, index 0 = pixel shader
  * from SPI_SHADER_PGM_LO/HI_PS = SH 0x8/0x9, 1 = compute from COMPUTE_PGM_LO/HI = SH 0x20c/0x20d; DCBP_PGM_BYTES, or
- * less when the mapping ends sooner) for a disassembler on the PC. With /data/ps5-fg-dcbdump-noheap as well (left in
- * place too), V# buffers of stride 32 over 1 MiB - the game's 4 MiB descriptor heap, already in earlier dumps - are not
- * copied, so the global table's 3 MiB raw buffer fits the V# budget. */
+ * less when the mapping ends sooner) for a disassembler on the PC - in a pass of their own before the tables, so the
+ * buffers cannot crowd them out of the dump. With /data/ps5-fg-dcbdump-noheap as well (left in place too), V# buffers
+ * over 1 MiB other than raw ones (stride 1) - the game's 4 MiB descriptor heap and a 3 MiB stride-16 one, already in
+ * earlier dumps - are not copied, so the global table's 3 MiB raw buffer fits the V# budget. */
 #define DCBP_NOHEAP_FLAG "/data/ps5-fg-dcbdump-noheap"
-#define DCBP_PGM_BYTES (16u << 10)
-#define DCBP_PGM_BUDGET (2u << 20)
+#define DCBP_PGM_BYTES (8u << 10)
+#define DCBP_PGM_BUDGET (1u << 20)
 static bool g_dcbp_noheap = false;
+static bool g_dcbp_pgm_pass = false; /* the shader-code pass: registers only, no tables */
 static uint64_t g_dcbp_pgm_bytes = 0;
 static uint32_t g_dcbp_pgms = 0, g_dcbp_pgms_skipped = 0, g_dcbp_heap_skipped = 0;
 static uint32_t g_dcbp_pgm_hi[2] = {}; /* the last PGM_HI seen (PS, compute): usually 0 */
@@ -303,7 +305,7 @@ static void dcbp_ud_ptr_d(uint64_t p, int depth);
 /* deep: a buffer a V# describes, whole */
 static void dcbp_vbuf(uint64_t a, uint64_t bytes, uint32_t stride)
 {
-    if (g_dcbp_noheap && stride == 32u && bytes > (1u << 20))
+    if (g_dcbp_noheap && stride != 1u && bytes > (1u << 20))
     {
         g_dcbp_heap_skipped++;
         return;
@@ -450,11 +452,11 @@ static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
                         }
                     }
             }
-            if (any)
+            if (any && !g_dcbp_pgm_pass)
                 dcbp_ud_regs(val, have);
-            if (cany)
+            if (cany && !g_dcbp_pgm_pass)
                 dcbp_ud_regs_cs(cval, chave);
-            for (uint32_t s = 0; s < 2; s++)
+            for (uint32_t s = 0; s < 2 && g_dcbp_pgm_pass; s++)
                 if (pgm_lo[s])
                     dcbp_pgm(pgm_lo[s], s);
         }
@@ -1089,6 +1091,17 @@ static void dcbp_at_flip(uint64_t cb, uint64_t handle, uint64_t index)
              * probe 9: a manual dump takes every link's, compute shaders' too */
             const uint32_t ud0 = g_dcbp_ud;
             g_dcbp_ud_all = !g_dcbp_auto;
+            if (g_dcbp_deep) /* probe 11: the shader code first */
+            {
+                g_dcbp_pgm_pass = true;
+                for (uint32_t l = 0; l < g_dcbp_link_n; l++)
+                    if (l + DCBP_DEEP_LINKS >= g_dcbp_link_n)
+                    {
+                        const dcbp_rec *const r = (const dcbp_rec *)(g_dcbp_buf + g_dcbp_link_off[l]);
+                        dcbp_scan_userdata((const uint32_t *)(r + 1), r->bytes / 4u);
+                    }
+                g_dcbp_pgm_pass = false;
+            }
             for (uint32_t l = 0; l < g_dcbp_link_n; l++)
                 if (g_dcbp_deep ? l + DCBP_DEEP_LINKS >= g_dcbp_link_n
                                 : (g_dcbp_ud_all || l < 16 || l + 48 >= g_dcbp_link_n))
@@ -1108,7 +1121,7 @@ static void dcbp_at_flip(uint64_t cb, uint64_t handle, uint64_t index)
         {
             dcbp_txt("deep: %u of the tables were pointed at by other tables; %u V# buffers copied (%llu KiB), %u skipped\n",
                      g_dcbp_nested, g_dcbp_vbufs, (unsigned long long)(g_dcbp_vbuf_bytes >> 10), g_dcbp_vbufs_skipped);
-            dcbp_txt("deep: shader programs %u copied (%llu KiB), %u skipped; descriptor heap %s (%u V# left out)\n",
+            dcbp_txt("deep: shader programs %u copied (%llu KiB), %u skipped or seen; large non-raw V# buffers %s (%u left out)\n",
                      g_dcbp_pgms, (unsigned long long)(g_dcbp_pgm_bytes >> 10), g_dcbp_pgms_skipped,
                      g_dcbp_noheap ? "left out" : "copied when it fits", g_dcbp_heap_skipped);
         }
