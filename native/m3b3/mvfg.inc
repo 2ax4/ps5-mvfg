@@ -845,9 +845,12 @@ static void mvfg_check_reg_format(void)
 static bool fsr3_active(void); /* fsr3.inc (included after this file): FSR3 selected and running */
 #endif
 /* phase 2: may the mask pass read the UI layer? (the GPU must never read unmapped memory) */
+/* the game's reset remade its images (upscale_live.inc): the UI layer the masks read is not known again until the chain
+ * scan or the search finds it. No mask pass meanwhile: the old address holds other data, and masks from it are noise. */
+static volatile bool g_fg_uim_relocate = false;
 static bool mvfg_uimask_can(void)
 {
-    return g_fg_uimask_want && g_fg_ui_mapped && g_fg_set_uimask != VK_NULL_HANDLE;
+    return g_fg_uimask_want && g_fg_ui_mapped && !g_fg_uim_relocate && g_fg_set_uimask != VK_NULL_HANDLE;
 }
 
 /* the present thread, after block seq's chain ran: pass 7 half_ 2's counts -> the masks on / off. On after 2 checks in
@@ -1059,6 +1062,28 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
 
 static void mvfg_poll(void)
 {
+    /* a game reset ran (a live output or render resolution change): look for the UI layer again, both ways */
+    {
+        static uint32_t resets_seen = 0;
+        const uint32_t resets = __atomic_load_n(&g_ul_resets_done, __ATOMIC_ACQUIRE);
+        if (resets != resets_seen)
+        {
+            resets_seen = resets;
+            g_fg_uim_relocate = true;
+            g_fg_uimask_on = false;
+            g_fg_uim_distrust = false;
+            g_fg_uim_layer_found = false;
+            g_fg_uim_searches = 0;
+            g_fg_uimask_reset = true;
+            g_fg_uim_newlayer = true;
+            g_uiauto_tries = 0;
+            g_uiauto_flips = 0;
+            __atomic_store_n(&g_uiauto_state, 0, __ATOMIC_RELEASE);
+            g_fg_uim_search_want = true;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: the game reset (its images were remade): no masks "
+                 "until its UI layer is found again\n");
+        }
+    }
     /* the UI layer search (g_fg_uim_search_want): one frame captured; the layer found is checked like any other, once
      * the mapping walk below has found it mapped (the mask pass reads nothing before that) */
     if (g_fg_uim_search_want && dcbp_idle())
@@ -1072,6 +1097,8 @@ static void mvfg_poll(void)
     {
         g_dcbp_ui_ready = 0;
         const uint64_t cur = uim_base(g_mv_ui_words);
+        if (g_dcbp_ui_n != 0)
+            g_fg_uim_relocate = false;
         if (g_dcbp_ui_n == 0)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: no UI layer in that frame's draws (no UI drawn then?) - %s\n",
                  g_fg_uim_searches < UIM_SEARCHES ? "another search later" : "no more searches this session");
@@ -1113,6 +1140,8 @@ static void mvfg_poll(void)
                  (unsigned long long)ab, (unsigned long long)g_uiauto_us, g_uiauto_links, g_uiauto_tries,
                  !sig ? " - not the UI layer's whole descriptor, ignored"
                       : ab == cur ? " - the one in use" : " - in use now, the checks decide");
+            if (sig)
+                g_fg_uim_relocate = false;
             if (sig && ab == cur)
                 g_fg_uim_layer_found = true;
             if (sig && ab != cur)
