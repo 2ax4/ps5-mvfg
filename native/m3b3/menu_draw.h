@@ -71,6 +71,7 @@ enum
     IT_UPSCALE, /* the main page: -> the upscaling page */
     IT_UPSCALER, /* upscaling: the upscaler the game uses (MD_UPS_*) */
     IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
+    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % or the game's TAA (/data/ps5-fg-patch-ps5-preset-taa, next launch) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -206,6 +207,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""}, /* values and help: MD_UPS_NAMES / MD_UPS_HELP (md_page_set) */
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
+    {"✦", "PS5 Pro picture", 2, {"PSSR 35%", "TAA"},
+     "PSSR: sharper; dots flicker on leaves against bright sky.\nTAA: no dots, softer. PS5 Pro only. At the next launch."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -329,7 +332,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
 static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
-    static const int PATCHES[] = {IT_RES, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
+    static const int PATCHES[] = {IT_RES, IT_TAAMODE, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;

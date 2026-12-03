@@ -942,6 +942,7 @@ static void menu_read_switches(void)
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
     g_ival[IT_WEATHER] = flag_on("patch-weather") ? 1 : 0;
+    g_ival[IT_TAAMODE] = flag_on("patch-ps5-preset-taa") ? 1 : 0;
     g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
     g_ival[IT_AUTO] = flag_on("noauto") ? 1 : 0; /* ON unless /data/ps5-fg-noauto (native/auto) */
     /* the output: 4K only with GAME TAA and /data/ps5-fg-output-4k (upscale_live.inc switches it through the game's
@@ -1008,6 +1009,7 @@ static void menu_write_switches(void)
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
     flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
+    flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 1); /* TAA mode on a Pro (native/one/patches.inc) */
     /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
     flag_set("profile-balanced", g_ival[IT_RES] == 1);
     flag_set("profile-fast", g_ival[IT_RES] == 2);
