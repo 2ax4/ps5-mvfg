@@ -80,7 +80,8 @@ Audited from `driver/ps5vk_*.c` and verified on hardware via `/data/ps5-isa-all.
 - `native/m3b3/loop_label_inline.inc` — includes `fsr3.inc` before `lsfg_hdr.inc`, calls `fsr3_poll()`, logs `fsr3:` + live `mv_corrupt` telemetry, dispatches `fsr3_record()` when active (`SW_MAX = 96`), and drains stuck `pending >= 2` display backlogs on 60 Hz (`g_gens == 1`) after 2 consecutive flips so `take_buffer()` stops riding `guard_waits`.
 - `native/m3b3/lsfg_hdr.inc` — adds `fsr3_hw_hdr_prepare()` installing hardware `2_10_10_10_UNORM` (format word 50) when `g_fsr3_on` is active.
 - `native/m3b3/mvfg.inc` & `native/m3b3/mvfg.comp` — keeps `MOTION` active unless `fsr3_active`; exposes CPU-mapped `g_fg_tags_mapped` for zero-cost `mv_corrupt` logging; `PASS 0` dynamic `(rw, rh)` resampling + strict `NaN`/`Inf`/`>400` 3-slot aliased-MV detector (`tags.tag[9..11]`); `PASS 6` single-slot `mvCorrupt` check; `PASS 7` parallel 128-group voting (`FG_HUD_GROUPS`), ST.2084 PQ→SDR `hud_rgb()` across **both** `half_ 0` (`rim_px`/`step_in`/`moving_px`/`compass_in`) and `half_ 1` (bars/money/popup/phone/notif), `40 / 16` + 12-block hold for `BOX_PHONE`, and center-screen motion gating on `HUD_HOLD`.
-- `native/m3b3/menu_draw.h` & `native/m3b3/menu.inc` — extends **Generator** to `MOTION` / `LSFG` / `FSR3` and adds the 4-tier **Render resolution** row on the Game patches page (`QUALITY 1440P`, `BALANCED 1260P`, `FAST 1188P`, `PERF 1116P`) plus **Sharpness (RCAS)** and **Color & contrast**.
+- `native/m3b3/antilag.inc` — Anti-Lag 2 / Reflex-style zero-jitter analytical pre-input pacer (`/data/ps5-fg-antilag`, toggled live via **Tuning > Anti-Lag**).
+- `native/m3b3/menu_draw.h` & `native/m3b3/menu.inc` — extends **Generator** to `MOTION` / `LSFG` / `FSR3`, adds **Anti-Lag** (`OFF` / `ON`, live) on the **Tuning** page (preset key `antilag=on|off`), and adds the 4-tier **Render resolution** row on the Game patches page (`QUALITY 1440P`, `BALANCED 1260P`, `FAST 1188P`, `PERF 1116P`) plus **Sharpness (RCAS)** and **Color & contrast**.
 
 ### Actual Base PS5 Memory Footprint
 By sharing `mvfg`'s `g_fg_lvl[h][1..9]`, `g_fg_keys`, and `g_fg_tags` while adding a 3-slot `1280×720` hardware-tiled `RGBA16F` dual-depth ring (`~22 MiB`) and running 3-level 1-dir Optical Flow at `480×270 → 120×68` (`~2 MiB`), `fsr3` adds only **~24 MiB total extra VRAM** (vs the 140–180 MiB original estimate), leaving >500 MiB headroom inside Base PS5's ~914 MiB budget (`SF_POOL_BYTES=0`).
@@ -163,7 +164,47 @@ Measured on Base PS5 `13.42` via `/data/ps5-lsfg-run.txt`:
 ### Hot-Swap, Live Controls & Logs
 - **Hot-swap without rebooting PS5:** Close `PPSA38500`, send the updated `auto-*.elf` payload to `<console-ip>:9021` (automatically stops the previous auto-launcher via `/data/ps5-fg-auto-stop`), then relaunch `PPSA38500`.
 - **Live runtime controls:**
-  - In-game menu (**`L1 + R1 + click touchpad`**): main page **Generator** (`MOTION` / `LSFG` / `FSR3`) and **Sharpness** (`OFF` / `LOW` / `MED` / `HIGH`); **Game patches > Render resolution** (`QUALITY 1440P` / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next launch).
+  - In-game menu (**`L1 + R1 + click touchpad`**): main page **Generator** (`MOTION` / `LSFG` / `FSR3`) and **Sharpness** (`OFF` / `LOW` / `MED` / `HIGH`); **Tuning > Anti-Lag** (`OFF` / `ON`, live pre-input pacer, `/data/ps5-fg-antilag`); **Game patches > Render resolution** (`QUALITY 1440P` / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next launch).
   - Live Optical Flow A/B toggle: creating `/data/ps5-fg-fsr3-noof` disables OF fusion on the fly without restarting the game.
   - Live debug view: creating `/data/ps5-fg-fsr3-dbg` tints every generated pixel by the `fi_resolve.comp` branch that produced it (green blend, cyan shadow hold, blue OF, yellow ramp / snap, orange / purple one frame, red / dark red neither, magenta / pink / violet held, sky blue HUD; holes striped darker). Combine with `/data/ps5-fg-capture` (3 frames, generated + real) to see which branch made an artifact.
 - **Key logs:** `/data/ps5-fg-loader.txt`, `/data/ps5-worker.txt`, `/data/ps5-lsfg-run.txt`, `/data/ps5-lsfg-dbg.txt`, `/data/ps5-isa-all.txt`.
+
+---
+
+## 9. Low-Latency Pre-Input Pacing (Anti-Lag 2 Research & `antilag.inc`)
+
+### 9.1 Feasibility: AMD Anti-Lag 2 SDK vs `Korthos-Software/low_latency_layer` vs Native PS5 AGC
+Neither existing PC implementation can be linked directly into `ps5-mvfg`, because `PPSA38500` renders natively through PS5 `libSceAgc` / `libSceVideoOut` rather than DX12 or Vulkan (`driver/` only builds the inlined frame-gen compute passes):
+- **AMD Anti-Lag 2 SDK (`GPUOpen-LibrariesAndSDKs/AntiLag2-SDK`):** Thin DX11/DX12 header wrappers calling into closed-source Windows Adrenalin driver pacing logic; the pacing algorithm itself is not open-source.
+- **`Korthos-Software/low_latency_layer` (MIT, Linux Vulkan implicit layer):** Open-source C++23 implementation of both `VK_AMD_anti_lag` (Anti-Lag 2) and `VK_NV_low_latency2` (NVIDIA Reflex), including `AntiLagDeviceStrategy` (pre-input GPU completion wait) and `DelayController` (alternating probe jitter + EWMA frametime gradient for engines with decoupled simulation and render threads).
+- **PS5 native implementation (`native/m3b3/antilag.inc`):** `ps5-mvfg` already hooks both controller input (`scePadReadState` via `menu_pad_hook`) and frame submission + GPU bottom-of-pipe completion (`g_label` in `flip_hook` / `wait_label`), allowing the exact pre-input pacing principle to run natively in the game process with zero Vulkan/driver dependency.
+
+### 9.2 Live Engine Forensics on `PPSA38500` (Base PS5 `13.42`, 30→60 FSR3 HDR)
+A temporary read-only latency probe (instrumenting `menu_pad_hook`, `flip_hook`, and `wait_label` across 300 gameplay frames) established the exact threading and latency profile of `PPSA38500`:
+- **1:1 per-frame input polling on an 8-thread worker pool:** `scePadReadState` fires **exactly once per real frame** (`299 / 299` frames) across an 8-thread simulation worker pool (`0x880f4d2c0`..`0x880f4f240`), while `flip_hook` always runs on a single dedicated render/flip thread (`0x880f523c0`). It is **not** an async timer thread.
+- **Pipelined `Sim(N+1) || Render(N)` (RAGE decoupled pipeline):** Delaying `scePadReadState` by `8–10 ms` shifted `pad` right up to (and across) `flip_entry(N)` without moving `flip_hook(N)`'s cadence or its `limit_us` wait — proving `Sim(N+1)` reads input and simulates frame `N+1` in parallel while the render thread submits frame `N`.
+- **Baseline latency waste (`OFF`):**
+  - **GPU-bound (~27 fps, `flip_entry_dt = 37.3 ms`):** `pad -> flip_entry` took `13.2 ms` (`p50 13.1 ms`), while `flip_pub -> gpu_done` was `52.0 ms` (`100%` of frames had `gpu_in_flight = 1` at pad read). Every frame finished CPU submission **`13–18 ms` before the previous frame completed on the GPU**, sitting idle in the GPU command ring with stale controller input.
+  - **FPS-limited (30 fps locked with headroom / Pro 40→120):** `flip_hook` slept `8–21 ms` in `g_period_ticks` (`limit_us`) *after* `scePadReadState` had already sampled input.
+- **Inline-DCB deadlock rule:** Frame `k`'s frame-gen compute chain is inlined into **frame `k+1`'s DCB** inside `flip_hook`. Pre-input pacing may safely read/wait on `*g_label` (game render completion of frame `k`), but must **never** wait on `g_chain_marker` or `g_present_done` (which would deadlock waiting for `k+1` to submit).
+
+### 9.3 Algorithm Iterations & Live Hardware A/B Benchmarks (`192.168.0.194`, 300 frames each)
+
+| Iteration | Strategy | Measured Outcome on Base PS5 `13.42` (30→60 FSR3 HDR) | Key Finding |
+|---|---|---|---|
+| **v1 (`e205a044`)** | Analytical `max(pred_gpu_done, due_flip) - (cpu_ewma + 2.5 ms)` keyed on `g_flip_seq` | `al_sleep = 8.2 ms` p50 (`9.8 ms` avg); `pad->gpu(same)` **`57.6 → 47.9 ms` (`-9.7 ms`)**; `flip_entry_dt` `35.5 → 33.9 ms` (0% FPS loss); `3 / 398` bubbles | Proved `Sim(N+1) \|\| Render(N)` pipelining; however, keying on `g_flip_seq` skipped 32/299 frames when `pad` woke across `flip_entry(N)`, and measuring `cpu_ewma` *after* sleep created a shrinking-lead feedback loop. |
+| **v2 (`c29ae9aa`)** | Port of `Korthos-Software/low_latency_layer` `DelayController` (`+1.2 ms` alternating odd-frame jitter + asymmetric EWMA gradient) with `5 ms` pad debounce | Zero skipped frames (`299/299`); while `al_sleep = 4–6.5 ms`, true `pad(i)->gpu(i+1)` dropped **`101.8 → 88.6 ms` (`-13.2 ms`)**; **then `drain` collapsed to `0 ms`** (`grad_ewma = +0.421` even at `drain = 0`) | **Critical PS5 finding:** A fixed period-2 alternating jitter phase-locks onto VideoOut's natural 2-frame `pend_in` (`1, 2, 1, 2`) beat, generating a false positive frametime gradient even with zero delay. |
+| **v3 (`21242492`, shipped)** | **Zero-jitter analytical pre-input pacer:** `5 ms` pad debounce + sleep-invariant `ren_cpu_ewma` (`pad_enter -> flip_entry`) + `max(pred_gpu_done, due_flip)` deadline + `15 ms` min `Sim(N+1)` remain cap + early `*g_label` wakeup + self-tuning anti-bubble margin (`3.0 ms` base, `+1 ms` on bubble up to `+6 ms`) | **`al_sleep = 14.1 ms` p50** (`14.6 ms` over 1,217 sleeps); true `pad(i)->gpu(i+1)` **`95.2 → 83.7 ms` (`-11.5 ms` p50)**, **`108.7 → 88.7 ms` (`-20.0 ms` p95)**, **`111.9 → 91.7 ms` (`-20.2 ms` max)**; `flip_entry_dt` `34.8 → 35.4 ms` p50 (`p95 41.4 → 38.3 ms`, `max 62.8 → 39.8 ms`); only **`4 / 1,217` (`0.33%`)** GPU bubbles | Zero artificial jitter, instant lock, works across both GPU-bound (`1,109` sleeps) and FPS-limited (`108` sleeps) frames, cuts **`-11 to -20 ms`** of true click-to-GPU latency while tightening worst-case frame-time spikes by **`-23 ms`**. |
+
+### 9.4 Final Live A/B Comparison — Anti-Lag v3 (`192.168.0.194`, 300 frames each)
+
+| Metric | Anti-Lag **OFF** | Anti-Lag **ON (v3)** | Delta |
+|---|---:|---:|---:|
+| **`antilag_sleep` (pre-input)** | `0.0 ms` | **`14.1 ms` p50** (`13.8 ms` avg; `14.6 ms` over 1,217 sleeps) | **`+14.1 ms` fresher input** |
+| **`pad(i) -> gpu(i+1)` TRUE (p50 / avg)** | `95.2 ms` / `94.9 ms` | **`83.7 ms` / `83.9 ms`** | **`-11.5 ms` / `-11.0 ms`** |
+| **`pad(i) -> gpu(i+1)` TRUE (p95 / max)** | `108.7 ms` / `111.9 ms` | **`88.7 ms` / `91.7 ms`** | **`-20.0 ms` / `-20.2 ms`** |
+| **`flip_entry_dt` (p50 / avg)** | `34.8 ms` / `35.1 ms` | **`35.4 ms` / `35.5 ms`** | `+0.6 ms` / `+0.4 ms` (~0.3 fps) |
+| **`flip_entry_dt` (p95 / max)** | `41.4 ms` / `62.8 ms` | **`38.3 ms` / `39.8 ms`** | **`-3.1 ms` / `-23.0 ms` smoother** |
+| **GPU bubbles / early wakes** | — | **`4 / 1,217` (`0.33%`)** / `3` | Self-tuned `margin = 3.4 ms` |
+
+- **Usage:** Toggle live in the in-game menu under **Tuning > Anti-Lag** (`OFF` / `ON`), via `/data/ps5-fg-antilag`, or in custom presets (`antilag=on`). Telemetry prints on the `antilag:` line of `/data/ps5-framegen-logs/ps5-lsfg-run.txt`. Automatically pauses while the in-game menu is open or frame generation is stopped.

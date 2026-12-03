@@ -153,7 +153,8 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   120 Hz output in one row; the frame rate applies at once, #167), Generator, Sharpness (RCAS), Color & contrast.
 - **Tuning:** HUD (`DETECT` / `ALWAYS` / `SOFT`), UI masks (`ON` / `OFF` / `SHOW`: exact masks from the game's own UI
   layer in SDR and HDR, auto-discovered at runtime), Scene changes (menus, pauses and camera cuts: `REAL` / `BLEND`),
-  Character guard (with LSFG head fix in SDR and HDR), LSFG flow scale and LSFG in HDR (with LSFG), and **Save as preset**.
+  Character guard (with LSFG head fix in SDR and HDR), LSFG flow scale and LSFG in HDR (with LSFG), **Anti-Lag** (`OFF`
+  / `ON`, live pre-input pacer via `/data/ps5-fg-antilag`, see `docs/fsr3.md`), and **Save as preset**.
 - **Upscaling:** Upscaler (`OFF`, the default: the game's upscaler as shipped; `GAME TAA`: the output and render
   resolution below, at once; `PSSR` shown when kept on a Pro), Output (`1440P`, the default / `4K`, at once; greyed at
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
@@ -182,6 +183,7 @@ hud=detect           # detect | always | soft
 scenes=real          # real | blend
 guard=on             # on | off
 flow=auto            # auto | 50 | 75 | 100
+antilag=on           # off | on
 ```
 
 A key left out leaves that row alone; `key=auto` takes what AUTO picks on that console. The Preset row shows the preset
@@ -299,7 +301,8 @@ This project is built on its contributors' work. Thank you:
   Guard method behind the character guard, and ideas this project adopted (launcher, crash fallback, in-game menu).
 - **[@arctco](https://github.com/arctco)**: AMD FidelityFX FSR 3.1 frame generation with HUD protection for this game,
   and the HUD-safe RCAS sharpening and colour / contrast pass (#128); exact UI masks with automatic UI-layer discovery,
-  LSFG head fix (SDR + HDR), Optical Flow fallback on aliased MVs, launch resolution profiles, and HDR HUD fixes.
+  LSFG head fix (SDR + HDR), Optical Flow fallback on aliased MVs, launch resolution profiles, HDR HUD fixes, and
+  Anti-Lag pre-input pacing (`antilag.inc`).
 - **[@unsuns06](https://github.com/unsuns06)**: base PS5 on 5.50 and the vblank fit by vblank count (#100).
 - **[@iliyanpetevpetrov](https://github.com/iliyanpetevpetrov)**: firmware 13.40 and waiting for the hook's result (#130).
 - **[@emoose](https://github.com/emoose)**: payloads that name themselves, so a newer copy replaces an older one (#110).
