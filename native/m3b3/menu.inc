@@ -1608,7 +1608,7 @@ static void *menu_thread(void *arg)
             if (!t_start)
             {
                 t_start = tsc();
-                menu_note("FRAME GEN STARTING", "PLEASE WAIT", 120000);
+                menu_note("FRAME GEN STARTING", "PLEASE WAIT", 45000);
             }
             if (!said_on && g_mstat_gen > 0)
             {
@@ -1764,11 +1764,11 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         pic_release(g_spic);
 }
 
-/* the present thread, every shown frame: real and generated fps, once a second (while the menu or the overlay shows
- * them) */
+/* the present thread, every shown frame: real and generated fps, once a second (while the menu, the overlay or the
+ * banner shows them) */
 static void menu_status(uint64_t real_flips, uint64_t gen_shown)
 {
-    if (!g_menu_open && !menu_stats_on())
+    if (!g_menu_open && !menu_stats_on() && !menu_note_on()) /* the banner needs them too: "FRAME GEN ON" waits for them */
     {
         g_mstat_t = 0;
         g_mstat_real = g_mstat_gen = -1;
