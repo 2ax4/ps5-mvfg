@@ -122,7 +122,7 @@ static inline void mv_desc_size(uint32_t d1, uint32_t d2, uint32_t *w, uint32_t 
 
 #include "upscale_live.inc" /* the output and render, live: slot 10 hook, the game's own reset, the size-change cut */
 
-static void es_fallback_after(void); /* mvfg.inc: the early snapshot with the game's own upscaler */
+static void es_fallback_insert(bool before); /* mvfg.inc: the early snapshot with the game's own upscaler */
 
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
  * use of xmm0 is a load), so forwarding the six integer registers is the whole call */
@@ -183,9 +183,11 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
     }
     /* dcbprobe (armed only): where the render thread's command buffer stands before / after the upscaler records */
     dcbp_apply_before();
+    if (b == MV_OBJ_FALLBACK)
+        es_fallback_insert(true);
     const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
     if (b == MV_OBJ_FALLBACK)
-        es_fallback_after();
+        es_fallback_insert(false);
     dcbp_apply_after();
     ul_apply_after(a, b);
     return r;

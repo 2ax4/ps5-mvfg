@@ -948,6 +948,10 @@ static void es_build(uint64_t frame)
              "early snapshot: running in the game's stream before PSSR (first frame %llu; built %llu, missed %llu)\n",
              (unsigned long long)g_es_last_hit, (unsigned long long)g_es_built, (unsigned long long)g_es_misses);
     }
+    if ((frame % 1200u) == 0u)
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "early snapshot: at frame %llu: in the game's stream %llu, missed %llu (no room %llu, unreadable %llu), built %llu, build fails %llu\n",
+             (unsigned long long)frame, (unsigned long long)g_es_hits, (unsigned long long)g_es_misses, (unsigned long long)g_es_fb_noroom,
+             (unsigned long long)g_es_fb_unread, (unsigned long long)g_es_built, (unsigned long long)g_es_build_fails);
     es_slot &s = g_es_slots[frame % ES_RING];
     __atomic_store_n(&s.state, ES_NONE, __ATOMIC_RELEASE);
     VkCommandBuffer const cmd = g_es_cmds[frame % ES_RING];
