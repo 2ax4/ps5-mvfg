@@ -71,6 +71,18 @@
       <Line Type="bytes" Address="0x066e6bc5" Value="b83333b33ec5f96ec0eb37" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="PSSR jitter 128 phases (for PSSR 35 %)" Note="PS5 Pro with PSSR at 35 %: the upscaler's sub-pixel jitter repeats after 128 frames instead of 32, as the larger upscale needs. Fewer flickering dots where bright sky shows through foliage." Author="bsk193" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6a18" Value="7f" />
+      <Line Type="bytes" Address="0x066e72fd" Value="7f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR texture bias for 35 %" Note="PS5 Pro with PSSR at 35 %: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51), about what the game uses at its own PSSR size. Less sparkle on foliage; distant textures slightly softer." Author="bsk193" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6359" Value="0f1f840000000000" />
+      <Line Type="bytes" Address="0x066e7b1e" Value="0f1f840000000000" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="PS5 preset on PS5 Pro with PSSR" Note="The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second." Author="Criminal, Raul (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x01471014" Value="c05bc208" />

@@ -26,6 +26,21 @@ pssr_off = [(0x09367550, "ff250a", "31c0c3")]
 # place of the 4K special case -> 1344x756 at 4K (from the "Native 60 / PSSR %" presets by NBT, Criminal, HSgod, ZiZc3,
 # EizoVoid, leomars32012-cyber; _exports/pssr-scale-notes.md)
 pssr_35 = [(0x066e6bc5, "4181f870080000751a81f9", "b83333b33ec5f96ec0eb37")]
+# PSSR at a reduced input size (bsk, 2026-12-03, PS5 Pro 11.60). The game's PSSR upscaler makes its own sub-pixel
+# jitter (Halton 2,3; vtable slot 10, eboot 0x62e69d0) and wraps the frame counter after 32 frames in two places
+# ("and ecx,0x1f" at 0x62e6a16 where the sequence is computed, "and eax,0x1f" at 0x62e72fb where the counter is
+# stored). 32 phases suit the game's own 1.5x; at 35 % (2.86x) the usual 8 x ratio^2 asks for about 65. With 32, thin
+# bright detail (sky and sun behind foliage) breaks into flickering dots and blotches in the real frames. 128 phases:
+# both mask bytes 1f -> 7f. Read back on the console: 128 distinct offsets, period 128. Owner's eyes: 64 "way less",
+# 128 "even less", never wrapping (ff) worse again.
+pssr_jitter = [(0x066e6a18, "1f", "7f"),
+               (0x066e72fd, "1f", "7f")]
+# and its texture LOD bias: log2(render / output) - 1 with PSSR, -1.58 at the game's own size, -2.51 at 35 % - sharper
+# than anything the game ships, on exactly the alpha-tested foliage that sparkles. The "- 1" (an 8-byte vaddss with the
+# constant at 0x9c7b0ac) is removed in the set-up (0x62e6359) and in the per-frame apply (0x62e7b1e), which recomputes
+# it: -1.51 at 35 %, read back from the game's bias global (0xe392a48).
+pssr_lodbias = [(0x066e6359, "c5fa58054b4d9903", "0f1f840000000000"),
+                (0x066e7b1e, "c5fa580586359903", "0f1f840000000000")]
 # VI-Patch's "PS5 preset on PS5 Pro with PSSR" (Criminal, Raul): 22 places that read the game's "is this a Pro" byte
 # (eboot 0xe0e7650) read a zero instead - the game loads the base console's graphics configuration
 ps5_preset = [(0x01471014, "3866070d", "c05bc208"),
@@ -100,6 +115,8 @@ variants = [
   ("Motion blur off (cleaner generated frames)", "Turns the game's motion blur off at both places it is read: the blur smears what frame generation interpolates (fewer smeared edges around the player and cars). Sites from leomars32012-cyber's FPS unlocker, as used by LPZ Framegen (Lilpez). Can be combined with the other patches.", "leomars32012-cyber / LPZ Framegen", motion_blur_off),
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
   ("PSSR scale 35 % (1344x756 at 4K)", "PS5 Pro with PSSR: PSSR renders 1344x756 and upscales to 4K. Needs a frame generation build made for that size.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
+  ("PSSR jitter 128 phases (for PSSR 35 %)", "PS5 Pro with PSSR at 35 %: the upscaler's sub-pixel jitter repeats after 128 frames instead of 32, as the larger upscale needs. Fewer flickering dots where bright sky shows through foliage.", "bsk193", pssr_jitter),
+  ("PSSR texture bias for 35 %", "PS5 Pro with PSSR at 35 %: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51), about what the game uses at its own PSSR size. Less sparkle on foliage; distant textures slightly softer.", "bsk193", pssr_lodbias),
   ("PS5 preset on PS5 Pro with PSSR", "The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
@@ -132,6 +149,7 @@ if len(sys.argv) > 3:
     ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
+           "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset": "ps5-preset", "Dynamic weather": "weather"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))

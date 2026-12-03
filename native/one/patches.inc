@@ -325,8 +325,13 @@ int one_patch_game(int pid) {
                     "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
         }
         /* this build's two own patches: on by default on a Pro where PSSR is live (see gp_keep_pssr) */
-        if (strcmp(id, "pssr-35") == 0 || strcmp(id, "ps5-preset") == 0) {
-            const int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : "ps5-preset-off");
+        /* (2026-12-03: and the two that belong to PSSR at 35 % - its jitter length and its texture bias; they go with
+         * pssr-35: with /data/ps5-fg-patch-pssr-35-off they stay off too, as the game's own size needs neither) */
+        const int with35 = strcmp(id, "pssr-jitter") == 0 || strcmp(id, "pssr-lodbias") == 0;
+        if (strcmp(id, "pssr-35") == 0 || strcmp(id, "ps5-preset") == 0 || with35) {
+            const int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : strcmp(id, "ps5-preset") == 0 ? "ps5-preset-off" :
+                                  strcmp(id, "pssr-jitter") == 0 ? "pssr-jitter-off" : "pssr-lodbias-off") ||
+                            (with35 && gp_on("pssr-35-off"));
             if (!pssr_live || model != GP_MODEL_PRO) {
                 if (want[i] && !said)
                     out("game patches: \"%s\" is switched on, but PSSR is not live on this console / copy - not applied\n",

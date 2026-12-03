@@ -135,7 +135,7 @@ static void test_repo_xml(const char *path) {
         }
         n++;
     }
-    CHECK(n == 12, "%d entries in the repo's XML (12 expected: with pssr-35, ps5-preset and weather)", n);
+    CHECK(n == 14, "%d entries in the repo's XML (14 expected: with pssr-35, its jitter and texture bias, ps5-preset and weather)", n);
     /* every built-in patch is one of the repo XML's entries, line for line (make_xml.py made both) */
     free(b);
     printf("repo XML: %d entries\n", n);
@@ -371,7 +371,7 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 14 + 12, "entries %d (14 + 12: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
+    CHECK(up_n == 14 + 14, "entries %d (14 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
     /* v0.6 TEST 3: the Weather fix (its hook at 0x0191bf25) is unavailable by default, with the reason */
     CHECK(find("Weather") && find("Weather")->state == UP_NA && strcmp(find("Weather")->why, UP_CRASH_WHY) == 0,
           "Weather: unavailable by default (%d \"%s\")", find("Weather") ? find("Weather")->state : -1,
