@@ -70,8 +70,9 @@ static volatile bool g_gate_on = false;
 static bool g_gate_wanted = false;
 /* the live generation count: /data/ps5-fg-gens0|gens1 override measure_refresh's choice (g_gens_auto) */
 static uint32_t g_gens_auto = 1;
-/* test19: 30 -> 60 live on a 120 Hz output. Mode 30 -> 60 picked while the output runs at 120 Hz and the game's frame
- * step is patched (it measures its frame time, so 30 fps is its right speed): one generated frame per real one, each
+/* 30 -> 60 live on a 120 Hz output. Mode 30 -> 60 picked while the output runs at 120 Hz and the game's frame
+ * step is one this build knows (stock: timed for 30; patched: it measures its frame time - 30 fps is its right speed
+ * either way): one generated frame per real one, each
  * frame held for 2 vblanks (VideoOut's flip rate 1), the limiter at 4 vblanks - an even 60 on screen with no new
  * output mode and no game code rewritten. Back to any other mode: flip rate 0 and the usual period. */
 static volatile bool g_hold2 = false;
@@ -592,9 +593,12 @@ static void poll_live_switches(void)
         want = 0;
     else if (sw_on("/data/ps5-fg-gens1"))
         want = 1;
-    /* test19: Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
+    /* Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
     const bool out120 = g_vblank_ticks && (double)g_tsc_hz / (double)g_vblank_ticks >= 100.0;
-    const bool hold = out120 && g_game_step == GT_STEP_PATCHED && g_ival[IT_MODE] == MODE_30_60;
+    /* the game at its stock 30 (timed for 30) or with a frame-rate patch (it measures its frame time): either way the
+     * limiter holds it at 30, its right speed */
+    const bool step_known = g_game_step == GT_STEP_PATCHED || g_game_step == GT_STEP_STOCK;
+    const bool hold = out120 && step_known && g_ival[IT_MODE] == MODE_30_60;
     if (hold)
         want = 1;
     if (hold != g_hold2)
@@ -1387,7 +1391,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     {
         /* every vblank on the handle while we run (the hook holds the game at its base rate) */
         g_handle = (int64_t)h;
-        g_rate_rc = sceVideoOutSetFlipRate(h, g_hold2 ? 1 : 0); /* test19: 2 vblanks a flip while 30 -> 60 is held */
+        g_rate_rc = sceVideoOutSetFlipRate(h, g_hold2 ? 1 : 0); /* 2 vblanks a flip while 30 -> 60 is held */
         g_rate_calls++;
     }
     const uint32_t gens = g_gens;
