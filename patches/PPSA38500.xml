@@ -108,9 +108,11 @@
       <Line Type="bytes" Address="0x069743b2" Value="01" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="Dynamic weather" Note="Experimental. Skips the calendar forecast so the weather follows the regional dynamic cycle (rain, clouds, storms) instead of staying sunny." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="the game" Name="Dynamic weather" Note="Experimental. Skips the calendar forecast and lets the weather cycle pick from all 181 of the game's cycles (rain, clouds, storms), not only the region's sunny list." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x057bb0f0" Value="31c0c3" />
+      <Line Type="bytes" Address="0x018e7421" Value="6bc043660f1f44000031d241b9b500000041f7f10f1f40000f1f440000488b3d63fc2a0c89d06690488d34808d4272" />
+      <Line Type="bytes" Address="0x018e749f" Value="89d16690" />
     </PatchList>
   </Metadata>
 </Patch>

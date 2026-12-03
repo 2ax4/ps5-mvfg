@@ -80,7 +80,17 @@ close_fix = [(0x069743b2, "20", "01")]
 # dynamic weather: the calendar forecast lookup (CWeatherForecast::GetForecastForDate) becomes "xor eax,eax; ret", so the
 # weather follows the game's regional random cycle (rain, clouds, storms) instead of staying sunny. HSgod's weather_fix
 # (ps5-fpsunlocker-gta6, GPL-3.0; RVA 0x53bb0f0 + the 0x400000 base); site and bytes as published, no code copied.
-weather_fix = [(0x057bb0f0, "554157", "31c0c3")]
+# The cycle itself (HSgod's 181-cycle fix, dcf9e1f; RVAs 0x14e7421 / 0x14e749f): the stock pick is "step % count" in the
+# region's list, and that list holds only the sunny cycles. Patched, the pick is "(step * 67) % 181" straight into the
+# master table of all 181 cycles (181 is prime: stepping by 67 visits every one), and the previous cycle the game blends
+# from is "pick + 114" = "pick - 67" - wrapped by the game's own div by r9d (now 181) right after it, so always in range.
+# The store of the list position into the caller's struct (+8) is dropped: it keeps the region index stored there a few
+# instructions before, a small valid index rather than a pick that would overrun a 4..20-entry list. Original bytes
+# read from the running game (base PS5, 01.002.001) and disassembled before adding.
+weather_fix = [(0x057bb0f0, "554157", "31c0c3"),
+               (0x018e7421, "488b74d608488d3cbf31d2440fb74cfe1041f7f1418957084c8b44fe08488b3d63fc2a0c418b0490488d34808d42ff",
+                            "6bc043660f1f44000031d241b9b500000041f7f10f1f40000f1f440000488b3d63fc2a0c89d06690488d34808d4272"),
+               (0x018e749f, "418b0c90", "89d16690")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -93,7 +103,7 @@ variants = [
   ("PS5 preset on PS5 Pro with PSSR", "The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
-  ("Dynamic weather", "Experimental. Skips the calendar forecast so the weather follows the regional dynamic cycle (rain, clouds, storms) instead of staying sunny.", "HSgod", weather_fix),
+  ("Dynamic weather", "Experimental. Skips the calendar forecast and lets the weather cycle pick from all 181 of the game's cycles (rain, clouds, storms), not only the region's sunny list.", "HSgod", weather_fix),
 ]
 ok = True
 for name, note, author, lines in variants:

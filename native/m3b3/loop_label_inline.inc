@@ -377,6 +377,7 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
     g_copies++;
 }
 
+#include "antilag.inc" /* Anti-Lag 2 / Reflex-style pre-input pacer (/data/ps5-fg-antilag) */
 #include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
 
 /* our buffer b, filled from src, flipped; true when VideoOut took it */
@@ -797,6 +798,7 @@ static void poll_live_switches(void)
     post_rcas_poll();
 #endif
     padhook_poll();
+    antilag_poll();
 }
 
 /* a pause, not an error: the hook forwards the game's own flips again, the worker drains what was
@@ -825,6 +827,7 @@ static void inline_counters_append(void); /* the inline pipeline's line (defined
 static void label_counters_append(void)
 {
     inline_counters_append();
+    antilag_counters_append();
     flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
@@ -873,7 +876,9 @@ static bool wait_label(uint32_t seq)
         ps5vk_flush_cpu_cache((const void *)g_label, 4);
         if ((int32_t)(*g_label - seq) >= 0)
         {
-            g_label_wait_ns += TSC_NS(t0, tsc());
+            const uint64_t done_t = tsc();
+            antilag_on_gpu_done(seq, done_t);
+            g_label_wait_ns += TSC_NS(t0, done_t);
             return true;
         }
         if (TSC_NS(t0, tsc()) > 500000000ull) /* 0.5 s: something is wrong; flip anyway */
@@ -1689,6 +1694,9 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         dcbp_at_flip(a, b, c); /* dcbprobe (armed only): the game's frame, before our label and chain go in */
         /* our base-rate lock (the handle's flip rate is every vblank while the loop runs) */
         const uint64_t now = tsc();
+        const uint32_t al_lbl_entry = __atomic_load_n(&g_al_on, __ATOMIC_ACQUIRE) ? al_read_label() : 0u;
+        const uint64_t al_due_prev = g_last_flip_tsc != 0 ? g_last_flip_tsc + g_period_ticks : 0ull;
+        antilag_on_flip_entry(now, g_flip_seq, al_lbl_entry, al_due_prev);
         if (g_loop_start_tsc == 0)
             g_loop_start_tsc = now;
         {
