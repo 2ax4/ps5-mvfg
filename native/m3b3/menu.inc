@@ -122,6 +122,7 @@ static void menu_note(const char *l1, const char *l2, unsigned ms)
     __atomic_store_n(&g_note_ns, (uint64_t)ms * 1000000ull, __ATOMIC_RELEASE);
     __atomic_store_n(&g_note_t0, tsc(), __ATOMIC_RELEASE);
     g_note_seq++;
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "banner: %s%s%s (%u ms)\n", g_note[0], g_note[1][0] ? " / " : "", g_note[1], ms);
 }
 static bool menu_hdr_now(void)
 {
@@ -1613,7 +1614,7 @@ static void *menu_thread(void *arg)
             {
                 char l2[40];
                 snprintf(l2, sizeof(l2), "%d REAL  %d TOTAL", (int)g_mstat_real, (int)g_mstat_real + (int)g_mstat_gen);
-                menu_note("FRAME GEN ON", l2, 6000);
+                menu_note("FRAME GEN ON", l2, 10000);
                 said_on = 1;
             }
             const int ul = menu_ups_state();
