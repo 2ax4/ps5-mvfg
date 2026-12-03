@@ -449,6 +449,24 @@ static void *arena_alloc(size_t size)
         h->magic = ARENA_MAGIC;
         h->pad = 0;
         p = h + 1;
+    } else {
+        /* 2026-12-03: no room left at the top - a free block of a larger class instead (no splitting: the rest of it
+         * idles until the block comes back to its own list), at most 4x the request (+ 4 KiB) so small requests do
+         * not eat the big blocks. The compile's live blocks peaked far below the arena (main 9a55b84 on a Pro: 18.8 of
+         * 32 MiB) while the top ran out through blocks of other sizes: 34086 requests went to the system heap - v0.8
+         * had 0, and the game's heap running out was v0.8's start-up crash on a base PS5. */
+        for (int pass = 0; pass < 2 && !p; pass++) /* then, last before the system heap, any larger free block */
+        for (uint32_t c = cls + 1; c < ARENA_CLASSES && !p; c++) {
+            void *const b = g_arena_free[c];
+            if (!b)
+                continue;
+            const size_t bcap = ((const arena_hdr *)b - 1)->cap;
+            if (pass == 0 && bcap > 4 * cap + 4096)
+                break;
+            g_arena_free[c] = *(void **)b;
+            p = b;
+            cap = bcap;
+        }
     }
     if (p) {
         g_arena_allocs++;
