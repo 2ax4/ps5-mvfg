@@ -194,7 +194,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"☀", "Dynamic weather", 2, {"OFF", "ON"},
      "Rain, clouds & storms instead of always sunny.\nHSgod’s fix (experimental). At the next launch."},
-    {"▦", "Launch resolution", 4, {"QUALITY 1440P", "BALANCED 1260P", "FAST 1188P", "PERF 1116P"},
+    {"▦", "Launch res.", 4, {"QUALITY 1440P", "BALANCED 1260P", "FAST 1188P", "PERF 1116P"},
      "The game’s launch render resolution, upscaled to 4K:\nlower is faster (GPU headroom). At the next launch."},
     {"⚡", "Auto-launch", 2, {"ON", "OFF"},
      "With the auto-launcher ELF. OFF: launches run without\nframe generation until it is started again."},
@@ -207,8 +207,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""}, /* values and help: MD_UPS_NAMES / MD_UPS_HELP (md_page_set) */
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
-    {"✦", "PS5 Pro picture", 2, {"PSSR 35%", "TAA"},
-     "PSSR: sharper; dots flicker on leaves against bright sky.\nTAA: no dots, softer. PS5 Pro only. At the next launch."},
+    {"✦", "Pro upscaler", 2, {"PSSR 35%", "GAME TAA"},
+     "PS5 Pro. PSSR 35%: sharpest; small dots can flicker on\nfoliage against bright sky. GAME TAA: none, softer. Next launch."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -539,6 +539,17 @@ static const char *md_fit(int font, const char *s, float w, char *out, size_t ca
     }
     return "...";
 }
+/* a row's label in capitals, as the values and titles are (2026-12-03: every text of the menu but the two help lines
+ * is in capitals). ASCII letters only: the bytes of a longer UTF-8 character are left as they are. Rows built at run
+ * time (presets, the players' XML patches) come through here too. */
+static const char *md_caps(const char *s, char *out, size_t cap)
+{
+    size_t i = 0;
+    for (; s[i] && i + 1 < cap; i++)
+        out[i] = s[i] >= 'a' && s[i] <= 'z' ? (char)(s[i] - 32) : s[i];
+    out[i] = 0;
+    return out;
+}
 enum
 {
     MD_PLAIN,
@@ -751,11 +762,12 @@ static void md_render(uint16_t *cv, const md_view &v)
         const int lf = sel ? MF_ROWB : MF_ROW;
         const md_rgb lc = it.greyed ? md_rgb{120, 126, 150} : sel ? MD_WHITE : md_rgb{226, 230, 242};
         const float rx_end = MD_W - L + 6, lx = L + 82;
-        char cut[128];
+        char cut[128], caps[128];
+        const char *const label = md_caps(it.label, caps, sizeof(caps));
         if (!it.nvals)
         {
             const bool chev = !it.info && strcmp(it.icon, "←") != 0; /* "Back" and information rows have none */
-            md_text(cv, lf, lx, rc - 26, md_fit(lf, it.label, rx_end - (chev ? 48.f : 0.f) - lx, cut, sizeof(cut)), lc,
+            md_text(cv, lf, lx, rc - 26, md_fit(lf, label, rx_end - (chev ? 48.f : 0.f) - lx, cut, sizeof(cut)), lc,
                     0.f);
             if (chev)
                 md_text(cv, MF_CHEV, rx_end - 28, rc - 34, "›", md_rgb{220, 226, 240}, 0.f);
@@ -773,7 +785,7 @@ static void md_render(uint16_t *cv, const md_view &v)
         if (pw < 150.f)
             pw = 150.f;
         const float pcx = rx_end - pw / 2.f;
-        md_text(cv, lf, lx, rc - 26, md_fit(lf, it.label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
+        md_text(cv, lf, lx, rc - 26, md_fit(lf, label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
         md_capsule(cv, pcx, rc, pw / 2.f, 30.f, 30.f, col, on ? 0.35f : 0.f, 7.f, on ? 0.14f : 0.06f, 1.f, 1.f);
         float tx;
         if (sel) /* the knob */
