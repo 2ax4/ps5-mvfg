@@ -841,6 +841,10 @@ struct md_stats_view
     int gpu_mhz;             /* GPU clock; < 0: not available */
     int fan_pct;             /* fan duty; < 0: not available */
     int power_w;             /* SoC power; < 0: not available (not shown) */
+    /* the status banner (2026-12-03): one or two lines above the readings, in capitals (MF_STAT has no small
+     * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
+    const char *note1 = nullptr, *note2 = nullptr;
+    bool rows = true;
 };
 /* white, amber when warm, red when hot */
 static md_rgb md_level_col(int v, int warn, int hot)
@@ -870,6 +874,19 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     const float x0 = 24.f, gap = 9.f, line = 34.f; /* a small margin from the screen's corner */
     char s[32];
     float y = 18.f;
+    if (v.note1 && v.note1[0]) /* the status banner: pink like the menu's title line, its second line in the label grey */
+    {
+        md_stext(cv, x0, y, v.note1, md_rgb{255, 120, 230});
+        y += line;
+        if (v.note2 && v.note2[0])
+        {
+            md_stext(cv, x0, y, v.note2, LABEL);
+            y += line;
+        }
+        y += 6.f;
+    }
+    if (!v.rows)
+        return;
     /* 40 REAL   120 TOTAL */
     md_num(s, sizeof(s), v.real_fps, "");
     float x = md_stext(cv, x0, y, s, VAL) + gap;

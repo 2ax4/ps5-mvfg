@@ -101,6 +101,28 @@ static bool menu_stats_on(void)
 {
     return (g_ival[IT_OVERLAY] & OVL_STATS) != 0;
 }
+/* THE STATUS BANNER (2026-12-03): one or two short lines in the top-left corner, in the stats overlay's picture,
+ * shown whether the overlay is on or not. It says what frame generation is doing when the player has to wait:
+ * starting (it takes a while after the game's world is reached), on, and a render / output change that waits for
+ * the game's reset (a short hitch). Before the module is in the game nothing of ours can draw: that part is the
+ * payload's notification (native/one/ps5fg.c). The menu thread sets it and draws it; the present thread only reads
+ * "until". Capitals only (the overlay's font). */
+static char g_note[2][40];
+static volatile uint64_t g_note_t0 = 0, g_note_ns = 0; /* shown from t0 (tsc) for ns; 0: none */
+static volatile uint32_t g_note_seq = 0;
+static bool menu_note_on(void)
+{
+    const uint64_t t0 = __atomic_load_n(&g_note_t0, __ATOMIC_ACQUIRE);
+    return t0 != 0 && TSC_NS(t0, tsc()) < __atomic_load_n(&g_note_ns, __ATOMIC_ACQUIRE);
+}
+static void menu_note(const char *l1, const char *l2, unsigned ms)
+{
+    snprintf(g_note[0], sizeof(g_note[0]), "%s", l1 ? l1 : "");
+    snprintf(g_note[1], sizeof(g_note[1]), "%s", l2 ? l2 : "");
+    __atomic_store_n(&g_note_ns, (uint64_t)ms * 1000000ull, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_note_t0, tsc(), __ATOMIC_RELEASE);
+    g_note_seq++;
+}
 static bool menu_hdr_now(void)
 {
 #if G6_MVFG
@@ -1578,7 +1600,33 @@ static void *menu_thread(void *arg)
     uint64_t s_drawn_t = 0;
     for (;;)
     {
-        const bool open = g_menu_open, stats = menu_stats_on();
+        /* the status banner: what to say now */
+        {
+            static int said_on = 0, ul_was = 0;
+            static uint64_t t_start = 0;
+            if (!t_start)
+            {
+                t_start = tsc();
+                menu_note("FRAME GEN STARTING", "PLEASE WAIT", 120000);
+            }
+            if (!said_on && g_mstat_gen > 0)
+            {
+                char l2[40];
+                snprintf(l2, sizeof(l2), "%d REAL  %d TOTAL", (int)g_mstat_real, (int)g_mstat_real + (int)g_mstat_gen);
+                menu_note("FRAME GEN ON", l2, 6000);
+                said_on = 1;
+            }
+            const int ul = menu_ups_state();
+            if (ul == 1 && ul_was != 1)
+                menu_note("APPLYING CHANGES", "A SHORT HITCH", 60000);
+            else if (ul == 0 && ul_was == 1)
+                menu_note("RESOLUTION APPLIED", "", 3000);
+            else if (ul == 2 && ul_was == 1)
+                menu_note("CHANGE NOT APPLIED", "RESTART THE GAME", 6000);
+            ul_was = ul;
+        }
+        const bool note = menu_note_on();
+        const bool open = g_menu_open, stats = menu_stats_on() || note;
         if (!open)
             pic_hide(g_mpic), drawn_hdr = -1;
         if (!stats)
@@ -1608,11 +1656,19 @@ static void *menu_thread(void *arg)
         /* the stats overlay: once a second (new fps, new readings), or when the format changes */
         const uint32_t st = g_mstat_seq;
         const uint64_t now = tsc();
+        static uint32_t s_drawn_note = 0;
+        static bool s_drawn_note_on = false;
         if (stats && (__atomic_load_n(&g_spic.front, __ATOMIC_SEQ_CST) < 0 || st != s_drawn_stat ||
-                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 1000000000ull))
+                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 1000000000ull ||
+                      g_note_seq != s_drawn_note || note != s_drawn_note_on))
         {
             md_stats_view sv = {};
-            stats_sample(sv);
+            sv.rows = menu_stats_on();
+            if (sv.rows)
+                stats_sample(sv);
+            if (note)
+                sv.note1 = g_note[0], sv.note2 = g_note[1];
+            s_drawn_note = g_note_seq, s_drawn_note_on = note;
             md_render_stats(g_spic.cv, sv);
             const int back = pic_back(g_spic);
             md_convert(g_spic.cv, g_spic.col[back], g_spic.alpha[back], hdr, MS_W, MS_H);
@@ -1676,7 +1732,7 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         if (f >= 0 && g_mpic.hdr[f] == hdr)
             ly[n++] = md_layer{MD_TX0, MD_TY0, MD_TW, MD_TH, g_mpic.col[f], g_mpic.alpha[f], hdr};
     }
-    if (menu_stats_on())
+    if (menu_stats_on() || menu_note_on())
     {
         const int f = pic_claim(g_spic);
         stats_claimed = true;

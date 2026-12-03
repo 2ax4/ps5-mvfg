@@ -163,10 +163,11 @@ static void notify(const char *msg) {
     snprintf(req.message, sizeof(req.message), "%s", msg);
     (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
-/* LOADING STEPS ON SCREEN (2026-12-03). Frame generation only starts once the game is in its world and the module
- * has loaded (20-60 s after that, more with a live render-size change), and nothing told the player: many reports of
- * "not working" were a player who had not waited. Three short notifications say where it is, and a failure says so
- * in words. /data/ps5-fg-quiet: none of them (the refusals above are still shown). */
+/* LOADING, ON SCREEN (2026-12-03). Frame generation only starts once the game is in its world and the module has
+ * loaded (20-60 s after that), and nothing told the player: many reports of "not working" were a player who had not
+ * waited. One notification says it is loading - nothing of ours can draw in the game before the module is in; from
+ * then on the module's own banner says STARTING / ON and shows live changes (m3b3/menu.inc, menu_note). A failure
+ * to start is said in words too. /data/ps5-fg-quiet: neither (the refusals above are still shown). */
 static void step(const char *msg) {
     struct stat st;
     if (stat("/data/ps5-fg-quiet", &st) == 0)
@@ -676,7 +677,6 @@ int main(void) {
         return 1;
     }
     out("launch hooked: pid %d, %lu display buffers\n", (int)pid, (unsigned long)rs.final_count);
-    step("Frame generation 1/3: ready.\nLoad your save. It starts by itself once you are in the game.");
     watch_registrations(pid, base, "at launch"); /* item 62: the first one, as a baseline */
     if (!wait_for_world(pid, base)) {
         out("ps5-fg: done\n");
@@ -698,7 +698,7 @@ int main(void) {
     return 0;
 #else
     watch_registrations(pid, base, "before the module load");
-    step("Frame generation 2/3: loading...\nThis takes up to a minute. Keep playing, do not close the game.");
+    step("Frame generation is loading.\nIt takes up to a minute. Keep playing, do not close the game.");
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
     /* the loader's verdict, in words (its own lines above are marked "module:") */
@@ -713,10 +713,7 @@ int main(void) {
         out("The module did not finish starting within 6 minutes: frame generation is not running.\n");
     else if (r != 0)
         out("The module was not started (see the module: lines above): frame generation is not running.\n");
-    if (r == 0 || r == 5)
-        step(gp_taa_mode() ? "Frame generation 3/3: ON (TAA mode).\nSet Upscaling to 720p in its menu for full speed."
-                           : "Frame generation 3/3: ON.");
-    else
+    if (r != 0 && r != 5)
         step("Frame generation did not start.\nClose the game and try again; the log in /data/ps5-framegen-logs says why.");
 #if !ONE_60 /* the 30->60 module has no overlay */
     if (r == 0 || r == 5)
