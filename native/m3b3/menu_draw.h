@@ -71,6 +71,7 @@ enum
     IT_UPSCALE, /* the main page: -> the upscaling page */
     IT_UPSCALER, /* upscaling: the upscaler the game uses (MD_UPS_*) */
     IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
+    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg-lodbias-auto) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -206,6 +207,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""}, /* values and help: MD_UPS_NAMES / MD_UPS_HELP (md_page_set) */
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
+    {"◈", "Texture detail", 2, {"OFF", "AUTO"},
+     "The game’s own texture LOD bias. AUTO: textures as\nsharp as the render size allows. Applies at once."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -349,11 +352,11 @@ static void md_build_pages(const md_state &s)
     md_page_set(2, PATCHES, (int)(sizeof(PATCHES) / sizeof(PATCHES[0])), s);
     /* no Render resolution row without the live render resolution in this session (another upscaler, or the hook
      * could not go in) */
-    int up[3], m = 0;
+    int up[4], m = 0;
     up[m++] = IT_UPSCALER;
     up[m++] = IT_OUTPUT;
     if (s.render_top >= 0)
-        up[m++] = IT_RENDER;
+        up[m++] = IT_RENDER, up[m++] = IT_LODBIAS;
     md_page_set(4, up, m, s);
 }
 /* the row an item is on (-1: not on that page now) */
