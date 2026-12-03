@@ -63,6 +63,14 @@ static size_t g_dcbp_cap = 0; /* what was allocated */
 static uint64_t g_dcbp_seen[DCBP_SEEN_SLOTS];
 static uint64_t g_dcbp_table_bytes = 0;
 static uint32_t g_dcbp_applies = 0, g_dcbp_flips = 0; /* while capturing: the end is the first flip after the next apply */
+/* the search for the game's UI layer (mvfg.inc, 2026-12-03): the same capture, armed by the worker when the UI masks'
+ * self-check never agrees - no files then; the copied descriptor tables are searched for the UI layer's T# and the
+ * bases found are left for mvfg_poll (g_dcbp_ui_ready) */
+static bool g_dcbp_auto = false;
+static volatile int g_dcbp_ui_ready = 0;
+static uint64_t g_dcbp_ui_base[4] = {};
+static uint32_t g_dcbp_ui_uses[4] = {};
+static int g_dcbp_ui_n = 0;
 static uint32_t g_dcbp_flips_after_next = 0;           /* probe 6: the end is the second flip after the next apply */
 /* the mappings already asked about (sceKernelQueryMemoryProtection is a syscall; the frame's tables share a few) */
 struct dcbp_map
@@ -743,6 +751,117 @@ static void dcbp_write(const char *path, const void *p, size_t n)
     close(fd);
 }
 
+/* arm a capture (the switch, or mvfg's UI layer search: automatic, no files written); false: not armed (said why) */
+static bool dcbp_arm(bool automatic)
+{
+    if (!sceKernelQueryMemoryProtection)
+    {
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
+        return false;
+    }
+    if (g_dcbp_restore_pending)
+    {
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the last dump's callback is not restored yet - try again in a moment\n");
+        return false;
+    }
+    if (!automatic)
+        dcbp_log_agc_slots();
+    g_dcbp_auto = automatic;
+    g_dcbp_cap = 0;
+    static const size_t caps[3] = {DCBP_CAP_MAX, 12u << 20, 8u << 20};
+    for (int i = 0; i < 3 && !g_dcbp_buf; i++)
+    {
+        g_dcbp_buf = (uint8_t *)malloc(caps[i]);
+        if (g_dcbp_buf)
+            g_dcbp_cap = caps[i];
+    }
+    if (!g_dcbp_buf)
+    {
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: no memory for a dump buffer (24, 12, 8 MiB all refused)\n");
+        return false;
+    }
+    g_dcbp_len = 0;
+    memset(g_dcbp_seen, 0, sizeof(g_dcbp_seen));
+    g_dcbp_table_bytes = 0;
+    g_dcbp_applies = g_dcbp_flips = 0;
+    g_dcbp_nmaps = g_dcbp_queries = 0;
+    g_dcbp_next_cb = g_dcbp_next_up0 = 0;
+    g_dcbp_tables = g_dcbp_tables_skipped = g_dcbp_calls = g_dcbp_calls_skipped = 0;
+    g_dcbp_submits = g_dcbp_submits_skipped = 0;
+    g_dcbp_truncated = false;
+    g_dcbp_copy_ns = 0;
+    g_dcbp_apply_fs = g_dcbp_apply_ctx = g_dcbp_apply_cb = g_dcbp_apply_bottom = 0;
+    g_dcbp_apply_up0 = g_dcbp_apply_up1 = 0;
+    g_dcbp_segments = g_dcbp_chains = 0;
+    g_dcbp_region_done = false;
+    g_dcbp_flips_after_next = 0;
+    g_dcbp_nkicks = g_dcbp_links = 0;
+    g_dcbp_link_n = 0;
+    g_dcbp_ud = g_dcbp_ud_skipped = 0;
+    g_dcbp_ud_bytes = 0;
+    g_dcbp_restore_result = 0;
+    g_dcbp_txt_len = 0;
+    __atomic_store_n(&g_dcbp_state, 1, __ATOMIC_RELEASE);
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: armed%s - the render thread's command buffer is captured from the next "
+         "upscaler call (SubmitDcb hook %s)\n", automatic ? " (the UI layer search: no files)" : "", g_orig_submitdcb ? "installed" : "not installed");
+    return true;
+}
+static bool dcbp_idle(void) { return g_dcbp_state == 0 && !g_dcbp_restore_pending; }
+
+/* the UI layer's T#: words 1..6 as the built-in base PS5 one (a 3840x2160 RGBA8 view in the game's layout), the base in
+ * word 0 and word 1's low byte, its metadata right after the image (word 7 = (base + 0x1FE0000) >> 16). In a frame
+ * captured on the owner's PS5 Pro 13.00 with PSSR at 35 % exactly one image matched: 0xfbe75a0000, the one the game's
+ * UI compose draw reads (base PS5 0xfbdd080000, idarius' Pro 13.60 0xfbdbf80000) */
+static bool dcbp_is_ui_tsharp(const uint32_t *d)
+{
+    const uint64_t base = ((uint64_t)(d[1] & 0xffu) << 32 | d[0]) << 8;
+    return base != 0 && (d[1] & 0xffffff00u) == 0xc3800000u && d[2] == 0x021bc3bfu && d[3] == 0x91b00facu && d[4] == 0u &&
+           d[5] == 0x00700000u && d[6] == 0x006b0000u && d[7] == (uint32_t)((base + 0x1FE0000ull) >> 16);
+}
+/* the distinct UI layer bases in the dump's copied descriptor tables (kind 8), most used first */
+static void dcbp_ui_scan(void)
+{
+    g_dcbp_ui_n = 0;
+    size_t at = 0;
+    while (g_dcbp_buf && at + sizeof(dcbp_rec) <= g_dcbp_len)
+    {
+        dcbp_rec r;
+        memcpy(&r, g_dcbp_buf + at, sizeof(r));
+        const size_t body = at + sizeof(dcbp_rec);
+        if (r.bytes > g_dcbp_len - body)
+            break;
+        for (uint64_t o = 0; r.kind == 8 && o + 32u <= r.bytes; o += 16u)
+        {
+            uint32_t d[8];
+            memcpy(d, g_dcbp_buf + body + o, sizeof(d));
+            if (!dcbp_is_ui_tsharp(d))
+                continue;
+            const uint64_t base = ((uint64_t)(d[1] & 0xffu) << 32 | d[0]) << 8;
+            int k = 0;
+            while (k < g_dcbp_ui_n && g_dcbp_ui_base[k] != base)
+                k++;
+            if (k == g_dcbp_ui_n)
+            {
+                if (k == 4)
+                    continue;
+                g_dcbp_ui_base[k] = base;
+                g_dcbp_ui_uses[k] = 0;
+                g_dcbp_ui_n++;
+            }
+            g_dcbp_ui_uses[k]++;
+        }
+        at = body + r.bytes;
+    }
+    for (int i = 1; i < g_dcbp_ui_n; i++)
+        for (int j = i; j > 0 && g_dcbp_ui_uses[j] > g_dcbp_ui_uses[j - 1]; j--)
+        {
+            const uint64_t b = g_dcbp_ui_base[j];
+            const uint32_t u = g_dcbp_ui_uses[j];
+            g_dcbp_ui_base[j] = g_dcbp_ui_base[j - 1], g_dcbp_ui_uses[j] = g_dcbp_ui_uses[j - 1];
+            g_dcbp_ui_base[j - 1] = b, g_dcbp_ui_uses[j - 1] = u;
+        }
+}
+
 /* with the live switches (the worker): arm on the switch, write the dump once it is captured */
 static void dcbp_poll(void)
 {
@@ -750,54 +869,7 @@ static void dcbp_poll(void)
     if (g_dcbp_state == 0 && sw_on(DCBP_FLAG))
     {
         sw_set(DCBP_FLAG, false);
-        if (!sceKernelQueryMemoryProtection)
-        {
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
-            return;
-        }
-        if (g_dcbp_restore_pending)
-        {
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the last dump's callback is not restored yet - try again in a moment\n");
-            return;
-        }
-        dcbp_log_agc_slots();
-        g_dcbp_cap = 0;
-        static const size_t caps[3] = {DCBP_CAP_MAX, 12u << 20, 8u << 20};
-        for (int i = 0; i < 3 && !g_dcbp_buf; i++)
-        {
-            g_dcbp_buf = (uint8_t *)malloc(caps[i]);
-            if (g_dcbp_buf)
-                g_dcbp_cap = caps[i];
-        }
-        if (!g_dcbp_buf)
-        {
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: no memory for a dump buffer (24, 12, 8 MiB all refused)\n");
-            return;
-        }
-        g_dcbp_len = 0;
-        memset(g_dcbp_seen, 0, sizeof(g_dcbp_seen));
-        g_dcbp_table_bytes = 0;
-        g_dcbp_applies = g_dcbp_flips = 0;
-        g_dcbp_nmaps = g_dcbp_queries = 0;
-        g_dcbp_next_cb = g_dcbp_next_up0 = 0;
-        g_dcbp_tables = g_dcbp_tables_skipped = g_dcbp_calls = g_dcbp_calls_skipped = 0;
-        g_dcbp_submits = g_dcbp_submits_skipped = 0;
-        g_dcbp_truncated = false;
-        g_dcbp_copy_ns = 0;
-        g_dcbp_apply_fs = g_dcbp_apply_ctx = g_dcbp_apply_cb = g_dcbp_apply_bottom = 0;
-        g_dcbp_apply_up0 = g_dcbp_apply_up1 = 0;
-        g_dcbp_segments = g_dcbp_chains = 0;
-        g_dcbp_region_done = false;
-        g_dcbp_flips_after_next = 0;
-        g_dcbp_nkicks = g_dcbp_links = 0;
-        g_dcbp_link_n = 0;
-        g_dcbp_ud = g_dcbp_ud_skipped = 0;
-        g_dcbp_ud_bytes = 0;
-        g_dcbp_restore_result = 0;
-        g_dcbp_txt_len = 0;
-        __atomic_store_n(&g_dcbp_state, 1, __ATOMIC_RELEASE);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: armed - the render thread's command buffer is captured from the next "
-             "upscaler call (SubmitDcb hook %s)\n", g_orig_submitdcb ? "installed" : "not installed");
+        dcbp_arm(false);
     }
     else if (g_dcbp_restore_result)
     {
@@ -807,10 +879,18 @@ static void dcbp_poll(void)
     }
     if (g_dcbp_state == 3)
     {
-        dcbp_write("/data/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
-        dcbp_write("/data/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: wrote /data/ps5-dcb.bin (%zu bytes) and /data/ps5-dcb.txt:\n%s",
-             g_dcbp_len, g_dcbp_txt);
+        dcbp_ui_scan();
+        if (!g_dcbp_auto)
+        {
+            dcbp_write("/data/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
+            dcbp_write("/data/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: wrote /data/ps5-dcb.bin (%zu bytes) and /data/ps5-dcb.txt:\n%s",
+                 g_dcbp_len, g_dcbp_txt);
+            for (int k = 0; k < g_dcbp_ui_n; k++)
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the UI layer's descriptor (3840x2160 RGBA8, the game's layout): "
+                     "%#llx in %u table(s)\n", (unsigned long long)g_dcbp_ui_base[k], g_dcbp_ui_uses[k]);
+        }
+        g_dcbp_ui_ready = 1;
         free(g_dcbp_buf);
         g_dcbp_buf = nullptr;
         __atomic_store_n(&g_dcbp_state, 0, __ATOMIC_RELEASE);

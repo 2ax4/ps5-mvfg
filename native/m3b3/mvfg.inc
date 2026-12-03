@@ -262,6 +262,48 @@ static volatile uint64_t g_fg_uim_check_blocks = 0; /* blocks the worker recorde
  * LSFG, a first / menu / cut block) is not a missing stamp (emoose's log: 'no stamp' counted the switched-off blocks) */
 static volatile uint64_t g_fg_uim_rec[64] = {};
 static uint64_t g_fg_uim_none = 0;
+/* the search for the game's UI layer (2026-12-03). The built-in layer is a base PS5's; on the owner's PS5 Pro 13.00 with
+ * PSSR at 35 % the game's UI was at 0xfbe75a0000 (idarius' Pro 13.60: 0xfbdbf80000) - the image its UI compose draw
+ * reads, the only one with the UI layer's descriptor in a frame's descriptor tables (dcbprobe.inc). When no check has
+ * agreed for UIM_SEARCH_AFTER checks in a row with the masks off, the present thread asks (g_fg_uim_search_want); the
+ * worker captures one frame (dcbprobe, no files; at most UIM_SEARCHES a session) and takes the layer found there; the
+ * checks then decide as for any layer. A confirmed layer goes to FG_UIMASK_OK_FILE, and the next session starts with
+ * the last one there (unless /data/ps5-fg-uidesc.txt names one). */
+#define UIM_SEARCH_AFTER 120u /* ~3 s of generated blocks */
+#define UIM_SEARCHES 3
+static volatile bool g_fg_uim_search_want = false;
+static volatile bool g_fg_uim_newlayer = false; /* the worker took another layer: the present thread starts its streaks over */
+static uint32_t g_fg_uim_fail_run = 0;          /* present thread: checks in a row that did not agree, masks off */
+static int g_fg_uim_searches = 0;               /* worker */
+static uint64_t g_fg_uim_okbase[8] = {};        /* the layers in FG_UIMASK_OK_FILE and their modes (1 SDR, 2 HDR) */
+static uint8_t g_fg_uim_okmode[8] = {};
+static int g_fg_uim_okn = 0;
+static uint64_t uim_base(const uint32_t *w) { return ((uint64_t)(w[1] & 0xffu) << 32 | w[0]) << 8; }
+/* the UI layer's descriptor at a base: the built-in one's words but for the base and its metadata (dcbp_is_ui_tsharp) */
+static void uim_words(uint64_t base, uint32_t *w)
+{
+    w[0] = (uint32_t)(base >> 8);
+    w[1] = 0xc3800000u | (uint32_t)((base >> 40) & 0xffu);
+    w[2] = 0x021bc3bfu, w[3] = 0x91b00facu, w[4] = 0u, w[5] = 0x00700000u, w[6] = 0x006b0000u;
+    w[7] = (uint32_t)((base + 0x1FE0000ull) >> 16);
+}
+static uint8_t uim_okmodes(uint64_t base)
+{
+    uint8_t m = 0;
+    for (int i = 0; i < g_fg_uim_okn; i++)
+        if (g_fg_uim_okbase[i] == base)
+            m |= g_fg_uim_okmode[i];
+    return m;
+}
+/* present thread: a check that did not agree while the masks are off - after UIM_SEARCH_AFTER in a row, ask the worker
+ * to look for the game's UI layer */
+static void uim_no_agreement(void)
+{
+    if (g_fg_uimask_on || ++g_fg_uim_fail_run < UIM_SEARCH_AFTER)
+        return;
+    g_fg_uim_fail_run = 0;
+    g_fg_uim_search_want = true;
+}
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 
 static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h)
@@ -399,15 +441,29 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     }
     {
         FILE *const f = fopen(FG_UIMASK_OK_FILE, "r");
+        uint64_t last = 0;
         if (f)
         {
             uint32_t w[8];
             char mode[8];
             while (fscanf(f, "%x %x %x %x %x %x %x %x %7s", &w[0], &w[1], &w[2], &w[3], &w[4], &w[5], &w[6], &w[7], mode) == 9)
-                if (memcmp(w, g_mv_ui_words, sizeof(w)) == 0)
-                    g_fg_uim_known[strcmp(mode, "hdr") == 0 ? 1 : 0] |= strcmp(mode, "hdr") == 0 || strcmp(mode, "sdr") == 0;
+            {
+                const uint8_t m = strcmp(mode, "hdr") == 0 ? 2 : strcmp(mode, "sdr") == 0 ? 1 : 0;
+                if (!m || !dcbp_is_ui_tsharp(w))
+                    continue;
+                last = uim_base(w);
+                if (g_fg_uim_okn < 8)
+                    g_fg_uim_okbase[g_fg_uim_okn] = last, g_fg_uim_okmode[g_fg_uim_okn++] = m;
+            }
             fclose(f);
         }
+        /* where the game's UI was last time (the search's or a check's confirmation), unless /data/ps5-fg-uidesc.txt
+         * named a layer */
+        if (last && uim_base(g_mv_ui_words) == 0xfbdd080000ull && last != 0xfbdd080000ull)
+            uim_words(last, g_mv_ui_words);
+        const uint8_t km = uim_okmodes(uim_base(g_mv_ui_words));
+        g_fg_uim_known[0] = (km & 1u) != 0;
+        g_fg_uim_known[1] = (km & 2u) != 0;
         flog(L, "mvfg: UI layer %#llx confirmed in an earlier session: SDR %s, HDR %s (%s)\n",
              (unsigned long long)(((uint64_t)(g_mv_ui_words[1] & 0xffu) << 32 | g_mv_ui_words[0]) << 8),
              g_fg_uim_known[0] ? "yes - masks on at start" : "no", g_fg_uim_known[1] ? "yes - masks on at start" : "no",
@@ -743,6 +799,13 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
         g_fg_uimask_reset = false;
         g_fg_uim_good_run = g_fg_uim_bad_run = 0;
     }
+    if (g_fg_uim_newlayer) /* the worker took another layer (the search): its checks start from nothing */
+    {
+        g_fg_uim_newlayer = false;
+        g_fg_uim_good_run = g_fg_uim_bad_run = 0;
+        g_fg_uim_fail_run = 0;
+        g_fg_uim_distrust = false;
+    }
     if (!g_fg_tags_mapped)
         return;
     volatile uint32_t *const t = (volatile uint32_t *)g_fg_tags_mapped;
@@ -884,6 +947,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
     if (nset < 8 || vx < 100.0)
     {
         g_fg_uim_few++;
+        uim_no_agreement();
         return;
     }
     /* SDR: the alpha mark AND the brightness; HDR: the brightness, as before. 2026-12-03 (owner's PS5 Pro 13.00, PSSR at
@@ -894,6 +958,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
     if (hdr ? bright : bright && (uint64_t)ngood * 5u >= (uint64_t)nset * 4u)
     {
         g_fg_uim_bad_run = 0;
+        g_fg_uim_fail_run = 0;
         if (++g_fg_uim_good_run >= 2 && !g_fg_uimask_on)
         {
             g_fg_uimask_on = true;
@@ -922,6 +987,7 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
     {
         g_fg_uim_good_run = 0;
         g_fg_uim_disagree++;
+        uim_no_agreement();
         if (++g_fg_uim_bad_run >= 3 && g_fg_uimask_on)
         {
             g_fg_uimask_on = false;
@@ -935,6 +1001,43 @@ static void mvfg_after_chain(uint64_t seq, bool ran)
 
 static void mvfg_poll(void)
 {
+    /* the UI layer search (g_fg_uim_search_want): one frame captured; the layer found is checked like any other, once
+     * the mapping walk below has found it mapped (the mask pass reads nothing before that) */
+    if (g_fg_uim_search_want && dcbp_idle())
+    {
+        g_fg_uim_search_want = false;
+        if (g_fg_uimask_want && g_fg_uim_searches < UIM_SEARCHES && dcbp_arm(true))
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: no check agreed in %u - looking for the game's UI layer in one frame's "
+                 "draws (search %d of %d)\n", UIM_SEARCH_AFTER, ++g_fg_uim_searches, UIM_SEARCHES);
+    }
+    if (g_dcbp_ui_ready)
+    {
+        g_dcbp_ui_ready = 0;
+        const uint64_t cur = uim_base(g_mv_ui_words);
+        if (g_dcbp_ui_n == 0)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: no UI layer in that frame's draws (no UI drawn then?) - %s\n",
+                 g_fg_uim_searches < UIM_SEARCHES ? "another search later" : "no more searches this session");
+        else if (g_dcbp_ui_base[0] == cur)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: the game's UI layer is the one in use (%#llx, %u table(s)) - the checks go on\n",
+                 (unsigned long long)cur, g_dcbp_ui_uses[0]);
+        else
+        {
+            const uint64_t b = g_dcbp_ui_base[0];
+            uim_words(b, g_mv_ui_words); /* the worker's: the next mask pass reads it, once mapped */
+            g_fg_ui_mapped = false;
+            g_fg_uimask_on = false;
+            const uint8_t km = uim_okmodes(b);
+            g_fg_uim_known[0] = (km & 1u) != 0;
+            g_fg_uim_known[1] = (km & 2u) != 0;
+            g_fg_uimask_reset = true;
+            g_fg_uim_newlayer = true;
+            const uint32_t *const w = g_mv_ui_words;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "uimask: the game's UI layer is %#llx (read by its UI compose draw; %u table(s)%s), "
+                 "not %#llx - in use now, the checks decide (descriptor %08x %08x %08x %08x %08x %08x %08x %08x)\n",
+                 (unsigned long long)b, g_dcbp_ui_uses[0], g_dcbp_ui_n > 1 ? ", more than one found: the most used" : "",
+                 (unsigned long long)cur, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        }
+    }
     /* phase 2: the switch and the UI layer's mapping (a GPU read of unmapped memory is far worse than no masks) */
     {
         const bool want = !sw_on("/data/ps5-fg-nouimask");
