@@ -118,6 +118,9 @@ static inline uint32_t ul_ld32(uint64_t p, uint64_t off)
 }
 
 /* in place of slot 10 (void f(this); the original takes no other argument and returns nothing) */
+/* game resets that have run: the game remakes its images in one, so the UI layer the masks read may have moved */
+static volatile uint32_t g_ul_resets_done = 0;
+
 static void ul_slot10_hook(uint64_t self)
 {
     ((void (*)(uint64_t))g_ul_orig10)(self);
@@ -384,6 +387,7 @@ static void ul_poll(void)
         *(volatile uint8_t *)(uintptr_t)UL_IN_RESET == 0)
     {
         g_ul_req_open = false;
+        __atomic_add_fetch(&g_ul_resets_done, 1u, __ATOMIC_RELEASE); /* mvfg_poll looks for the UI layer again */
         flog(UL_LOG, "upscale: the game's reset ran within %.0f ms of the request; slot-10 calls inside resets %llu -> "
                      "%llu (all calls incl. size queries %llu); images now made with %s (latches %llu)\n",
              (double)TSC_NS(g_ul_req_tsc, tsc()) / 1e6, (unsigned long long)s10_seen, (unsigned long long)s10,
