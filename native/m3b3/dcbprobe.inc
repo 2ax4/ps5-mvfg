@@ -1287,9 +1287,12 @@ static void dcbp_ui_scan(void)
         }
 }
 
+#include "thunt.inc" /* probe 12: the game's memory searched for descriptor words (/data/ps5-fg-thunt.txt) */
+
 /* with the live switches (the worker): arm on the switch, write the dump once it is captured */
 static void dcbp_poll(void)
 {
+    thunt_poll();
     /* the cached switch (no /data I/O on the worker); cleared through the cache, the housekeeping thread removes it */
     if (g_dcbp_state == 0 && sw_on(DCBP_FLAG))
     {
@@ -1316,6 +1319,7 @@ static void dcbp_poll(void)
                      "%#llx in %u table(s)\n", (unsigned long long)g_dcbp_ui_base[k], g_dcbp_ui_uses[k]);
         }
         g_dcbp_ui_ready = 1;
+        memset(g_dcbp_buf, 0, g_dcbp_len); /* freed memory keeps its bytes: no stale copies for probe 12 to find */
         free(g_dcbp_buf);
         g_dcbp_buf = nullptr;
         __atomic_store_n(&g_dcbp_state, 0, __ATOMIC_RELEASE);
