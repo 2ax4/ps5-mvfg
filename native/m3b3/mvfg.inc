@@ -1751,13 +1751,13 @@ static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
  * +0x30) - the same struct and the same steps as the game's PSSR wrapper (eboot+0x43875a0): room for the words, or
  * the callback, then the words at `up` and `up` moved on; and the context's "state changed outside" byte (+0x12124),
  * which the game sets itself around PSSR's commands. No room, or anything not readable: no snapshot that frame. */
-/* (where: after the apply by default. /data/ps5-fg-earlysnap-taa-before, read at start: before it - at a 720p
- * render the motion read after the apply was junk again, 7 % NaN by pass 0's own count, where 1080p was clean) */
-static bool g_es_fb = false, g_es_fb_before = false;
+/* (where: after the apply. Before it was tried and closed the game at the first frame; the junk seen at 720p came
+ * from a second live size change in one session, not from the place - one change from the launch size is clean) */
+static bool g_es_fb = false;
 static volatile uint64_t g_es_fb_noroom = 0, g_es_fb_unread = 0;
-static void es_fallback_insert(bool before)
+static void es_fallback_insert(void)
 {
-    if (!g_es_fb || !g_es_on || before != g_es_fb_before)
+    if (!g_es_fb || !g_es_on)
         return;
     const uint64_t fr = g_es_next_frame;
     es_slot &s = g_es_slots[fr % ES_RING];
@@ -1819,10 +1819,9 @@ static void es_install(void)
         if (fb && sw_on("/data/ps5-fg-earlysnap-taa"))
         {
             g_es_fb = true;
-            g_es_fb_before = sw_on("/data/ps5-fg-earlysnap-taa-before");
             g_es_hooked = true;
             flog(L, "early snapshot: with the game's own upscaler (/data/ps5-fg-earlysnap-taa): the block goes into the render "
-                    "thread's command buffer %s the upscaler's apply\n", g_es_fb_before ? "BEFORE" : "after");
+                    "thread's command buffer after the upscaler's apply\n");
             return;
         }
     }
