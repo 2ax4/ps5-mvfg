@@ -60,14 +60,16 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = v[id];
     s.hdr = hdr;
-    static const char *const NAMES[] = {"AUTO", "SHARP", "LIGHT", "NIGHT DRIVE", "CUSTOM"};
+    static const char *const NAMES[] = {"AUTO", "QUALITY", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
     s.npresets = 4;
     for (int k = 0; k < 5; k++)
         s.preset_names[k] = NAMES[k];
     static const char *const HELP[] = {
         "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
-        "The sharpest picture (FSR3 on a Pro, MOTION on a base):\nSets 40→120 · FSR3 · sharp MED · color SUBTLE · blur OFF",
-        "The lightest on the GPU: LSFG at half flow, no sharpening:\nSets 40→120 · LSFG · sharp OFF · flow 50% · blur OFF",
+        "The best picture: MOTION, sharper, the cinema grade:
+Sets 40→120 · MOTION · sharp MED · color CINEMA · blur OFF",
+        "The most GPU headroom: FSR3, no sharpening:
+Sets 40→120 · FSR3 · sharp OFF · blur OFF",
         "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
     const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 4 ? v[IT_PRESET] : 4;

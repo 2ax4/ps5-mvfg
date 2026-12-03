@@ -345,7 +345,7 @@ static const mp_key MP_KEYS[] = {
 /* the built-in presets, worked out for this console, screen and output (memory only) */
 static void mp_builtin(int k, mp_preset &p)
 {
-    static const char *const NAMES[MP_BUILTIN] = {"AUTO", "SHARP", "LIGHT"};
+    static const char *const NAMES[MP_BUILTIN] = {"AUTO", "QUALITY", "PERFORMANCE"};
     const bool pro = g_menu_model == 2, hdr = menu_hdr_now();
     snprintf(p.name, sizeof(p.name), "%s", NAMES[k]);
     p.file[0] = 0;
@@ -360,10 +360,12 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_SCENE] = SCENE_REAL;
     p.v[IT_GUARD] = GUARD_ON;
     p.v[IT_FLOW] = 0;
-    if (k == 1) /* SHARP: the best picture */
-        p.v[IT_GEN] = G6_FSR3 && pro ? GEN_FSR3 : GEN_MOTION, p.v[IT_RCAS] = 2, p.v[IT_COLOR] = 1;
-    else if (k == 2) /* LIGHT: the least GPU time */
-        p.v[IT_GEN] = GEN_LSFG, p.v[IT_FLOW] = 1, p.v[IT_RCAS] = 0;
+    /* 2026-12-03 (owner): by intent, now that MOTION (bsk's tuning, the UI masks) and FSR3 (#153) beat LSFG - LSFG
+     * stays in the Generator row, not in a preset. None of them touches PSSR or the render resolution (launch patches). */
+    if (k == 1) /* QUALITY: the best picture - sharper, and the cinema grade on a Pro (free with the sharpening) */
+        p.v[IT_RCAS] = pro ? 2 : 1, p.v[IT_COLOR] = pro ? 3 : 0;
+    else if (k == 2) /* PERFORMANCE: the most GPU headroom - FSR3 is the lightest generator, no sharpening pass */
+        p.v[IT_GEN] = G6_FSR3 ? GEN_FSR3 : GEN_MOTION, p.v[IT_RCAS] = 0;
 }
 static void mp_builtins(void)
 {
@@ -436,9 +438,11 @@ static const char *mp_make_help(int shown, bool stock)
                  g_menu_model == 2 ? "PS5 Pro" : g_menu_model == 1 ? "base PS5" : "console",
                  menu_screen_120() ? "its 120 Hz screen" : "a 60 Hz screen");
     else if (shown == 1)
-        snprintf(l1, sizeof(l1), "The sharpest picture (FSR3 on a Pro, MOTION on a base):");
+        snprintf(l1, sizeof(l1), g_menu_model == 2 ? "The best picture: MOTION, sharper, the cinema grade:"
+                                                   : "The best picture: MOTION, sharpened:");
     else if (shown == 2)
-        snprintf(l1, sizeof(l1), "The lightest on the GPU: LSFG at half flow, no sharpening:");
+        snprintf(l1, sizeof(l1), g_menu_model == 2 ? "The most GPU headroom: FSR3, no sharpening:"
+                                                   : "Most headroom: FSR3 (more: Game patches > resolution):");
     else if (shown > 2)
         snprintf(l1, sizeof(l1), "Yours, from /data/ps5-fg-presets/%s:", g_mp[shown].file);
     else if (stock)
@@ -609,6 +613,8 @@ static bool mp_parse(const char *file, mp_preset &p)
                     vi = j;
             if (vi < 0 && strcmp(lv, "auto") == 0)
                 vi = MP_AUTO_VAL;
+            if (vi < 0 && MP_KEYS[ki].id == IT_GEN && strcmp(lv, "hybrid") == 0)
+                vi = GEN_FSR3; /* the hybrid is gone (2026-12-03): its presets run FSR3 */
         }
         const int id = ki >= 0 ? MP_KEYS[ki].id : -1;
         if (id >= 0 && vi >= MD_IT[id].nvals) /* FSR3 / HYBRID in a build without FSR3 */

@@ -162,8 +162,8 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
 Scene changes, Character guard, LSFG flow scale), never the overlay, skip intro or your XML patches. Three are built in
 and worked out for the console (base or Pro, by its direct memory) and the screen (120 Hz offered or not): **AUTO**
 (Pro + 120 Hz screen: 40 → 120, otherwise 30 → 60; MOTION, Guard, sharpening LOW on a Pro, no motion blur; HUD
-ALWAYS in HDR), **SHARP** (FSR3 on a Pro, MOTION on a base PS5, sharpening MED, colour SUBTLE)
-and **LIGHT** (LSFG at half flow, no sharpening). Your own are `.txt` files of `key=value` lines in
+ALWAYS in HDR), **QUALITY** (MOTION, sharpening MED and the CINEMA grade on a Pro, sharpening LOW on a base PS5)
+and **PERFORMANCE** (FSR3, no sharpening; LSFG is no longer in a preset). Your own are `.txt` files of `key=value` lines in
 `/data/ps5-fg-presets/` (the payload lists the first 10 at launch; Save as preset writes `my-preset-<n>.txt`):
 
 ```
