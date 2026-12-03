@@ -64,6 +64,15 @@ static volatile bool g_fsr3_on = false;
 static volatile bool g_fsr3_noof = false;        /* live diagnostic /data/ps5-fg-fsr3-noof: skip OF passes */
 static volatile bool g_fsr3_allbarriers = false; /* live diagnostic /data/ps5-fg-fsr3-allbarriers: barrier every dispatch */
 static volatile bool g_fsr3_dbg = false;         /* live diagnostic /data/ps5-fg-fsr3-dbg: fi_resolve tints each pixel by branch */
+/* live A/B /data/ps5-fg-fsr3-shadowmove (2026-12-03): fi_resolve bit 17 - where a screen-stationary shadow lies on
+ * moving ground (the player's car's), the ground's texture is warped and the shadow kept at its screen place, in place
+ * of holding the pixel at the real frame (the road behind and under the car at 30 fps) */
+static volatile bool g_fsr3_shmove = false;
+/* live A/B /data/ps5-fg-fsr3-fillfix (2026-12-03): fi_resolve bit 18 - (1) holes (content only frame A shows: off the
+ * screen or hidden in B) warped by A's own vectors, solved for the A pixel that lands here, in place of the filled-in
+ * vector (seams at the screen edges, objects doubled across them); (2) a sample whose own motion is not the motion used
+ * is another object's - thrown out (a second exhaust, a sign pasted on the background beside it) */
+static volatile bool g_fsr3_fillfix = false;
 static uint64_t g_fsr3_last_seq = ~0ull;
 static uint64_t g_fsr3_blocks = 0, g_fsr3_gen_blocks = 0, g_fsr3_switches = 0;
 
@@ -733,6 +742,20 @@ static void fsr3_poll(void)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
                  dbg ? "ON (generated pixels tinted by resolve branch)" : "off");
         }
+        const bool fillfix = sw_on("/data/ps5-fg-fsr3-fillfix");
+        if (fillfix != g_fsr3_fillfix)
+        {
+            g_fsr3_fillfix = fillfix;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 hole fill + motion check %s (/data/ps5-fg-fsr3-fillfix)\n",
+                 fillfix ? "NEW (holes from A's own vectors, other objects' samples thrown out)" : "old");
+        }
+        const bool shmove = sw_on("/data/ps5-fg-fsr3-shadowmove");
+        if (shmove != g_fsr3_shmove)
+        {
+            g_fsr3_shmove = shmove;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 shadow on moving ground %s (/data/ps5-fg-fsr3-shadowmove)\n",
+                 shmove ? "MOVED (ground warped, shadow kept at its screen place)" : "held (real frame)");
+        }
     }
     const bool want = g_fsr3_ready && flag;
     if (want == g_fsr3_on)
@@ -878,6 +901,10 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.flags |= 4096u;
         if (uim && g_fg_uimask_debug)
             pc.flags |= 8192u;
+        if (g_fsr3_shmove)
+            pc.flags |= 131072u; /* bit 17: fi_resolve's shadow_move() */
+        if (g_fsr3_fillfix)
+            pc.flags |= 262144u; /* bit 18: fi_resolve's fill_fix() */
 
         const uint32_t next_slot = (uint32_t)((seq + 1ull) % 3ull);
         const uint32_t curr_slot = (uint32_t)(seq % 3ull);

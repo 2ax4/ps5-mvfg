@@ -1,13 +1,16 @@
 """MVFG phase 1 (MVFG-DESIGN.md, HANDOFF item 48): fetch the calibration capture (mvcalib.inc) and work out the game's
 motion-vector convention from it.
 
-Fetches /data/ps5-cal-index.txt and the files it lists - per slot i (the chain recorded for frame seq_i):
-  ps5-cal-mv-i-seq.bin     2560x1440 x (uint32 half2 motion, uint32 float depth), exact
-  ps5-cal-frame-i-seq.raw  frame seq_i as shown, 3840x2176 RGBA8 in 64KB_R_X tiles
+Fetches /data/ps5-framegen-logs/ps5-cal-index.txt and the files it lists - per slot i (the chain recorded for frame
+seq_i):
+  ps5-cal-mv-i-seq.bin     W x H x (uint32 half2 motion, uint32 float depth), exact; W x H = the index's "size WxH"
+                           (the render size; 2560x1440 for captures without it)
+  ps5-cal-frame-i-seq.raw  frame seq_i as shown, 3840x2176 in 64KB_R_X tiles: RGBA8, or 2:10:10:10 PQ words where the
+                           index says "hdr 1" (unpacked as 10-bit / 4, so 0-255 like SDR)
 into native/m3b3/runs/calib-<stamp>/ (kept: phase 2's prototype works on them), then tests, by backward-warping the
-previous final frame onto the next one with the vectors (F_cur(p) ~ F_prev(p + s * m(p / 1.5))):
+previous final frame onto the next one with the vectors (F_cur(p) ~ F_prev(p + s * m(p / S)), S = 3840 / W):
   - the pairing: the slot's vectors belong to frame seq_i + 1 (expected: the chain runs at the next flip) or seq_i;
-  - the signs of x and y, and the scale (render px -> 4K px would be 1.5);
+  - the signs of x and y, and the scale (render px -> 4K px would be S: 1.5 at 1440p);
   - whether adding the frame-to-frame change of the candidate jitter floats (+0x50/+0x54) helps;
 and reports each against the no-warp error, plus depth as metres (reversed-Z, near 0.05) and the frames' floats.
 usage: python -I fetch_calib.py [--host <console-ip>] [--dir existing-run-dir]
@@ -35,7 +38,6 @@ if not a.dir:  # an already fetched run needs no console
     a.host = localcfg.require_host(a.host)
 
 W4, H4, H4A = 3840, 2160, 2176
-WR, HR = 2560, 1440
 base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "m3b3", "runs")
 out = a.dir or os.path.join(base, "calib-" + time.strftime("%Y%m%d-%H%M%S"))
 os.makedirs(out, exist_ok=True)
@@ -46,12 +48,12 @@ if not a.dir:
     f.login()
     f.set_pasv(True)
     idx = io.BytesIO()
-    f.retrbinary("RETR /data/ps5-cal-index.txt", idx.write)
+    f.retrbinary("RETR /data/ps5-framegen-logs/ps5-cal-index.txt", idx.write)
     open(os.path.join(out, "index.txt"), "wb").write(idx.getvalue())
     for m in re.finditer(r"^(\d+) seq (\d+) ", idx.getvalue().decode(errors="replace"), re.M):
         for name in (f"ps5-cal-mv-{m.group(1)}-{m.group(2)}.bin", f"ps5-cal-frame-{m.group(1)}-{m.group(2)}.raw"):
             with open(os.path.join(out, name), "wb") as fh:
-                f.retrbinary("RETR /data/" + name, fh.write)
+                f.retrbinary("RETR /data/ps5-framegen-logs/" + name, fh.write)
             print("fetched", name)
     f.quit()
 
@@ -67,8 +69,18 @@ for line in index.splitlines():
         raw = b"".join(struct.pack("<Q", q) for q in qw)  # in+0x28 .. +0x5f
         flips.append({"n": int(fm.group(1)), "calls": int(fm.group(2)), "tsc": int(fm.group(3)), "raw": raw,
                       "f": struct.unpack("<14f", raw)})
-    slots.append({"i": int(m.group(1)), "seq": int(m.group(2)), "ran": int(m.group(3)), "flips": flips})
-print(f"{len(slots)} slots: seqs {[s['seq'] for s in slots]}")
+    sz = re.search(r" size (\d+)x(\d+)", line)
+    hd = re.search(r" hdr (\d)", line)
+    slots.append({"i": int(m.group(1)), "seq": int(m.group(2)), "ran": int(m.group(3)), "flips": flips,
+                  "w": int(sz.group(1)) if sz else 2560, "h": int(sz.group(2)) if sz else 1440,
+                  "hdr": bool(hd and hd.group(1) == "1")})
+sizes = {(s["w"], s["h"]) for s in slots}
+if len(sizes) != 1:
+    sys.exit(f"the slots' render sizes differ ({sorted(sizes)}): the render size changed during the capture - run it again")
+WR, HR = sizes.pop()
+S = W4 / WR  # render px -> 4K px (1.5 at 2560x1440)
+print(f"{len(slots)} slots: seqs {[s['seq'] for s in slots]}, render {WR}x{HR} (x{S:.4g} to 4K), "
+      f"{'10-bit HDR' if any(s['hdr'] for s in slots) else '8-bit SDR'} frames")
 
 
 # ---- detile (detile_frames.py's mapping) ----
@@ -90,7 +102,12 @@ INDEX = ((ys >> 7)[:, None] * (W4 // 128) * 65536 + (xs >> 7)[None, :] * 65536 +
 frames, mvs, depths = {}, {}, {}
 for s in slots:
     raw = open(os.path.join(out, f"ps5-cal-frame-{s['i']}-{s['seq']}.raw"), "rb").read()
-    img = np.frombuffer(raw, dtype=np.uint32)[INDEX].view(np.uint8).reshape(H4, W4, 4)[..., :3]
+    words = np.frombuffer(raw, dtype=np.uint32)[INDEX]
+    if s["hdr"]:  # 2:10:10:10 PQ: r bits 0..9, g 10..19, b 20..29 (fi_resolve.comp decode_px), / 4 -> 0..255
+        img = np.stack([(words >> sh) & 1023 for sh in (0, 10, 20)], axis=-1)
+        img = np.clip(np.rint(img / 4.0), 0, 255).astype(np.uint8)
+    else:
+        img = words.view(np.uint8).reshape(H4, W4, 4)[..., :3]
     frames[s["seq"]] = img
     Image.fromarray(np.ascontiguousarray(img)).resize((W4 // 2, H4 // 2), Image.LANCZOS).save(
         os.path.join(out, f"frame-{s['i']}-{s['seq']}.png"))
@@ -114,7 +131,7 @@ for s in slots:
 
 # ---- the warp test, on a grid (every 3rd 4K pixel), away from the borders (the HUD sits near them) ----
 gy, gx = np.mgrid[96:H4 - 96:3, 160:W4 - 160:3]
-gyr, gxr = np.clip((gy / 1.5).astype(np.int64), 0, HR - 1), np.clip((gx / 1.5).astype(np.int64), 0, WR - 1)
+gyr, gxr = np.clip((gy / S).astype(np.int64), 0, HR - 1), np.clip((gx / S).astype(np.int64), 0, WR - 1)
 
 
 def sample(L, x, y):
@@ -154,7 +171,7 @@ for s in slots_mv:
         best = None
         for sx in (1, -1):
             for sy in (1, -1):
-                for scale in (1.0, 1.5):
+                for scale in (1.0, S):
                     e, cov = warp_error(prev, cur, mvs[s["seq"]], sx, sy, scale)
                     if best is None or e < best[0]:
                         best = (e, sx, sy, scale, cov)
@@ -179,20 +196,20 @@ for scale in np.round(np.arange(0.5, 3.01, 0.125), 3):
 say("\n== per pair, with that pairing: error by horizontal band (a torn frame shows one band far worse) ==")
 for r in win:
     m = mvs[r[1]][gyr, gxr]
-    v = sample(lum[r[2]], gx + sx * 1.5 * m[..., 0], gy + sy * 1.5 * m[..., 1])
+    v = sample(lum[r[2]], gx + sx * S * m[..., 0], gy + sy * S * m[..., 1])
     d = np.abs(v - lum[r[3]][gy, gx])
     bands = np.array_split(np.arange(d.shape[0]), 6)
     say(f"  frames {r[2]}->{r[3]} (vectors of slot seq {r[1]}): " + " ".join(f"{np.nanmean(d[b]):5.1f}" for b in bands))
 
-say("\n== jitter: add the change of in+0x50/+0x54 between the two frames (x 1.5 to 4K px), either sign ==")
+say(f"\n== jitter: add the change of in+0x50/+0x54 between the two frames (x {S:.4g} to 4K px), either sign ==")
 for r in win:
     # in+0x28.. as floats: index 10 = +0x50, 11 = +0x54
     if r[2] in flips_all and r[3] in flips_all:
         fa, fb = flips_all[r[2]]["f"], flips_all[r[3]]["f"]
-        djx, djy = (fb[10] - fa[10]) * 1.5, (fb[11] - fa[11]) * 1.5
-        e0 = warp_error(r[2], r[3], mvs[r[1]], sx, sy, 1.5)[0]
-        ep = warp_error(r[2], r[3], mvs[r[1]], sx, sy, 1.5, djx, djy)[0]
-        em = warp_error(r[2], r[3], mvs[r[1]], sx, sy, 1.5, -djx, -djy)[0]
+        djx, djy = (fb[10] - fa[10]) * S, (fb[11] - fa[11]) * S
+        e0 = warp_error(r[2], r[3], mvs[r[1]], sx, sy, S)[0]
+        ep = warp_error(r[2], r[3], mvs[r[1]], sx, sy, S, djx, djy)[0]
+        em = warp_error(r[2], r[3], mvs[r[1]], sx, sy, S, -djx, -djy)[0]
         say(f"  frames {r[2]}->{r[3]}: jitter change ({djx:+.3f}, {djy:+.3f}) 4K px: without {e0:.3f}, +{ep:.3f}, -{em:.3f}")
     else:
         say(f"  frames {r[2]}->{r[3]}: no input floats for both frames")
@@ -218,9 +235,9 @@ for n in sorted(flips_all):
 r = win[len(win) // 2]
 prev, cur, mv = r[2], r[3], mvs[r[1]]
 yy, xx = np.mgrid[0:H4, 0:W4]
-m = mv[np.clip((yy / 1.5).astype(np.int64), 0, HR - 1), np.clip((xx / 1.5).astype(np.int64), 0, WR - 1)]
-wx, wy = np.clip(np.rint(xx + sx * 1.5 * m[..., 0]).astype(np.int64), 0, W4 - 1), np.clip(
-    np.rint(yy + sy * 1.5 * m[..., 1]).astype(np.int64), 0, H4 - 1)
+m = mv[np.clip((yy / S).astype(np.int64), 0, HR - 1), np.clip((xx / S).astype(np.int64), 0, WR - 1)]
+wx, wy = np.clip(np.rint(xx + sx * S * m[..., 0]).astype(np.int64), 0, W4 - 1), np.clip(
+    np.rint(yy + sy * S * m[..., 1]).astype(np.int64), 0, H4 - 1)
 warped = frames[prev][wy, wx]
 crop = (slice(H4 // 2 - 540, H4 // 2 + 540), slice(W4 // 2 - 960, W4 // 2 + 960))
 for name, img in (("prev", frames[prev]), ("cur", frames[cur]), ("warped-prev", warped),
