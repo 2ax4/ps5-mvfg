@@ -141,8 +141,9 @@ struct reg_shared {
     uint64_t first_handle;
     uint64_t first_set;
     uint64_t first_start;
-    /* The attribute struct copied at CALL time (the game's pointer is stale later); attr0 = first call,
-     * attr1 = latest. The pixel-format word tells SDR from HDR. */
+    /* The attribute struct copied at CALL time (the game's pointer is stale later); attr0 = the first call (any
+     * set, a diagnostic), attr1 = the latest registration ours were appended to. Its pixel-format word (attr1[4])
+     * is what the module's HDR veto reads. */
     uint64_t attr0[8];
     uint64_t attr1[8];
     uint64_t first_attr_seen;

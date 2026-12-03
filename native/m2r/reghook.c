@@ -51,13 +51,12 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
     s->last[3] = count;
     s->last[4] = attr;
     /* Copy the game's attribute struct at CALL time - the pointer is stale by the time anything reads
-     * it later (item 62: the bytes 0.5 s after the call were stack garbage). attr0 = first call,
-     * attr1 = latest; the pixel-format word lets HDR be detected instead of the /data flag. */
-    if (attr) {
+     * it later (item 62: the bytes 0.5 s after the call were stack garbage). attr0 = the first call (any set, a
+     * diagnostic); attr1 = the latest call ours were appended to (below), whose pixel format the module reads. */
+    if (attr && !s->first_attr_seen) {
         const volatile uint64_t *ap = (const volatile uint64_t *)(uintptr_t)attr;
-        uint64_t *dst = s->first_attr_seen ? s->attr1 : s->attr0;
         for (int i = 0; i < 8; i++)
-            dst[i] = ap[i];
+            s->attr0[i] = ap[i];
         s->first_attr_seen = 1;
     }
 
@@ -151,6 +150,11 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
         const int32_t rc = ((reg_fn)s->orig_register)((int32_t)handle, (int32_t)set_index, (int32_t)start_index, ext,
                                                       (int32_t)(gc + n), (void *)(uintptr_t)attr, (int32_t)a7,
                                                       (void *)(uintptr_t)a8);
+        if (rc == 0) { /* only the set that carries ours: another set's format says nothing about it */
+            const volatile uint64_t *ap = (const volatile uint64_t *)(uintptr_t)attr;
+            for (int i = 0; i < 8; i++)
+                s->attr1[i] = ap[i];
+        }
         if (s->expand_count++ == 0)
             s->expand_first_rc = rc;
         s->expand_rc = rc;

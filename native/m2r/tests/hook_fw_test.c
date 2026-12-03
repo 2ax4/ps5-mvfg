@@ -309,6 +309,16 @@ int main(void) {
         for (const char *q = g_log; *q; q = strchr(q, '\n') ? strchr(q, '\n') + 1 : q + strlen(q))
             allocs += !strncmp(q, "alloc ", 6);
         CHECK(allocs == 4, "our 4 buffers must be allocated once, not again (%d allocations)", allocs);
+        /* the pixel format the module reads (attr1) comes only from registrations that carry ours */
+        g_attr[4] = UINT64_C(0x8100070422000000);
+        new_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        CHECK(g_shared->attr1[4] == UINT64_C(0x8100070422000000), "attr1 must follow our set's registration");
+        g_attr[4] = UINT64_C(0xc001070722000000);
+        new_reg_entry(1, 1, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);
+        CHECK(g_shared->attr1[4] == UINT64_C(0x8100070422000000) && g_shared->expand_count == 3,
+              "another set's registration must leave attr1 alone (attr1[4] %#lx)", (unsigned long)g_shared->attr1[4]);
+        g_attr[4] = 0;
+        printf("  attr1 (the pixel format the module reads) follows our set only, not another set\n");
         printf("  new: both registrations carry ours (count 6), buffers allocated once, ours stay at index 2\n");
         arm(lib13, lib13, 12);
         old_reg_entry(1, 0, 0, (uint64_t)(uintptr_t)g_bufs, 2, (uint64_t)(uintptr_t)g_attr, 0, 0);

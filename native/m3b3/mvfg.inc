@@ -93,16 +93,53 @@ static uint64_t g_fg_guard_blocks = 0;
  * generator's UI; mvfg.comp pass 9 is the LSFG Guard (#153) now */
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
- * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
- * layout - lsfg_hdr.inc reads and writes them as 2_10_10_10 for it (below; opt-in: /data/ps5-fg-lsfg-hdr). */
+ * (mvfg_detect_hdr), with the pixel format the game registered as a veto (mvfg_registered_fmt): 8-bit registered
+ * means never unpack. /data/ps5-fg-hdr or /data/ps5-fg-sdr forces it either way. LSFG's
+ * passes do not know the layout - lsfg_hdr.inc reads and writes them as 2_10_10_10 for it (below; opt-in:
+ * /data/ps5-fg-lsfg-hdr). */
 static volatile bool g_fg_hdr = false;
 static int g_fg_hdr_votes = 0;
+static int g_fg_veto_votes = 0;              /* polls in a row the detector said 10-bit on an 8-bit registration */
+static volatile bool g_fg_veto_clash = false; /* ... 3 of them: the two disagree - paused (mvfg_check_reg_format) */
+static volatile bool g_fg_fmt_unknown = false; /* registered as a format the passes cannot read: real frames only */
 /* LSFG with 10-bit buffers (OPT-IN: /data/ps5-fg-lsfg-hdr, live, turns it on): its frame and output views are read
  * and written as 2_10_10_10 (lsfg_hdr.inc), so HDR no longer selects mvfg by itself - the mvfg flag decides, as in
  * SDR. Off (the default), or when that path cannot work here (lsfg_hdr_unavailable), HDR selects mvfg. Tested only
  * on a base PS5 at 13.60 with the unmodified game, 30 -> 60; 40 -> 120 (all 5 raw-view slots) and the Pro are not. */
 static volatile bool g_fg_lsfg_hdr = false;
 static bool lsfg_hdr_unavailable(void); /* lsfg_hdr.inc: the 10-bit path cannot work here -> HDR selects mvfg */
+
+/* The pixel format the game registered its display buffers with: SceVideoOutBufferAttribute2.pixelFormat (+0x20), as
+ * the reghook copied it at RegisterBuffers2 (reg_shared attr1: the latest registration ours were appended to, never
+ * another set's). 0 = 0x80.. (8 bits per channel, e.g. 0x8000000022000000 in SDR: never unpack), 1 = 0x81.. (on a
+ * base PS5 at 4.51 the buffers then hold 2:10:10:10, but a Pro 13.00 showed 0x8100070422000000 over 8-bit content - so
+ * 1 only lets the detector decide),
+ * 2 = another format (e.g. 0xc0.. 16-bit float: the passes cannot read it), -1 = none recorded, -2 = a registration was
+ * being recorded while this read (ask again next poll). *format = the value. The reghook bumps seen_calls on entry
+ * and expand_count right after it copies attr1, so both are read before and after the attribute. */
+static int mvfg_registered_fmt(uint64_t *format)
+{
+    const volatile struct reg_shared *reg = (const volatile struct reg_shared *)REG_STRUCT_ADDR;
+    *format = 0;
+    if (reg->magic != REG_MAGIC_MIRROR || !reg->expand_count)
+        return -1;
+    const uint64_t seen0 = reg->seen_calls, ex0 = reg->expand_count;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    const uint64_t fmt = reg->attr1[4];
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (reg->seen_calls != seen0 || reg->expand_count != ex0)
+        return -2;
+    *format = fmt;
+    switch (fmt >> 56)
+    {
+    case 0x80u:
+        return 0;
+    case 0x81u:
+        return 1;
+    default:
+        return fmt ? 2 : -1;
+    }
+}
 
 /* 1 = 10-bit, 0 = 8-bit, -1 = cannot tell. The top byte of a pixel: 8-bit buffers carry alpha there (0xff, or 0x00,
  * or anything if the game left a value in alpha); a 10-bit pixel has its 2-bit alpha in the top two bits (opaque:
@@ -788,14 +825,18 @@ static void mvfg_check_reg_format(void)
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: our display buffers are registered as %s\n",
              g_fg_reg_fmt ? "10-bit (HDR)" : "8-bit (SDR)");
     }
-    const bool block = g_fg_reg_fmt >= 0 && (g_fg_hdr ? 1 : 0) != g_fg_reg_fmt;
+    /* also when the detector and the registered format disagree (8-bit registered, 10-bit content): the game switched
+     * HDR without registering, or the detector misreads the picture - either way the game's own frames are shown */
+    const bool block = (g_fg_reg_fmt >= 0 && (g_fg_hdr ? 1 : 0) != g_fg_reg_fmt) || g_fg_veto_clash;
     if (block == g_fg_fmt_block)
         return;
     g_fg_fmt_block = block;
     g_fg_fmt_blocks += block ? 1u : 0u;
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %s\n",
-         block ? "the game's display buffers changed format (HDR switched in-game?) but ours are still registered "
-                 "with the old one: frame generation PAUSED, the game's own frames are shown"
+         block ? (g_fg_veto_clash ? "the game's buffers look 10-bit but are registered 8-bit (HDR switched in-game?): "
+                                    "frame generation PAUSED, the game's own frames are shown"
+                                  : "the game's display buffers changed format (HDR switched in-game?) but ours are still "
+                                    "registered with the old one: frame generation PAUSED, the game's own frames are shown")
                : "the game's display buffers match ours again: frame generation can re-arm");
     mvfg_log_reg(block ? "format changed" : "format matches");
 }
@@ -1209,13 +1250,60 @@ static void mvfg_poll(void)
     {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
-        const bool forced_hdr = sw_on("/data/ps5-fg-hdr");
-        if (forced_hdr)
-            hdr = true, how = "forced by /data/ps5-fg-hdr", g_fg_hdr_voted = true;
-        else if (sw_on("/data/ps5-fg-sdr"))
-            hdr = false, how = "forced by /data/ps5-fg-sdr", g_fg_hdr_voted = true;
+        uint64_t fmt = 0;
+        const int reg = mvfg_registered_fmt(&fmt);
+        static uint64_t logged_fmt = ~0ull;
+        if (reg != -2 && fmt != logged_fmt)
+        {
+            logged_fmt = fmt;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: the game registered its display buffers as pixel format %#llx: %s\n",
+                 (unsigned long long)fmt,
+                 reg == 0   ? "8 bits per channel, never unpacked"
+                 : reg == 1 ? "10 bits per channel registered, the buffer test decides"
+                 : reg == 2 ? "a format the passes cannot read: real frames only (please report the value)"
+                            : "none recorded: the buffer test decides");
+        }
+        /* /data/ps5-fg-hdr or ps5-fg-sdr: forced either way, the veto included */
+        const int forced = sw_on("/data/ps5-fg-hdr") ? 1 : (sw_on("/data/ps5-fg-sdr") ? 0 : -1);
+        /* (review of #42) kept while a registration is being recorded (reg -2): clearing it first let frame generation
+         * run for one poll in the middle of a registration of a format the passes cannot read */
+        if (reg != -2)
+            g_fg_fmt_unknown = false;
+        if (forced == 1 || forced == 0)
+        {
+            hdr = forced == 1, how = "forced by /data/ps5-fg-hdr | -sdr", g_fg_hdr_voted = true;
+            g_fg_veto_votes = 0, g_fg_veto_clash = false;
+        }
+        else if (reg == -2)
+        {
+            /* a registration is being recorded: decide next poll */
+        }
+        else if (reg == 0)
+        {
+            /* 8-bit registered: never unpack (the buffer test alone once took SDR frames for 10-bit on a base PS5 at
+             * 4.51 - a flashing yellow wash). If the test keeps saying 10-bit the two disagree: paused, not guessed. */
+            hdr = false, how = "registered 8-bit", g_fg_hdr_voted = true, g_fg_hdr_votes = 0;
+            const int d = mvfg_detect_hdr();
+            if (d == 0)
+                g_fg_veto_votes = 0;
+            else if (d == 1 && g_fg_veto_votes < 3)
+                g_fg_veto_votes++;
+            const bool clash = g_fg_veto_votes >= 3;
+            if (clash != g_fg_veto_clash)
+            {
+                g_fg_veto_clash = clash;
+                flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: buffer test vs registered format: %s\n",
+                     clash ? "10-bit content on an 8-bit registration - they disagree" : "they agree again");
+            }
+        }
+        else if (reg == 2)
+        {
+            g_fg_fmt_unknown = true; /* copy mode below: the real frames through, never a guess */
+            g_fg_veto_votes = 0, g_fg_veto_clash = false;
+        }
         else
         {
+            g_fg_veto_votes = 0, g_fg_veto_clash = false;
             /* three polls in a row must agree before it changes (a black or a white screen says nothing). Until the
              * detector says something definite, generation stays in copy mode - a guess here writes garbage into our
              * display buffers and the game keeps presenting them. */
@@ -1294,7 +1382,7 @@ static void mvfg_poll(void)
             was = test_copy;
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
         }
-        g_fg_copy = !g_fg_hdr_voted || test_copy;
+        g_fg_copy = !g_fg_hdr_voted || g_fg_fmt_unknown || test_copy;
         /* diagnostic (build 13): /data/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
         g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
