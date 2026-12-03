@@ -80,7 +80,10 @@ static uint64_t g_th_back = 0x800;
 static bool g_th_nogpu = false;
 static th_hit g_th_hits[TH_MAX_HITS];
 static uint32_t g_th_nhits = 0;
-static th_map g_th_maps[TH_MAX_MAPS];
+/* the mapping list and the thread stack come from the heap when a search starts: the module must stay inside its
+ * 32 MiB pre-reserved region (0x2000000; with these two static, 0x2038000 did not fit and the module loaded late,
+ * without its pool, and could not start - 2026-12-04) */
+static th_map *g_th_maps = nullptr;
 static uint32_t g_th_nmaps = 0;
 /* the windows a pointer may land in for level `level` (the hits of level - 1), sorted by start */
 struct th_win
@@ -99,7 +102,8 @@ static uint8_t g_th_filter[8192]; /* a bit per (w0 * K) >> 48: most words skip t
 static volatile int g_th_state = 0; /* 0 idle, 1 searching, 2 done (back to 0 once the file is gone) */
 static uint64_t g_th_t0 = 0, g_th_bytes = 0, g_th_chunks_skipped = 0;
 static bool g_th_timeout = false;
-alignas(0x4000) static uint8_t g_th_stack[256u * 1024u];
+#define TH_STACK_BYTES (256u * 1024u)
+static uint8_t *g_th_stack = nullptr;
 
 static void th_txt(const char *fmt, ...)
 {
@@ -130,7 +134,7 @@ static bool th_mine(uint64_t a)
         const void *p;
         size_t n;
     } own[] = {{g_th_pat, sizeof(g_th_pat)}, {g_th_hits, sizeof(g_th_hits)}, {g_th_file, sizeof(g_th_file)},
-               {g_th_stack, sizeof(g_th_stack)}, {g_th_maps, sizeof(g_th_maps)}, {g_th_win, sizeof(g_th_win)},
+               {g_th_stack, TH_STACK_BYTES}, {g_th_maps, sizeof(th_map) * TH_MAX_MAPS}, {g_th_win, sizeof(g_th_win)},
                {g_th_filter, sizeof(g_th_filter)}};
     for (const auto &o : own)
         if ((uint64_t)(uintptr_t)o.p <= a && a < (uint64_t)(uintptr_t)o.p + o.n)
@@ -443,9 +447,11 @@ static void *th_thread(void *arg)
         g_th_txt = (char *)malloc(TH_TXT_MAX);
     if (!g_th_bin)
         g_th_bin = (uint8_t *)malloc(TH_BIN_MAX);
-    if (!g_th_txt || !g_th_bin || !th_read_file())
+    if (!g_th_maps)
+        g_th_maps = (th_map *)malloc(sizeof(th_map) * TH_MAX_MAPS);
+    if (!g_th_txt || !g_th_bin || !g_th_maps || !th_read_file())
     {
-        if (!g_th_txt || !g_th_bin)
+        if (!g_th_txt || !g_th_bin || !g_th_maps)
             flog(TH_LOG, "thunt: no memory for the result buffers\n");
         __atomic_store_n(&g_th_state, 2, __ATOMIC_RELEASE);
         return nullptr;
@@ -519,9 +525,15 @@ static void thunt_poll(void)
         pthread_attr_t attr;
         pthread_t th = {};
         bool ok = false;
-        if (pthread_attr_init(&attr) == 0)
+        if (!g_th_stack)
         {
-            if (pthread_attr_setstack(&attr, g_th_stack, sizeof(g_th_stack)) == 0)
+            void *stk = nullptr;
+            if (posix_memalign(&stk, 0x4000, TH_STACK_BYTES) == 0)
+                g_th_stack = (uint8_t *)stk;
+        }
+        if (g_th_stack && pthread_attr_init(&attr) == 0)
+        {
+            if (pthread_attr_setstack(&attr, g_th_stack, TH_STACK_BYTES) == 0)
                 ok = pthread_create(&th, &attr, th_thread, nullptr) == 0;
             pthread_attr_destroy(&attr);
         }
