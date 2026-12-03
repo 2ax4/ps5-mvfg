@@ -1740,7 +1740,8 @@ static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
     }
     return rc;
 }
-/* 2026-12-03: THE EARLY SNAPSHOT WITH THE GAME'S OWN UPSCALER (/data/ps5-fg-earlysnap-taa, read once at start).
+/* 2026-12-03: THE EARLY SNAPSHOT WITH THE GAME'S OWN UPSCALER (on with TAA mode, /data/ps5-fg-patch-ps5-preset-taa,
+ * or by itself with /data/ps5-fg-earlysnap-taa; read once at start).
  * With the base-PS5 configuration on a Pro and TAA in place of PSSR ("PS5 preset with TAA": the PSSR path flashes
  * where bright sky shows through foliage, TAA does not) the motion image is reused after the upscaler, as it was
  * with PSSR: by the flip the generators read junk (PS5 Pro 11.60, fast pans: 11x the real frames' stray pixels in
@@ -1816,11 +1817,11 @@ static void es_install(void)
     {
         const uint64_t act = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
         const bool fb = mv_plausible(act) && *(volatile uint64_t *)(uintptr_t)act == MV_VT_FALLBACK;
-        if (fb && sw_on("/data/ps5-fg-earlysnap-taa"))
+        if (fb && (sw_on("/data/ps5-fg-earlysnap-taa") || sw_on("/data/ps5-fg-patch-ps5-preset-taa")))
         {
             g_es_fb = true;
             g_es_hooked = true;
-            flog(L, "early snapshot: with the game's own upscaler (/data/ps5-fg-earlysnap-taa): the block goes into the render "
+            flog(L, "early snapshot: with the game's own upscaler (TAA mode or /data/ps5-fg-earlysnap-taa): the block goes into the render "
                     "thread's command buffer after the upscaler's apply\n");
             return;
         }

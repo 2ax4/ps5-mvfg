@@ -109,6 +109,54 @@
       <Line Type="bytes" Address="0x08f6eab8" Value="1c811201" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="PS5 preset on PS5 Pro with TAA" Note="PS5 Pro with PSSR off: the game uses the base PS5's graphics configuration and its own TAA upscaler. No flashing dots where bright sky shows through foliage; softer than PSSR." Author="Criminal, Raul (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x004f3447" Value="8c37ba09" />
+      <Line Type="bytes" Address="0x004f348a" Value="4937ba09" />
+      <Line Type="bytes" Address="0x004f6e24" Value="affdb909" />
+      <Line Type="bytes" Address="0x004f6e73" Value="60fdb909" />
+      <Line Type="bytes" Address="0x004f7014" Value="bffbb909" />
+      <Line Type="bytes" Address="0x004f7055" Value="7efbb909" />
+      <Line Type="bytes" Address="0x004fb9c9" Value="0ab2b909" />
+      <Line Type="bytes" Address="0x00756285" Value="4e099409" />
+      <Line Type="bytes" Address="0x01471014" Value="c05bc208" />
+      <Line Type="bytes" Address="0x018960f2" Value="e10a8008" />
+      <Line Type="bytes" Address="0x018997a6" Value="2dd47f08" />
+      <Line Type="bytes" Address="0x02096653" Value="81050008" />
+      <Line Type="bytes" Address="0x02d93532" Value="a1363007" />
+      <Line Type="bytes" Address="0x02efc167" Value="6caa1907" />
+      <Line Type="bytes" Address="0x03909c44" Value="8fcf7806" />
+      <Line Type="bytes" Address="0x03c5824a" Value="89e94306" />
+      <Line Type="bytes" Address="0x03c5829e" Value="35e94306" />
+      <Line Type="bytes" Address="0x03c583dc" Value="f7e74306" />
+      <Line Type="bytes" Address="0x03ce6abd" Value="17013b06" />
+      <Line Type="bytes" Address="0x0420fb6b" Value="6870e805" />
+      <Line Type="bytes" Address="0x04371ee0" Value="f44cd205" />
+      <Line Type="bytes" Address="0x045c5882" Value="5213ad05" />
+      <Line Type="bytes" Address="0x048a46e3" Value="f1247f05" />
+      <Line Type="bytes" Address="0x0499bcad" Value="27af6f05" />
+      <Line Type="bytes" Address="0x0499d560" Value="74966f05" />
+      <Line Type="bytes" Address="0x066e5ef5" Value="de0c9b03" />
+      <Line Type="bytes" Address="0x066e5f8d" Value="460c9b03" />
+      <Line Type="bytes" Address="0x066e676a" Value="69049b03" />
+      <Line Type="bytes" Address="0x066e6c98" Value="3bff9a03" />
+      <Line Type="bytes" Address="0x067ef6b0" Value="23758a03" />
+      <Line Type="bytes" Address="0x0682b77c" Value="57b48603" />
+      <Line Type="bytes" Address="0x068b09cc" Value="07627e03" />
+      <Line Type="bytes" Address="0x068b1040" Value="935b7e03" />
+      <Line Type="bytes" Address="0x07356c17" Value="bcffd302" />
+      <Line Type="bytes" Address="0x08828de8" Value="ebdd8601" />
+      <Line Type="bytes" Address="0x08828e05" Value="cedd8601" />
+      <Line Type="bytes" Address="0x08828ec5" Value="0edd8601" />
+      <Line Type="bytes" Address="0x08828ee2" Value="f1dc8601" />
+      <Line Type="bytes" Address="0x0882a875" Value="5ec38601" />
+      <Line Type="bytes" Address="0x0882a892" Value="41c38601" />
+      <Line Type="bytes" Address="0x0882a956" Value="7dc28601" />
+      <Line Type="bytes" Address="0x0882a973" Value="60c28601" />
+      <Line Type="bytes" Address="0x0891ca7b" Value="58a17701" />
+      <Line Type="bytes" Address="0x08f6eab8" Value="1c811201" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Skip intro logos" Note="Skips the logo movie at startup." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x04877f43" Value="c7470801000000eb0f" />

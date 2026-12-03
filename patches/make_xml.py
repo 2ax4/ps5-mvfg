@@ -65,6 +65,54 @@ ps5_preset = [(0x01471014, "3866070d", "c05bc208"),
               (0x0882a973, "d8cccb05", "60c28601"),
               (0x0891ca7b, "d0abbc05", "58a17701"),
               (0x08f6eab8, "948b5705", "1c811201")]
+# VI-Patch's "PS5 preset with TAA" (Criminal, Raul): the 22 places above and 22 more - every read of the "is this a
+# Pro" byte reads a zero, so a Pro runs the base console's configuration with the game's own TAA in place of PSSR.
+# For a Pro with PSSR switched off (never together with the PSSR preset: same 22 places). 2026-12-03, bsk: PSSR on a
+# Pro flashes where bright sky shows through foliage, TAA does not (PS5 Pro, 11.60).
+ps5_preset_taa = [(0x004f3447, "0442ff0d", "8c37ba09"),
+                  (0x004f348a, "c141ff0d", "4937ba09"),
+                  (0x004f6e24, "2708ff0d", "affdb909"),
+                  (0x004f6e73, "d807ff0d", "60fdb909"),
+                  (0x004f7014, "3706ff0d", "bffbb909"),
+                  (0x004f7055, "f605ff0d", "7efbb909"),
+                  (0x004fb9c9, "82bcfe0d", "0ab2b909"),
+                  (0x00756285, "c613d90d", "4e099409"),
+                  (0x01471014, "3866070d", "c05bc208"),
+                  (0x018960f2, "5915c50c", "e10a8008"),
+                  (0x018997a6, "a5dec40c", "2dd47f08"),
+                  (0x02096653, "f90f450c", "81050008"),
+                  (0x02d93532, "1941750b", "a1363007"),
+                  (0x02efc167, "e4b45e0b", "6caa1907"),
+                  (0x03909c44, "07dabd0a", "8fcf7806"),
+                  (0x03c5824a, "01f4880a", "89e94306"),
+                  (0x03c5829e, "adf3880a", "35e94306"),
+                  (0x03c583dc, "6ff2880a", "f7e74306"),
+                  (0x03ce6abd, "8f0b800a", "17013b06"),
+                  (0x0420fb6b, "e07a2d0a", "6870e805"),
+                  (0x04371ee0, "6c57170a", "f44cd205"),
+                  (0x045c5882, "ca1df209", "5213ad05"),
+                  (0x048a46e3, "692fc409", "f1247f05"),
+                  (0x0499bcad, "9fb9b409", "27af6f05"),
+                  (0x0499d560, "eca0b409", "74966f05"),
+                  (0x066e5ef5, "5617e007", "de0c9b03"),
+                  (0x066e5f8d, "be16e007", "460c9b03"),
+                  (0x066e676a, "e10ee007", "69049b03"),
+                  (0x066e6c98, "b309e007", "3bff9a03"),
+                  (0x067ef6b0, "9b7fcf07", "23758a03"),
+                  (0x0682b77c, "cfbecb07", "57b48603"),
+                  (0x068b09cc, "7f6cc307", "07627e03"),
+                  (0x068b1040, "0b66c307", "935b7e03"),
+                  (0x07356c17, "340a1907", "bcffd302"),
+                  (0x08828de8, "63e8cb05", "ebdd8601"),
+                  (0x08828e05, "46e8cb05", "cedd8601"),
+                  (0x08828ec5, "86e7cb05", "0edd8601"),
+                  (0x08828ee2, "69e7cb05", "f1dc8601"),
+                  (0x0882a875, "d6cdcb05", "5ec38601"),
+                  (0x0882a892, "b9cdcb05", "41c38601"),
+                  (0x0882a956, "f5cccb05", "7dc28601"),
+                  (0x0882a973, "d8cccb05", "60c28601"),
+                  (0x0891ca7b, "d0abbc05", "58a17701"),
+                  (0x08f6eab8, "948b5705", "1c811201")]
 # base PS5: the game reserves its GPU memory as ONE 6236 MiB (0x185c00000) direct-memory block, and the size is an
 # imm64 at exactly 10 places, all comparing it with one "used" counter (going over budget only raises a soft per-frame
 # flag). A base PS5 has ~76 MiB left after it - too little for the frame generation's 4 display buffers and memory -
@@ -118,6 +166,7 @@ variants = [
   ("PSSR jitter 128 phases (for PSSR 35 %)", "PS5 Pro with PSSR at 35 %: the upscaler's sub-pixel jitter repeats after 128 frames instead of 32, as the larger upscale needs. Fewer flickering dots where bright sky shows through foliage.", "bsk193", pssr_jitter),
   ("PSSR texture bias for 35 %", "PS5 Pro with PSSR at 35 %: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51), about what the game uses at its own PSSR size. Less sparkle on foliage; distant textures slightly softer.", "bsk193", pssr_lodbias),
   ("PS5 preset on PS5 Pro with PSSR", "The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second.", "Criminal, Raul (VI-Patch)", ps5_preset),
+  ("PS5 preset on PS5 Pro with TAA", "PS5 Pro with PSSR off: the game uses the base PS5's graphics configuration and its own TAA upscaler. No flashing dots where bright sky shows through foliage; softer than PSSR.", "Criminal, Raul (VI-Patch)", ps5_preset_taa),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
   ("Dynamic weather", "Experimental. Skips the calendar forecast and lets the weather cycle pick from all 181 of the game's cycles (rain, clouds, storms), not only the region's sunny list.", "HSgod", weather_fix),
@@ -150,6 +199,7 @@ if len(sys.argv) > 3:
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
+           "PS5 preset on PS5 Pro with TAA": "ps5-preset-taa",
            "PS5 preset": "ps5-preset", "Dynamic weather": "weather"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))

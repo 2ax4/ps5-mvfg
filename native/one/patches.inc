@@ -58,9 +58,17 @@ static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                       
  * frame generation runs at that size (the render size is read live, #157). /data/ps5-fg-nopssr turns PSSR off as
  * before: the game's own upscaler at its own size, as v0.8; /data/ps5-fg-patch-pssr-35-off and -ps5-preset-off leave
  * one out. A base PS5, or a copy without PSSR, runs as v0.8. */
+/* (2026-12-03: TAA mode on a Pro - /data/ps5-fg-patch-ps5-preset-taa. PSSR on a Pro flashes where bright sky shows
+ * through foliage; the game's own TAA does not. The one switch turns PSSR off, as /data/ps5-fg-nopssr does, and
+ * applies the built-in "PS5 preset on PS5 Pro with TAA" in place of the PSSR preset; the module takes the motion
+ * snapshot right after the game's upscaler while it is on (m3b3/mvfg.inc, es_install).) */
+static int gp_taa_mode(void) {
+    struct stat st;
+    return stat("/data/ps5-fg-patch-ps5-preset-taa", &st) == 0;
+}
 static int gp_keep_pssr(void) {
     struct stat st;
-    return stat("/data/ps5-fg-nopssr", &st) != 0;
+    return stat("/data/ps5-fg-nopssr", &st) != 0 && !gp_taa_mode();
 }
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
@@ -343,6 +351,14 @@ int one_patch_game(int pid) {
                     out("game patches: \"%s\" on by default in this build (/data/ps5-fg-patch-%s-off turns it off)\n",
                         GP_PATCHES[i].name, id);
             }
+        }
+        /* the TAA preset: a Pro only, and only with PSSR off (its switch turns PSSR off; on a copy where PSSR could
+         * not be switched off it must not go on - its first 22 places are the PSSR preset's) */
+        if (strcmp(id, "ps5-preset-taa") == 0 && want[i] && (pssr_live || model != GP_MODEL_PRO)) {
+            if (!said)
+                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
+                    model != GP_MODEL_PRO ? "this is not a PS5 Pro" : "PSSR is still live");
+            want[i] = 0;
         }
         /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
