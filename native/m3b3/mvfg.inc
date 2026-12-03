@@ -1524,6 +1524,50 @@ static void fg_bad_count(int which, const char *who)
 }
 
 /* pass 0 (the snapshot of frame seq+1) at the live render size, remembered for its slot; false: no usable size */
+/* the block being recorded runs right after its own frame (the loop's early timing, early.inc), not after the next
+ * one: set by the loop around the generators' record calls (MOTION and FSR3 read it) */
+static volatile bool g_gen_early = false;
+
+/* frame `frame`'s motion + depth into its slot, at its live size: as fg_snap (which takes frame seq+1), for any frame.
+ * Pass 0 writes slot pc.seq+1, so it is dispatched with pc.seq = frame - 1; pc keeps its seq otherwise. */
+static bool fg_snap_at(VkCommandBuffer cmd, const uint32_t words[3][8], uint64_t frame, fg_push &pc)
+{
+    uint32_t w = 0, h = 0;
+    if (!fg_render_size(words, &w, &h))
+        return false;
+    const uint32_t sl = (uint32_t)(frame % 3u);
+    g_fg_slot_w[sl] = w;
+    g_fg_slot_h[sl] = h;
+    g_fg_slot_seq[sl] = frame;
+    fg_set_size(pc, w, h);
+    const uint32_t seq = pc.seq;
+    pc.seq = (uint32_t)(frame - 1u);
+    fg_dispatch(cmd, 0, g_fg_set_snap, pc, w, h);
+    pc.seq = seq;
+    fg_bad_count(0, "mvfg");
+    return true;
+}
+
+/* did the game run its upscaler (new motion) since the last call, and did it start a camera cut? bit 0 = no new motion
+ * lately (a menu), bit 1 = a cut. The early timing's flip hook asks this once a frame, after the frame's upscaler call
+ * (early.inc): the block is built a frame earlier, before either is known. The late timing's generators work it out
+ * themselves when they record. */
+static uint32_t fg_hook_flags(void)
+{
+    const uint64_t calls = g_mv_calls;
+    const uint64_t new_calls = calls - g_fg_calls_seen;
+    g_fg_calls_seen = calls;
+    g_fg_call_hist[new_calls < 3 ? new_calls : 3]++;
+    g_fg_zero_run = new_calls ? 0u : g_fg_zero_run + 1u;
+    const bool stale = g_fg_stale_on && g_fg_zero_run >= FG_STALE_RUN;
+    g_fg_stale_blocks += stale;
+    const uint64_t cuts = g_mv_cuts;
+    const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
+    g_fg_cuts_seen = cuts;
+    g_fg_cut_blocks += cut;
+    return (stale ? 1u : 0u) | (cut ? 2u : 0u);
+}
+
 static bool fg_snap(VkCommandBuffer cmd, const uint32_t words[3][8], uint64_t seq, fg_push &pc)
 {
     uint32_t w = 0, h = 0;
@@ -1919,19 +1963,23 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (boxes ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
                   (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) | (g_fg_test_novis ? 256u : 0u) |
                   (g_fg_no_uiover ? 8192u : 0u) /* bit 13 (#164 had 9; #138 uses 9 for its masks) */ | (g_fg_blend2 ? 32u : 0u);
-    /* did the game run its upscaler (new motion) since the last block? */
-    const uint64_t calls = g_mv_calls;
-    const uint64_t new_calls = calls - g_fg_calls_seen;
-    g_fg_calls_seen = calls;
-    g_fg_call_hist[new_calls < 3 ? new_calls : 3]++;
-    g_fg_zero_run = new_calls ? 0u : g_fg_zero_run + 1u;
-    const bool stale = g_fg_stale_on && g_fg_zero_run >= FG_STALE_RUN;
-    g_fg_stale_blocks += stale;
-    const uint64_t cuts = g_mv_cuts;
-    const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
-    g_fg_cuts_seen = cuts;
-    g_fg_cut_blocks += cut;
-    pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
+     * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
+    if (!g_gen_early)
+    {
+        const uint64_t calls = g_mv_calls;
+        const uint64_t new_calls = calls - g_fg_calls_seen;
+        g_fg_calls_seen = calls;
+        g_fg_call_hist[new_calls < 3 ? new_calls : 3]++;
+        g_fg_zero_run = new_calls ? 0u : g_fg_zero_run + 1u;
+        const bool stale = g_fg_stale_on && g_fg_zero_run >= FG_STALE_RUN;
+        g_fg_stale_blocks += stale;
+        const uint64_t cuts = g_mv_cuts;
+        const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
+        g_fg_cuts_seen = cuts;
+        g_fg_cut_blocks += cut;
+        pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    }
     /* phase 2: frame seq+1's UI mask - recorded LAST in the block (mask_tail below). uimask run 3: at the block's start
      * the masks were nearly empty (0-8 grid points where run 2's captures give 100-200): the block joins the game's
      * stream right after frame seq+1's label, with no wait for the game's last draws, so its UI was still being drawn.
@@ -1945,7 +1993,20 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.hud_mask |= 512u; /* bit 9: the exact UI masks (the shader still checks both slots' tags) */
     if (uim && g_fg_uimask_debug)
         pc.hud_mask |= 1024u; /* bit 10: the debug tint */
-    if (es_early(seq))
+    if (g_gen_early)
+    {
+        /* the early timing: the block runs right after frame seq, its motion and depth are this frame's own (into slot
+         * seq), and so is the game's UI layer: frame seq's mask now, ahead of the check and the resolves that read it.
+         * With the early snapshot hooked (a Pro with PSSR) it has already copied frame seq into its slot. */
+        if (!(g_es_on && g_es_hooked) && !fg_snap_at(cmd, words, seq, pc))
+        {
+            g_fg_last_seq = ~0ull;
+            return false;
+        }
+        if (uim)
+            mvfg_uimask_pass(cmd, seq - 1u); /* writes slot seq (pass 11 takes pc.seq + 1) */
+    }
+    else if (es_early(seq))
     {
         pc.stale |= 4u; /* the early snapshot copied frame seq+1's motion + depth (es_record set its slot's size): only
                          * its tag's flags here (bsk, #164) */
@@ -2038,7 +2099,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     /* the Guard after the resolves (its scratch is the keys buffer: the resolves have read it, pass 1 clears it again) */
     if (!g_fg_test_noresolve)
         guard_dispatch(cmd, pc, (uint32_t)(count % 3), gens, target, "MOTION", false, 8);
-    if (uim)
+    if (uim && !g_gen_early)
         mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
     g_fg_gen_blocks++;
     return true;

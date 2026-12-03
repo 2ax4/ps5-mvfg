@@ -78,6 +78,7 @@ enum
     IT_WSTORY,   /* game patches: Story Mode Weather Fix (VI-Patch's Weather fix 3.3: the season follows the story
                   * chapter; /data/ps5-fg-patch-weather-story, next launch; one weather patch at a time with
                   * IT_WEATHER) */
+    IT_TIMING,   /* tuning: each block right after its own frame, or a frame later (early.inc, /data/ps5-fg-late) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -230,6 +231,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Wider third-person view (ZiZc3’s VI-Patch FOV);\nfirst person as shipped. Applies at the next launch."},
     {"☀", "Story Mode Weather Fix", 2, {"OFF", "ON"},
      "The season follows the story chapter, not winter all\ngame (VI-Patch’s fix). Next launch; Dynamic weather off."},
+    {"◷", "Frame timing", 2, {"EARLY", "LATE"},
+     "EARLY: one frame less lag. LATE: a frame of buffer that\nsmooths dips. MOTION and FSR3. Applies at once."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -383,6 +386,8 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_FLOW;
     if (gen == GEN_LSFG && s.hdr)
         tuning[n++] = IT_LSFGHDR;
+    if (gen != GEN_LSFG) /* LSFG always runs a frame later */
+        tuning[n++] = IT_TIMING;
     tuning[n++] = IT_ANTILAG;
     tuning[n++] = IT_SAVE;
     md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);

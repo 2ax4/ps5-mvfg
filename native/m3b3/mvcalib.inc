@@ -407,6 +407,13 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
 /* the present thread, BEFORE frame seq goes on screen (item 48: copied after it, the last frame of the set matched
  * nothing - the worker may refill a ring image as soon as its frame has been presented): its final frame into its
  * slot; after the last, judge the set */
+/* a calibration capture is under way: cal_after_present will copy ring images on the CPU */
+static bool cal_armed(void)
+{
+    const int st = __atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE);
+    return st == CAL_ARMED || st == CAL_RECORDED;
+}
+
 static void cal_after_present(uint64_t seq, bool ran, const void *frame, bool hdr)
 {
     const int st = __atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE);

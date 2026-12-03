@@ -363,6 +363,7 @@ static const mp_key MP_KEYS[] = {
     {"guard", IT_GUARD, {"on", "off", nullptr, nullptr, nullptr}},
     {"flow", IT_FLOW, {"auto", "50", "75", "100", nullptr}},
     {"antilag", IT_ANTILAG, {"off", "on", nullptr, nullptr, nullptr}},
+    {"timing", IT_TIMING, {"early", "late", nullptr, nullptr, nullptr}},
 };
 #define MP_NKEYS ((int)(sizeof(MP_KEYS) / sizeof(MP_KEYS[0])))
 
@@ -402,7 +403,7 @@ static void mp_stock(mp_preset &p)
     memset(p.v, -1, sizeof(p.v));
     p.v[IT_MODE] = MODE_30_60, p.v[IT_GEN] = GEN_MOTION, p.v[IT_RCAS] = 0, p.v[IT_COLOR] = 0, p.v[IT_BLUR] = BLUR_ON;
     p.v[IT_HUD] = HUD_DETECT, p.v[IT_UIMASK] = UIM_ON, p.v[IT_SCENE] = SCENE_REAL, p.v[IT_GUARD] = GUARD_ON;
-    p.v[IT_FLOW] = 0, p.v[IT_ANTILAG] = 0;
+    p.v[IT_FLOW] = 0, p.v[IT_ANTILAG] = 0, p.v[IT_TIMING] = 0;
 }
 static int mp_val(const mp_preset &p, int id)
 {
@@ -967,6 +968,7 @@ static void menu_read_switches(void)
     g_ival[IT_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_ival[IT_ANTILAG] = flag_on("antilag") ? 1 : 0;
     g_ival[IT_ULKEEP] = flag_on("upscale-keep") ? 1 : 0;
+    g_ival[IT_TIMING] = flag_on("late") ? 1 : 0;
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
@@ -1038,6 +1040,7 @@ static void menu_write_switches(void)
     flag_set("lsfg-hdr", g_ival[IT_LSFGHDR] == 1);
     flag_set("antilag", g_ival[IT_ANTILAG] == 1); /* live: antilag_poll reads /data/ps5-fg-antilag */
     flag_set("upscale-keep", g_ival[IT_ULKEEP] == 1); /* read at the next launch (ul_start_native) */
+    flag_set("late", g_ival[IT_TIMING] == 1);     /* live: early_poll reads /data/ps5-fg-late */
     flag_set("stats", (g_ival[IT_OVERLAY] & OVL_STATS) != 0); /* at once (the menu thread follows the value) */
     /* the game patches: the one payload applies them at the next launch (native/one/patches.inc). GPU memory and the
      * close game fix are no menu rows any more: GPU memory goes on by itself where it is needed, the close fix is on
@@ -2030,12 +2033,11 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
-         "guard %d flow %d lsfghdr %d antilag %d | overlay %d noblur %d skipintro %d weather %d wstory %d fov %d resolution %d | "
-         "upscaler %d "
-         "output %d render %d | your XML patches on %d of %d)\n",
+         "guard %d flow %d lsfghdr %d antilag %d timing %s | overlay %d noblur %d skipintro %d weather %d wstory %d fov %d "
+         "resolution %d | upscaler %d output %d render %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_UIMASK], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW],
-         g_ival[IT_LSFGHDR], g_ival[IT_ANTILAG], g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_WEATHER],
-         g_ival[IT_WSTORY], g_ival[IT_FOV], g_ival[IT_RES],
-         g_ival[IT_UPSCALER], g_out_pick, g_render_size, mx_count_on(), g_mx_n);
+         g_ival[IT_LSFGHDR], g_ival[IT_ANTILAG], g_ival[IT_TIMING] ? "late" : "early", g_ival[IT_OVERLAY], g_ival[IT_BLUR],
+         g_ival[IT_SKIPINTRO], g_ival[IT_WEATHER], g_ival[IT_WSTORY], g_ival[IT_FOV], g_ival[IT_RES], g_ival[IT_UPSCALER],
+         g_out_pick, g_render_size, mx_count_on(), g_mx_n);
 }

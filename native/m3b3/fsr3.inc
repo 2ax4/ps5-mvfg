@@ -916,17 +916,23 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         g_fsr3_last_seq = seq;
         g_fsr3_blocks++;
 
-        const uint64_t calls = g_mv_calls;
-        const uint64_t new_calls = calls - g_fg_calls_seen;
-        g_fg_calls_seen = calls;
-        g_fg_call_hist[new_calls < 3 ? new_calls : 3]++;
-        g_fg_zero_run = new_calls ? 0u : g_fg_zero_run + 1u;
-        const bool stale = g_fg_stale_on && g_fg_zero_run >= FG_STALE_RUN;
-        g_fg_stale_blocks += stale;
-        const uint64_t cuts = g_mv_cuts;
-        const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
-        g_fg_cuts_seen = cuts;
-        g_fg_cut_blocks += cut;
+        /* a menu (no new motion lately) or a camera cut. The early timing's hook answers it for its frame instead and
+         * does not run such a block at all (early.inc): here it is neither */
+        bool stale = false, cut = false;
+        if (!g_gen_early)
+        {
+            const uint64_t calls = g_mv_calls;
+            const uint64_t new_calls = calls - g_fg_calls_seen;
+            g_fg_calls_seen = calls;
+            g_fg_call_hist[new_calls < 3 ? new_calls : 3]++;
+            g_fg_zero_run = new_calls ? 0u : g_fg_zero_run + 1u;
+            stale = g_fg_stale_on && g_fg_zero_run >= FG_STALE_RUN;
+            g_fg_stale_blocks += stale;
+            const uint64_t cuts = g_mv_cuts;
+            cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
+            g_fg_cuts_seen = cuts;
+            g_fg_cut_blocks += cut;
+        }
 
         const bool active = !first && !stale && !cut;
         const bool run_of = !g_fsr3_noof;
@@ -954,8 +960,14 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         if (g_fsr3_fillfix)
             pc.flags |= 262144u; /* bit 18: fi_resolve's fill_fix() */
 
-        const uint32_t next_slot = (uint32_t)((seq + 1ull) % 3ull);
+        /* the slot MV_PREP fills: the live motion is frame seq+1's (late timing: the block runs after the game's next
+         * frame) or frame seq's own (early timing), and the rest of the block reads dm[curr_slot] either way */
         const uint32_t curr_slot = (uint32_t)(seq % 3ull);
+        const uint32_t next_slot = g_gen_early ? curr_slot : (uint32_t)((seq + 1ull) % 3ull);
+        /* early timing: the game's UI layer holds frame seq's own UI, complete (the block starts after the frame's
+         * label): its mask now, in every block, ahead of the check and the resolves that read it */
+        if (uim && g_gen_early)
+            mvfg_uimask_pass(cmd, seq - 1u); /* writes slot seq (mvfg.comp pass 11 takes pc.seq + 1) */
         const uint32_t mv_gx = (FSR3_MW + 7u) / 8u, mv_gy = (FSR3_MH + 7u) / 8u;
 
         /* frame seq+1's motion + depth (owner's Pro, PSSR on, 2026-12-04: FSR3 ghosted around the character and did not
@@ -1223,8 +1235,9 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fsr3_dispatch_ex(cmd, rp, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
         }
-        if (uim)
-            mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now */
+        if (uim && !g_gen_early)
+            mvfg_uimask_pass(cmd, seq); /* last: the game's UI for frame seq+1 is complete by now (early timing: frame
+                                         * seq's was taken at the block's start) */
         g_fsr3_gen_blocks++;
         return true;
     }

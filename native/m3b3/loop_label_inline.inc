@@ -141,6 +141,11 @@ static VkCommandBuffer g_cmds[CMD_RING] = {};
 static bool g_cmd_ring_ok = false;
 static volatile bool g_cmd_ring_on = true;
 static uint64_t g_cmd_ring_switches = 0;
+/* the timing (early.inc): frame k's block right after frame k (early), or after frame k+1 (late). g_early is set from
+ * early_possible() each time frame generation is armed; /data/ps5-fg-late, or a generator the early timing does not
+ * know, picks the late one */
+static volatile bool g_early = false;
+static volatile bool g_early_want = true;
 
 /* ---- the /data switches, cached (2026-11-30, base PS5 4.51: a stat on /data now and then takes 100-200 ms, and the
  * worker did ~20 of them every 0.5 s plus the counters file every 120 frames - each stall held up every frame behind
@@ -891,6 +896,8 @@ static const char *fg_off_reason(void)
  * limiter to (gens + 1) vblanks, never shorter than the game's frame (so OFF keeps the game's own pace, not the
  * refresh); going from none back to some restarts LSFG's history (Reset), so it
  * never interpolates across the frames it skipped. */
+static void copyin_poll(void); /* copyin.inc, included with the presentation */
+static void early_poll(void);  /* early.inc, included with the worker */
 static void poll_live_switches(void)
 {
     struct stat st;
@@ -1067,6 +1074,8 @@ static void poll_live_switches(void)
     mvfg_poll();
     post_rcas_poll();
 #endif
+    copyin_poll();
+    early_poll(); /* after the generators' polls: the timing follows the generator picked */
     padhook_poll();
     antilag_poll();
 }
@@ -1094,8 +1103,12 @@ static uint64_t g_present_last_ns = 0, g_present_jobs = 0, g_torn_skips = 0;
 static uint64_t g_ring_waits = 0, g_ring_wait_ns = 0, g_queue_max = 0, g_direct_frames = 0;
 static bool g_present_thread_ok = false;
 static void inline_counters_append(void); /* the inline pipeline's line (defined below) */
+static void copyin_counters_append(void);  /* copyin.inc */
+static void early_counters_append(void);   /* early.inc */
 static void label_counters_append(void)
 {
+    copyin_counters_append();
+    early_counters_append();
     inline_counters_append();
     antilag_counters_append();
     {
@@ -1327,6 +1340,8 @@ enum
     SLOT_CALLED = 2,
     SLOT_MISSED = 3
 };
+#define EARLY_LW_MAX 64u
+#define EARLY_CP_MAX 512u
 struct chain_slot
 {
     volatile int state;
@@ -1334,6 +1349,14 @@ struct chain_slot
     uint32_t words;
     uint32_t gens; /* generated frames the chain writes (0: LSFG still building its history) */
     uint32_t buf[INLINE_MAX_WORDS];
+    /* the early timing's pieces before the chain, and what the hook checks (early.inc) */
+    uint32_t lw_words, lw[EARLY_LW_MAX];       /* the wait for the frame's own label */
+    uint32_t cp_words[2], cp[2][EARLY_CP_MAX]; /* the copy-in, one per game display buffer */
+    uintptr_t cp_src[2];                       /* the game buffer each copy-in reads */
+    uint32_t mv[2][8];                         /* the game's motion and depth descriptors the chain was recorded with */
+    void *frame;                               /* the ring image the block fills */
+    uint32_t target;                           /* its output set */
+    int post_slot;                             /* post_rcas.inc's picture it sharpened into (-1: none) */
 };
 static chain_slot g_slots[3];
 static volatile bool g_inline_on = true;
@@ -1605,6 +1628,8 @@ static void cap_write_set(void)
 }
 
 /* the jobs the worker queues for the present thread: a frame, its ring image, and its chain slot */
+#include "copyin.inc" /* the game's frame into the ring image on the GPU, first in each block */
+
 struct frame_job
 {
     label_slot f;
@@ -1613,6 +1638,7 @@ struct frame_job
     const void *frame;  /* LSFG's ring image with this frame (the real one) */
     bool chained;       /* a block was built for it (its slot holds the decision) */
     int post_slot;      /* the block sharpened the real frame into this picture of post_rcas.inc's (-1: it did not) */
+    bool gpu_copy;      /* its block copies the frame into the ring image (copyin.inc), not the worker */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -1642,7 +1668,9 @@ static void present_frame_job(const frame_job &j)
              * nobody will take it now, so it is missed at once. Waiting the 1.5 periods below for it made the present
              * thread late, the worker waited for the present thread, the next block was late too - one late block
              * turned into a second of dropped frames and a pause (the trace on 11.60). */
-            if ((int64_t)(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) - j.seq) > 0)
+            /* the early timing (early.inc): the block's own frame's hook takes it, not the next one's */
+            const int64_t passed = (int64_t)(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) - j.seq);
+            if (g_early ? passed >= 0 : passed > 0)
             {
                 int ready = SLOT_READY;
                 if (__atomic_compare_exchange_n(&s.state, &ready, SLOT_MISSED, false, __ATOMIC_ACQ_REL,
@@ -1670,7 +1698,8 @@ static void present_frame_job(const frame_job &j)
         }
         if (s.seq == j.seq && __atomic_load_n(&s.state, __ATOMIC_ACQUIRE) == SLOT_CALLED)
         {
-            /* the chain runs after the game's next frame: wait for its marker (up to 300 ms) */
+            /* the chain runs after the game's next frame (early timing: after its own): wait for its marker (up to
+             * 300 ms) */
             const uint64_t m0 = tsc();
             bool reached = false;
             while (!(reached = marker_reached(j.seq)))
@@ -1690,10 +1719,30 @@ static void present_frame_job(const frame_job &j)
                 g_marker_timeouts++;
         }
     }
-    /* this frame's chain is over (it ran, or it was missed): the worker may copy into the ring image it read */
-    __atomic_store_n(&g_present_started, j.seq, __ATOMIC_RELEASE);
+    /* a GPU copy-in whose block never ran: the ring image still holds an old frame, and the next block reads this one
+     * as its previous frame. Copy it in on the CPU before that block may run. */
+    if (j.gpu_copy && !chain_ran)
+    {
+        if (j.f.label)
+            (void)wait_label(j.f.label);
+        const void *src = (const void *)(uintptr_t)game_buf(j.f.buf);
+        if (src && j.frame)
+            frame_copy((void *)j.frame, src, (size_t)g_buf_bytes, true);
+        g_ci_fallbacks++;
+    }
+    /* the ring image was written by the GPU: its CPU-cached lines are dropped before it is read */
+    const bool frame_gpu = j.gpu_copy && chain_ran;
+    /* this frame's chain is over (it ran, or it was missed): the worker may copy into the ring image it read; with
+     * the GPU copy-in, the next block's copy flag may go up (sequentially consistent with copyin_release) */
+    __atomic_store_n(&g_present_started, j.seq, __ATOMIC_SEQ_CST);
+    copyin_after_started(j.seq);
 #if G6_MVVIEW
     /* the calibration copies this frame's ring image BEFORE it is presented: once it is, the worker may refill it */
+    if (frame_gpu && j.frame && cal_armed())
+    {
+        ps5vk_flush_cpu_cache_nofence(j.frame, (size_t)g_buf_bytes);
+        _mm_mfence();
+    }
 #if G6_MVFG
     cal_after_present(j.seq, chain_ran, j.frame, g_fg_hdr); /* 10-bit frames: fetch_calib.py unpacks 2:10:10:10 */
 #else
@@ -1708,16 +1757,17 @@ static void present_frame_job(const frame_job &j)
     if (chain_ran && g_fg_tags_cpu)
     {
         ps5vk_flush_cpu_cache((const void *)&g_fg_tags_cpu[FG_TAG_MVC], 12);
-        const uint32_t bad = g_fg_tags_cpu[FG_TAG_MVC + (uint32_t)((j.seq + 1ull) % 3ull)];
+        const uint32_t bad = g_fg_tags_cpu[FG_TAG_MVC + (uint32_t)((j.seq + (g_early ? 0ull : 1ull)) % 3ull)];
         if (bad > g_fg_mv_corrupt_max)
             g_fg_mv_corrupt_max = bad;
         if (bad >= 64u)
             g_fg_mv_corrupt_blocks++;
     }
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
-    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame, use_post});
+    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame,
+                            use_post || frame_gpu});
 #else
-    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false});
+    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu});
 #endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
@@ -1752,6 +1802,7 @@ static void drain_presents(void)
 }
 
 alignas(0x4000) static uint8_t g_present_stack[512u * 1024u];
+static void early_init(void); /* early.inc, included with the worker */
 static void start_present_thread(void)
 {
     start_hk_thread();
@@ -1776,10 +1827,12 @@ static void start_present_thread(void)
         g_cmd_ring_ok = r == VK_SUCCESS;
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
              g_cmd_ring_ok ? "each block keeps its own tables" : "single command buffer");
+        copyin_init(g_vkdevice);
     }
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
+    early_init(); /* after the copy-in's pipeline and the label's page */
 #if G6_MVFG
     {
         /* the early snapshot (mvfg.inc): its own command buffers (a block's tables must outlive it) and marker */
@@ -1834,6 +1887,8 @@ static void gpu_flip_frame(const label_slot &f, uint64_t seq)
 
 static void queue_frame_job(const frame_job &j)
 {
+    if (j.frame)
+        ring_user_set(j.frame, j.seq); /* copyin.inc: the GPU copy-in leaves this image alone while it is in use */
     if (!g_present_thread_ok)
     {
         present_frame_job(j);
@@ -1864,6 +1919,9 @@ static void request_counters(void)
 #endif
         write_counters("running");
 }
+static void worker_frame_tail(uint32_t gens, bool built, uint64_t ring_wait_us, uint64_t copyin_us);
+#include "early.inc" /* frame k's block right after frame k */
+
 static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 {
     g_flips++;
@@ -1884,6 +1942,23 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         return;
     }
     const uint32_t gens = g_gens;
+    if (first && !g_stopped)
+    {
+        /* armed: this arming's timing (early.inc); no block built before it may run */
+        g_early = early_possible();
+        g_early_arms += g_early ? 1u : 0u;
+        for (chain_slot &o : g_slots)
+        {
+            int ready = SLOT_READY;
+            (void)__atomic_compare_exchange_n(&o.state, &ready, SLOT_MISSED, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        }
+        flog(EARLY_LOG, "armed: %s timing\n", g_early ? "early" : "late");
+    }
+    if (g_early)
+    {
+        early_frame(f, seq, first, gens);
+        return;
+    }
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     /* run 230716: the first frame after arming goes out real-only, straight; LSFG starts its history over */
     if (first || gens == 0 || !g_inline_on || !sceAgcCbNop || !src || !g_backend->FrameMapped() || !g_copy_flag)
@@ -1917,12 +1992,15 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #endif
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
+    bool gpu_copy = false;
     int post_slot = -1;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     /* item 50: this block's own command buffer, so its tables outlive the next recordings until it has run */
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[seq % CMD_RING] : g_cmd;
     if (vkResetCommandBuffer(cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS)
     {
+        /* the frame into the ring image on the GPU, before anything in the block reads it (copyin.inc) */
+        gpu_copy = g_ci_on && copyin_ring_free(frame, seq) && copyin_record(cmd, src, frame);
 #if G6_MVFG
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
@@ -1994,6 +2072,21 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #if G6_MVFG
     es_build(seq + 2); /* after this frame's chain: recorded in the order they run (chain seq, then frame seq+2's snapshot) */
 #endif
+    copyin_set_mode(seq, gpu_copy ? CI_GPU : CI_CPU);
+    if (gpu_copy)
+    {
+        /* the block copies the frame itself. Its copy flag goes up once frame seq-1's chain is over (copyin.inc): by
+         * then present seq-2 is done with the output set this block writes, and present seq-3 with this ring image */
+        if (f.label)
+            (void)wait_label(f.label);
+#if G6_MVFG
+        lsfg_hdr_check(g_flips, seq, target, src); /* the game's buffer: the ring image is filled later, on the GPU */
+#endif
+        queue_frame_job(frame_job{f, seq, target, frame, built, post_slot, true});
+        copyin_release(seq);
+        worker_frame_tail(gens, built, 0, 0);
+        return;
+    }
 
     /* 2. the game rendered it: into the ring - this frame's ring image was frame seq-3's, so chain seq-2 (which
      *    samples it) must be over and present seq-3 (which shows it) done (normally long since) */
@@ -2043,15 +2136,20 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
-    queue_frame_job(frame_job{f, seq, target, frame, built, post_slot});
+    queue_frame_job(frame_job{f, seq, target, frame, built, post_slot, false});
+    worker_frame_tail(gens, built, waited ? TSC_NS(w0, w1) / 1000 : 0, TSC_NS(t0, t1) / 1000);
+}
 
+/* the timing line, the counters and the burst count, after each frame (both copy-ins, both timings) */
+static void worker_frame_tail(uint32_t gens, bool built, uint64_t ring_wait_us, uint64_t copyin_us)
+{
     if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
         flog("/data/ps5-framegen-logs/ps5-timing.txt",
              "frame %llu gens %u built %d: ring-wait %llu us, copyin %llu us | inline calls %llu misses %llu bad %llu "
              "build fails %llu avg words %llu | marker wait %llu ms timeouts %llu | queue max %llu shown %llu real-only "
              "%llu\n",
-             (unsigned long long)g_flips, gens, built ? 1 : 0, (unsigned long long)(waited ? TSC_NS(w0, w1) / 1000 : 0),
-             (unsigned long long)(TSC_NS(t0, t1) / 1000), (unsigned long long)g_inline_calls,
+             (unsigned long long)g_flips, gens, built ? 1 : 0, (unsigned long long)ring_wait_us,
+             (unsigned long long)copyin_us, (unsigned long long)g_inline_calls,
              (unsigned long long)g_inline_misses, (unsigned long long)g_inline_bad, (unsigned long long)g_build_fails,
              (unsigned long long)(g_inline_calls ? g_inline_words / g_inline_calls : 0),
              (unsigned long long)(g_marker_wait_ns / 1000000ull), (unsigned long long)g_marker_timeouts,
@@ -2140,7 +2238,10 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             const uint64_t w0 = tsc();
             int64_t p = vo_pending((int32_t)b);
 #if G6_FSR3
-            const bool drain = g_fsr3_on; /* #153's drain: with FSR3 only (owner: Arctco's FSR3 work leaves MOTION alone) */
+            /* #153's drain: with FSR3 only (owner: Arctco's FSR3 work leaves MOTION alone), and in the late timing only.
+             * In the early timing (early.inc) a job is queued right after its own frame, so two flips still queued at
+             * the next hook are normal there, and holding the game for them cost it frames (drain runs 130 -> 322) */
+            const bool drain = g_fsr3_on && !g_early;
 #else
             const bool drain = false;
 #endif
@@ -2240,11 +2341,13 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                                          : nullptr;
             if (done)
             {
-                /* frame n-1's chain, inline in the game's DCB after frame n's label (item 42); none before a
-                 * frame the GPU flips (frame n-1 had none: it is already shown) */
+                /* frame n-1's chain, inline in the game's DCB after frame n's label (item 42); early timing: frame n's
+                 * own block (early.inc). None before a frame the GPU flips (no generated frames: nothing of ours) */
                 uint64_t ret = (uint64_t)(uintptr_t)done;
                 if (gpu_flip)
                     ret = ((fn6)g_orig_setflip)(a, b, c, d, e, f); /* the game's flip, as it asked, after the label */
+                else if (g_early)
+                    early_into((void *)a, done, n, c);
                 else
                     inline_chain_into((void *)a, done, g_flip_seq);
                 if (gpu_flip != g_off_prev_gpu)
