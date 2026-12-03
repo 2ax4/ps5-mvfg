@@ -237,6 +237,14 @@ static uint32_t g_dcbp_link_n = 0;
  * tables; 256 bytes at each pointer into the game's transient memory are copied (kind 8), so the decoder can read the
  * T# descriptors of the composite and UI draws: which textures they sample. Budgeted, deduplicated, readable-checked. */
 #define DCBP_UD_BUDGET (4u << 20)
+/* probe 9 (2026-12-03, the GAME TAA L3+R3 garbage): a manual dump (the switch) copies the tables of EVERY link, and
+ * the compute shaders' too (COMPUTE_USER_DATA_0..15 = SH 0x240..0x24f), so native/tools/dcb_sizes.py can compare
+ * each image's size and tiling as written (colour / depth targets) with how later passes read it (T#). The automatic
+ * UI-layer search keeps the first 16 / last 48 links, pixel shaders only. */
+#define DCBP_UD_BUDGET_ALL (12u << 20)
+#define DCBP_CS_UD0 0x240u
+#define DCBP_CS_UD_N 16u
+static bool g_dcbp_ud_all = false; /* set for the walk: every link, compute user data too */
 #define DCBP_UD_BYTES 256u
 static uint64_t g_dcbp_ud_bytes = 0;
 static uint32_t g_dcbp_ud = 0, g_dcbp_ud_skipped = 0;
@@ -244,7 +252,8 @@ static void dcbp_ud_ptr(uint64_t p)
 {
     if (p < 0x1000000000ull || p >= 0x1100000000ull || (p & 3u))
         return;
-    if (g_dcbp_ud_bytes + DCBP_UD_BYTES > DCBP_UD_BUDGET || dcbp_seen(p ^ 0x4000000000000000ull))
+    if (g_dcbp_ud_bytes + DCBP_UD_BYTES > (g_dcbp_ud_all ? DCBP_UD_BUDGET_ALL : DCBP_UD_BUDGET) ||
+        dcbp_seen(p ^ 0x4000000000000000ull))
     {
         g_dcbp_ud_skipped++;
         return;
@@ -264,6 +273,12 @@ static void dcbp_ud_regs(const uint32_t *val, const uint8_t *have)
         if (have[r] && have[r + 1])
             dcbp_ud_ptr((uint64_t)(val[r + 1] & 0xffffu) << 32 | val[r]);
 }
+static void dcbp_ud_regs_cs(const uint32_t *val, const uint8_t *have)
+{
+    for (uint32_t r = 0; r + 1 < DCBP_CS_UD_N; r++)
+        if (have[r] && have[r + 1])
+            dcbp_ud_ptr((uint64_t)(val[r + 1] & 0xffffu) << 32 | val[r]);
+}
 static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
 {
     uint64_t i = 0;
@@ -279,7 +294,9 @@ static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
             const uint32_t op = (h >> 8) & 0xffu;
             uint32_t val[0x2c] = {};
             uint8_t have[0x2c] = {};
-            bool any = false;
+            uint32_t cval[DCBP_CS_UD_N] = {};
+            uint8_t chave[DCBP_CS_UD_N] = {};
+            bool any = false, cany = false;
             if (op == 0x76 && size >= 3)
             {
                 const uint32_t reg = w[i + 1] & 0xffffu;
@@ -289,6 +306,12 @@ static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
                         val[reg + k] = w[i + 2 + k];
                         have[reg + k] = 1;
                         any = true;
+                    }
+                    else if (g_dcbp_ud_all && reg + k >= DCBP_CS_UD0 && reg + k < DCBP_CS_UD0 + DCBP_CS_UD_N)
+                    {
+                        cval[reg + k - DCBP_CS_UD0] = w[i + 2 + k];
+                        chave[reg + k - DCBP_CS_UD0] = 1;
+                        cany = true;
                     }
             }
             else if (op == 0x63 && size >= 5)
@@ -310,10 +333,18 @@ static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
                             have[reg] = 1;
                             any = true;
                         }
+                        else if (g_dcbp_ud_all && reg >= DCBP_CS_UD0 && reg < DCBP_CS_UD0 + DCBP_CS_UD_N)
+                        {
+                            cval[reg - DCBP_CS_UD0] = *(const volatile uint32_t *)(uintptr_t)(a + r + 4);
+                            chave[reg - DCBP_CS_UD0] = 1;
+                            cany = true;
+                        }
                     }
             }
             if (any)
                 dcbp_ud_regs(val, have);
+            if (cany)
+                dcbp_ud_regs_cs(cval, chave);
         }
         i += size;
     }
@@ -942,16 +973,19 @@ static void dcbp_at_flip(uint64_t cb, uint64_t handle, uint64_t index)
             /* the kick's own words again, live: its tail chain may have been relinked since it was submitted */
             g_dcbp_link_n = 0;
             dcbp_walk_chain(g_dcbp_kicks[k][0], g_dcbp_kicks[k][1], k);
-            /* probe 8: the descriptor tables of the frame's first 16 and last 48 links (the composite and the UI) */
+            /* probe 8: the descriptor tables of the frame's first 16 and last 48 links (the composite and the UI);
+             * probe 9: a manual dump takes every link's, compute shaders' too */
             const uint32_t ud0 = g_dcbp_ud;
+            g_dcbp_ud_all = !g_dcbp_auto;
             for (uint32_t l = 0; l < g_dcbp_link_n; l++)
-                if (l < 16 || l + 48 >= g_dcbp_link_n)
+                if (g_dcbp_ud_all || l < 16 || l + 48 >= g_dcbp_link_n)
                 {
                     const dcbp_rec *const r = (const dcbp_rec *)(g_dcbp_buf + g_dcbp_link_off[l]);
                     dcbp_scan_userdata((const uint32_t *)(r + 1), r->bytes / 4u);
                 }
-            dcbp_txt("kick %u: %u descriptor-table copies (pixel shader user data) from its first 16 / last 48 links\n", k,
-                     g_dcbp_ud - ud0);
+            dcbp_txt("kick %u: %u descriptor-table copies (%s) from %s\n", k, g_dcbp_ud - ud0,
+                     g_dcbp_ud_all ? "pixel and compute shader user data" : "pixel shader user data",
+                     g_dcbp_ud_all ? "all its links" : "its first 16 / last 48 links");
         }
         dcbp_txt("chain walk: %u links in %llu us; descriptor tables %u copied (%llu KiB), %u skipped\n", g_dcbp_links,
                  (unsigned long long)(TSC_NS(w0, tsc()) / 1000ull), g_dcbp_ud,
