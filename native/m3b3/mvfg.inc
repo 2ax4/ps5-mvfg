@@ -1740,10 +1740,86 @@ static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
     }
     return rc;
 }
+/* 2026-12-03: THE EARLY SNAPSHOT WITH THE GAME'S OWN UPSCALER (/data/ps5-fg-earlysnap-taa, read once at start).
+ * With the base-PS5 configuration on a Pro and TAA in place of PSSR ("PS5 preset with TAA": the PSSR path flashes
+ * where bright sky shows through foliage, TAA does not) the motion image is reused after the upscaler, as it was
+ * with PSSR: by the flip the generators read junk (PS5 Pro 11.60, fast pans: 11x the real frames' stray pixels in
+ * the generated ones at 1440p, 15-32x at 1080p, 34x at 720p; about 1x with PSSR and its early snapshot). There is
+ * no library call to ride on here, so the block goes into the render thread's command buffer directly, right
+ * after the game's own apply has recorded the upscaler (mv_apply_hook): the thread's context is [fs:0 - 0x28], its
+ * command buffer at +0x12610 (bottom, top, up, down, the out-of-space callback and its argument, words held back at
+ * +0x30) - the same struct and the same steps as the game's PSSR wrapper (eboot+0x43875a0): room for the words, or
+ * the callback, then the words at `up` and `up` moved on; and the context's "state changed outside" byte (+0x12124),
+ * which the game sets itself around PSSR's commands. No room, or anything not readable: no snapshot that frame. */
+static bool g_es_fb = false;
+static void es_fallback_after(void)
+{
+    if (!g_es_fb || !g_es_on)
+        return;
+    const uint64_t fr = g_es_next_frame;
+    es_slot &s = g_es_slots[fr % ES_RING];
+    int ready = ES_READY;
+    if (fr == 0 || s.frame != fr ||
+        !__atomic_compare_exchange_n(&s.state, &ready, ES_TAKEN, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    {
+        g_es_misses++;
+        return;
+    }
+    const uint64_t fs = dcbp_fs();
+    if (!dcbp_readable(fs - 0x28, 8))
+    {
+        g_es_misses++;
+        return;
+    }
+    const uint64_t ctx = *(const volatile uint64_t *)(uintptr_t)(fs - 0x28);
+    const uint64_t cb = ctx + 0x12610ull;
+    if (!dcbp_readable(cb, 0x38) || !dcbp_readable(ctx + 0x12124ull, 1))
+    {
+        g_es_misses++;
+        return;
+    }
+    volatile uint64_t *const up = (volatile uint64_t *)(uintptr_t)(cb + 0x10);
+    const volatile uint64_t *const down = (const volatile uint64_t *)(uintptr_t)(cb + 0x18);
+    const uint32_t held = *(const volatile uint32_t *)(uintptr_t)(cb + 0x30);
+    const uint64_t need = s.words;
+    uint64_t room = (*down > *up && ((*down - *up) >> 2) > held) ? ((*down - *up) >> 2) - held : 0;
+    if (room < need)
+    {
+        const uint64_t fn = *(const volatile uint64_t *)(uintptr_t)(cb + 0x20);
+        if (mv_plausible(fn) && (uint64_t)held + need <= 0xffffffffull)
+        {
+            typedef uint64_t (*grow_fn)(uint64_t, uint64_t, uint64_t);
+            ((grow_fn)fn)(cb, (uint64_t)held + need, *(const volatile uint64_t *)(uintptr_t)(cb + 0x28));
+            room = (*down > *up && ((*down - *up) >> 2) > held) ? ((*down - *up) >> 2) - held : 0;
+        }
+    }
+    if (room < need || !dcbp_readable(*up, need * 4u))
+    {
+        g_es_misses++;
+        return;
+    }
+    memcpy((void *)(uintptr_t)*up, s.buf, (size_t)need * sizeof(uint32_t));
+    *up = *up + need * 4u;
+    *(volatile uint8_t *)(uintptr_t)(ctx + 0x12124ull) = 1;
+    g_es_hits++;
+    g_es_last_hit = s.frame;
+}
 /* the worker thread, once: both GOT slots must already point into a system library (PSSR has run) */
 static void es_install(void)
 {
     const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
+    {
+        const uint64_t act = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
+        const bool fb = mv_plausible(act) && *(volatile uint64_t *)(uintptr_t)act == MV_VT_FALLBACK;
+        if (fb && sw_on("/data/ps5-fg-earlysnap-taa"))
+        {
+            g_es_fb = true;
+            g_es_hooked = true;
+            flog(L, "early snapshot: with the game's own upscaler (/data/ps5-fg-earlysnap-taa): the block goes into the render "
+                    "thread's command buffer after the upscaler's apply\n");
+            return;
+        }
+    }
     const uint64_t a = *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE, b = *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE;
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
     const bool pssr = mv_plausible(active) && *(volatile uint64_t *)(uintptr_t)active == MV_VT_PSSR;
