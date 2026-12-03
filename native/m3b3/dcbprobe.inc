@@ -299,6 +299,7 @@ static void dcbp_pgm(uint32_t lo, uint32_t cs)
     g_dcbp_pgms_skipped++;
 }
 #define DCBP_UD_BYTES 256u
+#define DCBP_UD_BYTES_DEEP 2048u
 static uint64_t g_dcbp_ud_bytes = 0;
 static uint32_t g_dcbp_ud = 0, g_dcbp_ud_skipped = 0;
 static void dcbp_ud_ptr_d(uint64_t p, int depth);
@@ -310,7 +311,8 @@ static void dcbp_vbuf(uint64_t a, uint64_t bytes, uint32_t stride)
         g_dcbp_heap_skipped++;
         return;
     }
-    if (g_dcbp_vbuf_bytes + bytes > DCBP_VBUF_BUDGET || dcbp_seen(a ^ 0x2000000000000000ull))
+    /* noheap: 1 MiB of buffers, so the 2 KiB tables of the frame's last passes still fit the dump */
+    if (g_dcbp_vbuf_bytes + bytes > (g_dcbp_noheap ? (1u << 20) : DCBP_VBUF_BUDGET) || dcbp_seen(a ^ 0x2000000000000000ull))
     {
         g_dcbp_vbufs_skipped++;
         return;
@@ -347,21 +349,26 @@ static void dcbp_ud_ptr_d(uint64_t p, int depth)
 {
     if (p < 0x1000000000ull || p >= 0x1100000000ull || (p & 3u))
         return;
-    if (g_dcbp_ud_bytes + DCBP_UD_BYTES > (g_dcbp_ud_all ? DCBP_UD_BUDGET_ALL : DCBP_UD_BUDGET) ||
+    /* probe 11: the effect's tonemap reads T#s up to +0x4a0 of its table - a deep dump copies the user data's own
+     * tables (depth 0) DCBP_UD_BYTES_DEEP long, or 256 bytes when that much is not mapped */
+    uint32_t n = (g_dcbp_deep && depth == 0) ? DCBP_UD_BYTES_DEEP : DCBP_UD_BYTES;
+    if (g_dcbp_ud_bytes + n > (g_dcbp_ud_all ? DCBP_UD_BUDGET_ALL : DCBP_UD_BUDGET) ||
         dcbp_seen(p ^ 0x4000000000000000ull))
     {
         g_dcbp_ud_skipped++;
         return;
     }
+    if (n != DCBP_UD_BYTES && !dcbp_readable(p, n))
+        n = DCBP_UD_BYTES;
     const size_t at = g_dcbp_len;
-    if (dcbp_readable(p, DCBP_UD_BYTES) && dcbp_append(8, (uint32_t)depth, p, (const void *)(uintptr_t)p, DCBP_UD_BYTES))
+    if (dcbp_readable(p, n) && dcbp_append(8, (uint32_t)depth, p, (const void *)(uintptr_t)p, n))
     {
         g_dcbp_ud++;
-        g_dcbp_ud_bytes += DCBP_UD_BYTES;
+        g_dcbp_ud_bytes += n;
         if (depth)
             g_dcbp_nested++;
         if (g_dcbp_deep)
-            dcbp_deep_scan((const uint32_t *)(g_dcbp_buf + at + sizeof(dcbp_rec)), DCBP_UD_BYTES / 4u, depth);
+            dcbp_deep_scan((const uint32_t *)(g_dcbp_buf + at + sizeof(dcbp_rec)), n / 4u, depth);
     }
     else
         g_dcbp_ud_skipped++;
