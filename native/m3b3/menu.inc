@@ -963,13 +963,16 @@ typedef int32_t (*pad_read_fn)(int32_t, void *);
 static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
 static void menu_input(uint32_t b, uint64_t now)
 {
-    /* a press: down now and not down at any read in the last 50 ms (an empty read in between is not a release) */
+    /* a press: down now and not down at any read in the last 150 ms (an empty read in between is not a release).
+     * The game reads the pad once a game frame, and in the city it delivers its frames ~50 ms apart every other
+     * frame (2026-12-02, base PS5, 2,932 gaps of 46..58 ms in one session): with a 50 ms window a button held
+     * across one such gap counted as a second press and the menu moved two rows. */
     uint32_t pressed = 0, recent = 0;
     for (int i = 0; i < 31; i++)
     {
         const uint32_t bit = 1u << i;
         const uint64_t seen = g_mbtn_seen[i];
-        const bool was = seen && seen <= now && TSC_NS(seen, now) < 50000000ull;
+        const bool was = seen && seen <= now && TSC_NS(seen, now) < 150000000ull;
         if (b & bit)
         {
             if (!was)
