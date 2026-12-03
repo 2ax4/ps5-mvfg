@@ -75,6 +75,8 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
     s.out_now = out_now >= 0 ? out_now : v[IT_OUTPUT];
     s.render_top = render_top;
+    s.pro = getenv("MD_PRO") != nullptr;         /* MD_PRO=1: a PS5 Pro (the Upscaling page's first row) */
+    s.pro_taa = getenv("MD_PRO_TAA") != nullptr; /* MD_PRO_TAA=1: launched in the Pro's TAA mode */
     s.render_off = v[IT_UPSCALER] != UPS_TAA; /* the Render resolution row greyed while the Upscaler is OFF */
     s.out_off = v[IT_UPSCALER] != UPS_TAA; /* the Output row greyed while the Upscaler is OFF */
     s.ups_stuck = false;

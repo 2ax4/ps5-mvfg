@@ -495,6 +495,9 @@ static int menu_render_launch_top(void);
 /* the Upscaling page's picks, as picked (2026-12-03: the rows' values are only what is shown - the Render row's place
  * moves with the Output, and greyed rows show what runs). Written to the switches by the worker (menu_write_switches),
  * never read back from them while the game runs: a press is never lost to a switch read in between. */
+/* this launch runs the Pro's TAA mode (/data/ps5-fg-patch-ps5-preset-taa at the module's start: the payload switched
+ * PSSR off and applied the preset). The row's own value is the choice for the NEXT launch and may differ. */
+static bool g_taa_launched = false;
 static int g_render_size = 0;       /* the Render resolution picked: MD_RENDER_VALS' index (0 1440P, 1 1080P, 2 720P) */
 static int g_render_top_shown = -1; /* the Render row's first value (MD_RENDER_VALS) when its row was last built */
 static int g_out_pick = OUT_1440;   /* the Output picked (OUT_1440 / OUT_4K) */
@@ -651,6 +654,8 @@ static void menu_refresh(void)
     s.out_now = out_now;
     s.render_top = top;
     s.render_off = !taa;
+    s.pro = g_menu_model == 2;
+    s.pro_taa = g_taa_launched;
     s.out_off = out_off;
     s.ups_stuck = menu_upscaler_stuck();
     s.ups_greyed = menu_upscaler_greyed();
@@ -1610,7 +1615,11 @@ static void *menu_thread(void *arg)
                 t_start = tsc();
                 menu_note("FRAME GEN STARTING", "PLEASE WAIT", 45000);
             }
-            if (!said_on && g_mstat_gen > 0)
+            /* the second reading with generated frames: the first one covers part of the start (35 / 101 at 40 / 120) */
+            static uint32_t on_seq = 0;
+            if (!said_on && g_mstat_gen > 0 && !on_seq)
+                on_seq = g_mstat_seq;
+            if (!said_on && g_mstat_gen > 0 && on_seq && g_mstat_seq != on_seq)
             {
                 char l2[40];
                 snprintf(l2, sizeof(l2), "%d REAL  %d TOTAL", (int)g_mstat_real, (int)g_mstat_real + (int)g_mstat_gen);
@@ -1801,6 +1810,18 @@ static void menu_install(void)
     g_menu_model = dms < (INT64_C(8) << 30) ? 0 : dms < (INT64_C(13056) << 20) ? 1 : 2; /* as native/one/patches.inc */
 #if G6_MVVIEW
     ul_start_native(); /* upscale_live.inc: the Upscaling rows start native each launch (before they are read) */
+#endif
+    /* the Pro's TAA mode: live control of the game's TAA and the 720p render go on by themselves - the mode is made for
+     * that size (about PSSR 35%'s cost; at the launch size it does not hold 40), and it took three steps on two pages.
+     * One change from the launch size, which is the clean one. The Render resolution row changes it from there. */
+    g_taa_launched = g_menu_model == 2 && flag_on("patch-ps5-preset-taa");
+#if G6_MVVIEW
+    if (g_taa_launched)
+    {
+        sw_set(UL_FLAG_TAA, true);
+        sw_set(UL_FLAG_720, true);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: the Pro's TAA mode - GAME TAA and the 720p render switched on\n");
+    }
 #endif
     menu_read_switches();
     g_menu_facts_hdr = menu_hdr_now(), g_menu_facts_120 = menu_screen_120();
