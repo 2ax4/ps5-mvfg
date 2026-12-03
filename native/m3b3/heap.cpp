@@ -415,6 +415,8 @@ static size_t g_arena_size = 0, g_arena_used = 0, g_arena_live = 0, g_arena_live
 static void *g_arena_free[ARENA_CLASSES];
 static volatile int g_arena_scope = 0;
 static unsigned long long g_arena_allocs = 0, g_arena_full = 0;
+static unsigned long long g_arena_full_bytes = 0; /* what the requests it had no room for asked for, in all */
+static size_t g_arena_full_max = 0;               /* and the largest of them */
 
 static uint32_t arena_class(size_t size, size_t *cap)
 {
@@ -473,8 +475,12 @@ static void *arena_alloc(size_t size)
         g_arena_live += cap;
         if (g_arena_live > g_arena_live_peak)
             g_arena_live_peak = g_arena_live;
-    } else
+    } else {
         g_arena_full++;
+        g_arena_full_bytes += size;
+        if (size > g_arena_full_max)
+            g_arena_full_max = size;
+    }
     heap_unlock();
     return p;
 }
@@ -500,6 +506,14 @@ static bool arena_free(void *p)
     g_arena_live -= cap;
     heap_unlock();
     return true;
+}
+/* the bytes the requests it had no room for asked for (they went to the system heap), and the largest */
+extern "C" void lsfg_heap_arena_misses(unsigned long long *bytes, size_t *largest)
+{
+    heap_lock();
+    *bytes = g_arena_full_bytes;
+    *largest = g_arena_full_max;
+    heap_unlock();
 }
 /* module_start hands over a block nobody else uses (its thread test's stack) */
 extern "C" void lsfg_heap_arena(void *base, size_t size)

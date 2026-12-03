@@ -276,8 +276,9 @@ extern "C" void lsfg_heap_arena(void *base, size_t size);     /* heap.cpp: a blo
 extern "C" void lsfg_heap_scope(int delta);                   /* heap.cpp: +1 / -1 around building pipelines */
 extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, size_t *peak, unsigned long long *allocs,
                                       unsigned long long *full);
+extern "C" void lsfg_heap_arena_misses(unsigned long long *bytes, size_t *largest); /* heap.cpp: no-room requests */
 /* the arena's counters once LSFG's pipelines are built: MOTION's line then gives its own share */
-static unsigned long long g_arena_allocs_lsfg = 0, g_arena_full_lsfg = 0;
+static unsigned long long g_arena_allocs_lsfg = 0, g_arena_full_lsfg = 0, g_arena_full_bytes_lsfg = 0;
 extern "C" void lsfg_heap_add_chunk(void *base, size_t size); /* heap.cpp: a chunk the module hands over */
 #define HEAP_FROM_POOL (64ull << 20) /* the pool's last 64 MiB for the heap, when the kernel gives it no chunk */
 static uint64_t g_heap_from_pool = 0;
@@ -1957,12 +1958,14 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * used to come from the game's own heap, and a base PS5 11.60 tester's game closed with an out-of-memory error at
      * marker 41 (in LSFG's pipeline creation) on first launches. */
     {
-        size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
+        size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0, a_miss_max = 0;
         lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &g_arena_allocs_lsfg, &g_arena_full_lsfg);
+        lsfg_heap_arena_misses(&g_arena_full_bytes_lsfg, &a_miss_max);
         flog("/data/ps5-framegen-logs/ps5-worker.txt",
              "heap: arena for the shader compiler %zu MiB: LSFG's pipelines took %llu blocks, %zu KiB at the most, "
-             "%zu KiB still held, %zu KiB cut, %llu requests it had no room for\n",
-             a_size >> 20, g_arena_allocs_lsfg, a_peak >> 10, a_live >> 10, a_used >> 10, g_arena_full_lsfg);
+             "%zu KiB still held, %zu KiB cut, %llu requests it had no room for (%llu KiB, the largest %zu bytes)\n",
+             a_size >> 20, g_arena_allocs_lsfg, a_peak >> 10, a_live >> 10, a_used >> 10, g_arena_full_lsfg,
+             g_arena_full_bytes_lsfg >> 10, a_miss_max);
     }
     if (!created)
     {
@@ -2277,13 +2280,17 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
             unsigned long long a_allocs = 0, a_full = 0;
             lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &a_allocs, &a_full);
-            /* after LSFG's (its line above): the blocks and the refusals are MOTION's own; the peak, what is held and
-             * what is cut count both */
+            unsigned long long a_miss_bytes = 0;
+            size_t a_miss_max = 0;
+            lsfg_heap_arena_misses(&a_miss_bytes, &a_miss_max);
+            /* after LSFG's (its line above): the blocks and the requests without room are MOTION's own; the peak, what
+             * is held and what is cut count both, the largest request without room too */
             flog("/data/ps5-framegen-logs/ps5-worker.txt",
                  "heap: arena for the shader compiler %zu MiB: MOTION's pipelines took %llu blocks, %zu KiB at the most "
-                 "so far, %zu KiB still held, %zu KiB cut, %llu requests it had no room for\n",
+                 "so far, %zu KiB still held, %zu KiB cut, %llu requests it had no room for (%llu KiB, the largest so "
+                 "far %zu bytes)\n",
                  a_size >> 20, a_allocs - g_arena_allocs_lsfg, a_peak >> 10, a_live >> 10, a_used >> 10,
-                 a_full - g_arena_full_lsfg);
+                 a_full - g_arena_full_lsfg, (a_miss_bytes - g_arena_full_bytes_lsfg) >> 10, a_miss_max);
         }
 #endif
 #ifdef G6_HAS_MENU
