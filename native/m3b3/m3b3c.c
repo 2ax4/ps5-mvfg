@@ -39,6 +39,7 @@
 #include "threadblob_blob.h"
 #include "alloc_shared.h"
 #include "reg_shared.h" /* the reghook's struct: read mod_region (the pre-allocated module region) */
+int64_t sceKernelGetDirectMemorySize(void); /* libkernel: base PS5 or Pro (the flip-hook pool) */
 
 /* the embedded ps5vk module (mod-native.elf) as a raw binary object (ld -r -b binary) */
 extern const unsigned char _binary_vk_bin_start[];
@@ -550,8 +551,31 @@ dyn_done:
      * for a 1.25 GiB pool next to the game (docs/base-ps5-11.40). */
 #ifndef M3B3C_SF_POOL_BYTES
 #define M3B3C_SF_POOL_BYTES 0x50000000ULL
+#define M3B3C_SF_POOL_AUTO 1 /* no size given at build time: none on a base PS5 (below) */
 #endif
     s.pool_bytes = M3B3C_SF_POOL_BYTES;
+#ifdef M3B3C_SF_POOL_AUTO
+    /* A base PS5 has no room for the pool next to the game (docs/base-ps5-11.40: every base session ran without it),
+     * so one build serves both: told apart by direct memory as one/patches.inc does for "GPU memory -1 GiB" (12438 MiB
+     * on base consoles, 13654 MiB on a Pro; the line at 12.75 GiB, a reading below 8 GiB is not trusted and keeps the
+     * pool). SF_POOL_BYTES at build time still sets it outright. */
+    {
+        const int64_t dms = sceKernelGetDirectMemorySize();
+        /* (review) by hand when the reading is wrong: /data/ps5-fg-nopool = a base PS5's (none), /data/ps5-fg-pool =
+         * a Pro's - a reading below 8 GiB is not trusted and keeps the pool, which a base PS5 has no room for */
+        struct stat pst;
+        const int force_off = stat("/data/ps5-fg-nopool", &pst) == 0, force_on = !force_off && stat("/data/ps5-fg-pool", &pst) == 0;
+        const int trusted = dms >= (INT64_C(8) << 30);
+        const int base = force_off || (!force_on && trusted && dms < (INT64_C(13056) << 20));
+        if (base)
+            s.pool_bytes = 0;
+        out("flip-hook pool: %s (direct memory %lld MiB%s)\n",
+            base ? "none - a base PS5, the driver maps its own memory" : "1.25 GiB (not a base PS5)",
+            (long long)(dms >> 20),
+            force_off ? ", /data/ps5-fg-nopool" : force_on ? ", /data/ps5-fg-pool"
+            : !trusted ? " - not a reading to trust: on a base PS5 /data/ps5-fg-nopool turns the pool off" : "");
+    }
+#endif
     /* the module writes its own marker; open/write/close fn pointers are not used by module_start */
     s.fn_open = 0;
     s.fn_write = 0;

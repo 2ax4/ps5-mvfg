@@ -89,10 +89,10 @@ fit and the game's own large GPU block no longer does, so the game stops at star
 **Base PS5.** Its direct memory is ~12.1 GiB and the game reserves one 6236 MiB GPU block, leaving ~76 MiB: too
 little for the four extra display buffers, so the game stops at start-up. Apply **"GPU memory -1 GiB (base PS5 frame
 generation)"** from `patches/PPSA38500.xml` (it makes that block 1 GiB smaller at the ten places the size is written;
-the game's accounting stays consistent) and build the payload with `SF_POOL_BYTES=0` (no 1.25 GiB device-memory pool
-next to the game: the driver maps its own memory). The payload applies that patch by itself on a base PS5 (told apart
-by its direct memory: ~12.1 GiB against ~13.3 GiB on a PS5 Pro; the loader log says which it saw), so its switch is
-only needed with the PS Patch System. The 11.40 firmware row is in `fw_profiles.h`. The result and the
+the game's accounting stays consistent) and leave out the 1.25 GiB device-memory pool next to the game (the driver
+maps its own memory). The payload does both by itself on a base PS5 (told apart by its direct memory: ~12.1 GiB against
+~13.3 GiB on a PS5 Pro; the loader log says which it saw), so one build serves both consoles; the patch's switch is
+only needed with the PS Patch System, and `SF_POOL_BYTES` at build time still sets the pool outright. The 11.40 firmware row is in `fw_profiles.h`. The result and the
 remaining artifacts are in `docs/base-ps5-11.40/`.
 
 **HDR (2026-11-30).** 10-bit display buffers are detected from the game's own buffer: the resolve unpacks the packed
@@ -155,7 +155,8 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
   4K, at once; greyed while the Upscaler is OFF).
 - **Game patches:** Launch resolution (`QUALITY 1440P` stock / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next
-  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather, Your
+  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather,
+  Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
   XML patches.
 
 **Presets** set the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion blur, HUD,

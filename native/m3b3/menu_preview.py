@@ -19,7 +19,7 @@ RX, RY, RW, RH = 2560, 512, 1024, 1152
 
 src, prefix = sys.argv[1], sys.argv[2]
 sel = sys.argv[3] if len(sys.argv) > 3 else '1'
-vals = sys.argv[4] if len(sys.argv) > 4 else '002110000000001000000'  # the defaults: Output 1440p, Upscaler OFF (= main)
+vals = sys.argv[4] if len(sys.argv) > 4 else '0021100000000010000000'  # the defaults: Output 1440p, Upscaler OFF (= main)
 page = sys.argv[5] if len(sys.argv) > 5 else '0'
 out_now = sys.argv[6] if len(sys.argv) > 6 else '-1'
 render_top = sys.argv[7] if len(sys.argv) > 7 else '0'
