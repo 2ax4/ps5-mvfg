@@ -871,6 +871,11 @@ extern "C" uint32_t *sceAgcCbReleaseMem(void *buffer, uint8_t event, int16_t con
 static bool wait_label(uint32_t seq)
 {
     const uint64_t t0 = tsc();
+    bool looked = false; /* the label had not landed at the first look */
+#if G6_MVVIEW
+    g_fxo_frames++;
+    ul_fx_frame(); /* the L3+R3 effect just started: its descriptors re-pointed before more of its frames run */
+#endif
     for (uint32_t spin = 0;; spin++)
     {
         ps5vk_flush_cpu_cache((const void *)g_label, 4);
@@ -879,7 +884,18 @@ static bool wait_label(uint32_t seq)
             const uint64_t done_t = tsc();
             antilag_on_gpu_done(seq, done_t);
             g_label_wait_ns += TSC_NS(t0, done_t);
+#if G6_MVVIEW
+            if (looked)
+                ul_fxo_frame_landed(); /* the GPU just finished this frame: the L3+R3 effect's own memory goes in */
+#endif
             return true;
+        }
+        if (!looked)
+        {
+            looked = true;
+#if G6_MVVIEW
+            ul_fxo_frame_wait(); /* the L3+R3 effect's colour image worked out while the GPU is busy */
+#endif
         }
         if (TSC_NS(t0, tsc()) > 500000000ull) /* 0.5 s: something is wrong; flip anyway */
         {

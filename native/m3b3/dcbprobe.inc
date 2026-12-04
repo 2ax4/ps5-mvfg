@@ -237,30 +237,153 @@ static uint32_t g_dcbp_link_n = 0;
  * tables; 256 bytes at each pointer into the game's transient memory are copied (kind 8), so the decoder can read the
  * T# descriptors of the composite and UI draws: which textures they sample. Budgeted, deduplicated, readable-checked. */
 #define DCBP_UD_BUDGET (4u << 20)
+/* probe 9 (2026-12-03, the GAME TAA L3+R3 garbage): a manual dump (the switch) copies the tables of EVERY link, and
+ * the compute shaders' too (COMPUTE_USER_DATA_0..15 = SH 0x240..0x24f), so native/tools/dcb_sizes.py can compare
+ * each image's size and tiling as written (colour / depth targets) with how later passes read it (T#). The automatic
+ * UI-layer search keeps the first 16 / last 48 links, pixel shaders only. */
+#define DCBP_UD_BUDGET_ALL (12u << 20)
+#define DCBP_CS_UD0 0x240u
+#define DCBP_CS_UD_N 16u
+static bool g_dcbp_ud_all = false; /* set for the walk: every link, compute user data too */
+/* probe 10 (2026-12-04, the same garbage): the frame's passes read the effect's inputs through tables a table points
+ * at, and through buffers (V#) such as the 3 MiB raw buffer in the global table - none of them copied by probe 9. A
+ * manual dump with /data/ps5-fg-dcbdump-deep as well (left in place: one dump per /data/ps5-fg-dcbdump) takes only the
+ * frame's last DCBP_DEEP_LINKS links' tables (the post chain and the effect), follows the plain pointers inside each
+ * copy two levels deep (256 bytes each, kind 8 with index = the depth), and copies each buffer a V# in them describes,
+ * whole (kind 9, index = its stride; 16 bytes .. DCBP_VBUF_MAX, budgeted, deduplicated, readable-checked). */
+#define DCBP_DEEP_FLAG "/data/ps5-fg-dcbdump-deep"
+#define DCBP_DEEP_LINKS 64u
+#define DCBP_DEEP_DEPTH 2
+#define DCBP_VBUF_MAX (4u << 20)
+#define DCBP_VBUF_BUDGET (5u << 20)
+static bool g_dcbp_deep = false;
+static uint64_t g_dcbp_vbuf_bytes = 0;
+static uint32_t g_dcbp_vbufs = 0, g_dcbp_vbufs_skipped = 0, g_dcbp_nested = 0;
+/* probe 11 (2026-12-04, the same garbage): the effect's tonemap reads its picture through no descriptor the copied
+ * tables show, so a deep dump also copies the shader code of each pass in those links (kind 10, index 0 = pixel shader
+ * from SPI_SHADER_PGM_LO/HI_PS = SH 0x8/0x9, 1 = compute from COMPUTE_PGM_LO/HI = SH 0x20c/0x20d; DCBP_PGM_BYTES, or
+ * less when the mapping ends sooner) for a disassembler on the PC - in a pass of their own before the tables, so the
+ * buffers cannot crowd them out of the dump. With /data/ps5-fg-dcbdump-noheap as well (left in place too), V# buffers
+ * over 1 MiB other than raw ones (stride 1) - the game's 4 MiB descriptor heap and a 3 MiB stride-16 one, already in
+ * earlier dumps - are not copied, so the global table's 3 MiB raw buffer fits the V# budget. */
+#define DCBP_NOHEAP_FLAG "/data/ps5-fg-dcbdump-noheap"
+#define DCBP_PGM_BYTES (8u << 10)
+#define DCBP_PGM_BUDGET (1u << 20)
+static bool g_dcbp_noheap = false;
+static bool g_dcbp_pgm_pass = false; /* the shader-code pass: registers only, no tables */
+static uint64_t g_dcbp_pgm_bytes = 0;
+static uint32_t g_dcbp_pgms = 0, g_dcbp_pgms_skipped = 0, g_dcbp_heap_skipped = 0;
+static uint32_t g_dcbp_pgm_hi[2] = {}; /* the last PGM_HI seen (PS, compute): usually 0 */
+static void dcbp_pgm(uint32_t lo, uint32_t cs)
+{
+    const uint64_t a = ((uint64_t)(g_dcbp_pgm_hi[cs] & 0xffu) << 32 | lo) << 8;
+    if (!lo)
+        return;
+    if (g_dcbp_pgm_bytes + DCBP_PGM_BYTES > DCBP_PGM_BUDGET || dcbp_seen(a ^ 0x1000000000000000ull))
+    {
+        g_dcbp_pgms_skipped++;
+        return;
+    }
+    for (uint64_t n = DCBP_PGM_BYTES; n >= 1024u; n >>= 1)
+        if (dcbp_readable(a, n))
+        {
+            if (dcbp_append(10, cs, a, (const void *)(uintptr_t)a, n))
+            {
+                g_dcbp_pgms++;
+                g_dcbp_pgm_bytes += n;
+            }
+            else
+                g_dcbp_pgms_skipped++;
+            return;
+        }
+    g_dcbp_pgms_skipped++;
+}
 #define DCBP_UD_BYTES 256u
+#define DCBP_UD_BYTES_DEEP 2048u
 static uint64_t g_dcbp_ud_bytes = 0;
 static uint32_t g_dcbp_ud = 0, g_dcbp_ud_skipped = 0;
-static void dcbp_ud_ptr(uint64_t p)
+static void dcbp_ud_ptr_d(uint64_t p, int depth);
+/* deep: a buffer a V# describes, whole */
+static void dcbp_vbuf(uint64_t a, uint64_t bytes, uint32_t stride)
+{
+    if (g_dcbp_noheap && stride != 1u && bytes > (1u << 20))
+    {
+        g_dcbp_heap_skipped++;
+        return;
+    }
+    /* noheap: 1 MiB of buffers, so the 2 KiB tables of the frame's last passes still fit the dump */
+    if (g_dcbp_vbuf_bytes + bytes > (g_dcbp_noheap ? (1u << 20) : DCBP_VBUF_BUDGET) || dcbp_seen(a ^ 0x2000000000000000ull))
+    {
+        g_dcbp_vbufs_skipped++;
+        return;
+    }
+    if (dcbp_readable(a, bytes) && dcbp_append(9, stride, a, (const void *)(uintptr_t)a, bytes))
+    {
+        g_dcbp_vbufs++;
+        g_dcbp_vbuf_bytes += bytes;
+    }
+    else
+        g_dcbp_vbufs_skipped++;
+}
+/* deep: the copy's V#s (16-byte aligned, word 3 TYPE 0 = buffer with a destination select) and plain pointers (the
+ * upper word only the address's high bits) into the game's transient memory */
+static void dcbp_deep_scan(const uint32_t *w, uint32_t nw, int depth)
+{
+    for (uint32_t j = 0; j + 1 < nw; j++)
+    {
+        const uint32_t lo = w[j], hi = w[j + 1];
+        const uint64_t a = (uint64_t)(hi & 0xffffu) << 32 | lo;
+        if ((j & 3u) == 0 && j + 3 < nw && (w[j + 3] >> 30) == 0 && (w[j + 3] & 0xfffu) != 0 &&
+            a >= 0x1000000000ull && a < 0x10000000000ull)
+        {
+            const uint32_t stride = (hi >> 16) & 0x3fffu;
+            const uint64_t ext = stride > 1 ? (uint64_t)stride * w[j + 2] : (uint64_t)w[j + 2];
+            if (ext >= 16u && ext <= DCBP_VBUF_MAX)
+                dcbp_vbuf(a, ext, stride);
+        }
+        if ((hi >> 16) == 0 && (lo & 0xfu) == 0 && depth < DCBP_DEEP_DEPTH)
+            dcbp_ud_ptr_d(a, depth + 1);
+    }
+}
+static void dcbp_ud_ptr_d(uint64_t p, int depth)
 {
     if (p < 0x1000000000ull || p >= 0x1100000000ull || (p & 3u))
         return;
-    if (g_dcbp_ud_bytes + DCBP_UD_BYTES > DCBP_UD_BUDGET || dcbp_seen(p ^ 0x4000000000000000ull))
+    /* probe 11: the effect's tonemap reads T#s up to +0x4a0 of its table - a deep dump copies the user data's own
+     * tables (depth 0) DCBP_UD_BYTES_DEEP long, or 256 bytes when that much is not mapped */
+    uint32_t n = (g_dcbp_deep && depth == 0) ? DCBP_UD_BYTES_DEEP : DCBP_UD_BYTES;
+    if (g_dcbp_ud_bytes + n > (g_dcbp_ud_all ? DCBP_UD_BUDGET_ALL : DCBP_UD_BUDGET) ||
+        dcbp_seen(p ^ 0x4000000000000000ull))
     {
         g_dcbp_ud_skipped++;
         return;
     }
-    if (dcbp_readable(p, DCBP_UD_BYTES) && dcbp_append(8, 0, p, (const void *)(uintptr_t)p, DCBP_UD_BYTES))
+    if (n != DCBP_UD_BYTES && !dcbp_readable(p, n))
+        n = DCBP_UD_BYTES;
+    const size_t at = g_dcbp_len;
+    if (dcbp_readable(p, n) && dcbp_append(8, (uint32_t)depth, p, (const void *)(uintptr_t)p, n))
     {
         g_dcbp_ud++;
-        g_dcbp_ud_bytes += DCBP_UD_BYTES;
+        g_dcbp_ud_bytes += n;
+        if (depth)
+            g_dcbp_nested++;
+        if (g_dcbp_deep)
+            dcbp_deep_scan((const uint32_t *)(g_dcbp_buf + at + sizeof(dcbp_rec)), n / 4u, depth);
     }
     else
         g_dcbp_ud_skipped++;
 }
+static void dcbp_ud_ptr(uint64_t p) { dcbp_ud_ptr_d(p, 0); }
 /* one register set (inline SET_SH_REG values or a table's records): adjacent PS user-data pairs that form a pointer */
 static void dcbp_ud_regs(const uint32_t *val, const uint8_t *have)
 {
     for (uint32_t r = 0xc; r + 1 <= 0x2b; r++)
+        if (have[r] && have[r + 1])
+            dcbp_ud_ptr((uint64_t)(val[r + 1] & 0xffffu) << 32 | val[r]);
+}
+static void dcbp_ud_regs_cs(const uint32_t *val, const uint8_t *have)
+{
+    for (uint32_t r = 0; r + 1 < DCBP_CS_UD_N; r++)
         if (have[r] && have[r + 1])
             dcbp_ud_ptr((uint64_t)(val[r + 1] & 0xffffu) << 32 | val[r]);
 }
@@ -279,16 +402,29 @@ static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
             const uint32_t op = (h >> 8) & 0xffu;
             uint32_t val[0x2c] = {};
             uint8_t have[0x2c] = {};
-            bool any = false;
+            uint32_t cval[DCBP_CS_UD_N] = {};
+            uint8_t chave[DCBP_CS_UD_N] = {};
+            bool any = false, cany = false;
+            uint32_t pgm_lo[2] = {}; /* probe 11: PGM_LO_PS / COMPUTE_PGM_LO set by this packet (0: not) */
             if (op == 0x76 && size >= 3)
             {
                 const uint32_t reg = w[i + 1] & 0xffffu;
                 for (uint64_t k = 0; k + 2 < size; k++)
-                    if (reg + k >= 0xc && reg + k < 0x2c)
+                    if (g_dcbp_deep && (reg + k == 0x8u || reg + k == 0x20cu))
+                        pgm_lo[reg + k == 0x20cu] = w[i + 2 + k];
+                    else if (g_dcbp_deep && (reg + k == 0x9u || reg + k == 0x20du))
+                        g_dcbp_pgm_hi[reg + k == 0x20du] = w[i + 2 + k];
+                    else if (reg + k >= 0xc && reg + k < 0x2c)
                     {
                         val[reg + k] = w[i + 2 + k];
                         have[reg + k] = 1;
                         any = true;
+                    }
+                    else if (g_dcbp_ud_all && reg + k >= DCBP_CS_UD0 && reg + k < DCBP_CS_UD0 + DCBP_CS_UD_N)
+                    {
+                        cval[reg + k - DCBP_CS_UD0] = w[i + 2 + k];
+                        chave[reg + k - DCBP_CS_UD0] = 1;
+                        cany = true;
                     }
             }
             else if (op == 0x63 && size >= 5)
@@ -304,16 +440,32 @@ static void dcbp_scan_userdata(const uint32_t *w, uint64_t n)
                     for (uint64_t r = 0; r + 8 <= bytes; r += 8)
                     {
                         const uint16_t reg = *(const volatile uint16_t *)(uintptr_t)(a + r);
-                        if (reg >= 0xc && reg < 0x2c)
+                        const uint32_t v = *(const volatile uint32_t *)(uintptr_t)(a + r + 4);
+                        if (g_dcbp_deep && (reg == 0x8u || reg == 0x20cu))
+                            pgm_lo[reg == 0x20cu] = v;
+                        else if (g_dcbp_deep && (reg == 0x9u || reg == 0x20du))
+                            g_dcbp_pgm_hi[reg == 0x20du] = v;
+                        else if (reg >= 0xc && reg < 0x2c)
                         {
                             val[reg] = *(const volatile uint32_t *)(uintptr_t)(a + r + 4);
                             have[reg] = 1;
                             any = true;
                         }
+                        else if (g_dcbp_ud_all && reg >= DCBP_CS_UD0 && reg < DCBP_CS_UD0 + DCBP_CS_UD_N)
+                        {
+                            cval[reg - DCBP_CS_UD0] = *(const volatile uint32_t *)(uintptr_t)(a + r + 4);
+                            chave[reg - DCBP_CS_UD0] = 1;
+                            cany = true;
+                        }
                     }
             }
-            if (any)
+            if (any && !g_dcbp_pgm_pass)
                 dcbp_ud_regs(val, have);
+            if (cany && !g_dcbp_pgm_pass)
+                dcbp_ud_regs_cs(cval, chave);
+            for (uint32_t s = 0; s < 2 && g_dcbp_pgm_pass; s++)
+                if (pgm_lo[s])
+                    dcbp_pgm(pgm_lo[s], s);
         }
         i += size;
     }
@@ -942,20 +1094,44 @@ static void dcbp_at_flip(uint64_t cb, uint64_t handle, uint64_t index)
             /* the kick's own words again, live: its tail chain may have been relinked since it was submitted */
             g_dcbp_link_n = 0;
             dcbp_walk_chain(g_dcbp_kicks[k][0], g_dcbp_kicks[k][1], k);
-            /* probe 8: the descriptor tables of the frame's first 16 and last 48 links (the composite and the UI) */
+            /* probe 8: the descriptor tables of the frame's first 16 and last 48 links (the composite and the UI);
+             * probe 9: a manual dump takes every link's, compute shaders' too */
             const uint32_t ud0 = g_dcbp_ud;
+            g_dcbp_ud_all = !g_dcbp_auto;
+            if (g_dcbp_deep) /* probe 11: the shader code first */
+            {
+                g_dcbp_pgm_pass = true;
+                for (uint32_t l = 0; l < g_dcbp_link_n; l++)
+                    if (l + DCBP_DEEP_LINKS >= g_dcbp_link_n)
+                    {
+                        const dcbp_rec *const r = (const dcbp_rec *)(g_dcbp_buf + g_dcbp_link_off[l]);
+                        dcbp_scan_userdata((const uint32_t *)(r + 1), r->bytes / 4u);
+                    }
+                g_dcbp_pgm_pass = false;
+            }
             for (uint32_t l = 0; l < g_dcbp_link_n; l++)
-                if (l < 16 || l + 48 >= g_dcbp_link_n)
+                if (g_dcbp_deep ? l + DCBP_DEEP_LINKS >= g_dcbp_link_n
+                                : (g_dcbp_ud_all || l < 16 || l + 48 >= g_dcbp_link_n))
                 {
                     const dcbp_rec *const r = (const dcbp_rec *)(g_dcbp_buf + g_dcbp_link_off[l]);
                     dcbp_scan_userdata((const uint32_t *)(r + 1), r->bytes / 4u);
                 }
-            dcbp_txt("kick %u: %u descriptor-table copies (pixel shader user data) from its first 16 / last 48 links\n", k,
-                     g_dcbp_ud - ud0);
+            dcbp_txt("kick %u: %u descriptor-table copies (%s) from %s\n", k, g_dcbp_ud - ud0,
+                     g_dcbp_ud_all ? "pixel and compute shader user data" : "pixel shader user data",
+                     g_dcbp_deep ? "its last 64 links, two levels deep, with their V# buffers"
+                                 : (g_dcbp_ud_all ? "all its links" : "its first 16 / last 48 links"));
         }
         dcbp_txt("chain walk: %u links in %llu us; descriptor tables %u copied (%llu KiB), %u skipped\n", g_dcbp_links,
                  (unsigned long long)(TSC_NS(w0, tsc()) / 1000ull), g_dcbp_ud,
                  (unsigned long long)(g_dcbp_ud_bytes >> 10), g_dcbp_ud_skipped);
+        if (g_dcbp_deep)
+        {
+            dcbp_txt("deep: %u of the tables were pointed at by other tables; %u V# buffers copied (%llu KiB), %u skipped\n",
+                     g_dcbp_nested, g_dcbp_vbufs, (unsigned long long)(g_dcbp_vbuf_bytes >> 10), g_dcbp_vbufs_skipped);
+            dcbp_txt("deep: shader programs %u copied (%llu KiB), %u skipped or seen; large non-raw V# buffers %s (%u left out)\n",
+                     g_dcbp_pgms, (unsigned long long)(g_dcbp_pgm_bytes >> 10), g_dcbp_pgms_skipped,
+                     g_dcbp_noheap ? "left out" : "copied when it fits", g_dcbp_heap_skipped);
+        }
     }
     dcbp_txt("captured %u segments and %u submissions (skipped %u) over %u flip(s) and %u later apply(s) in %llu us "
              "(copying %llu us); tables %u, %llu KiB (skipped %u), called buffers %u (skipped %u), chains not followed "
@@ -1035,11 +1211,24 @@ static bool dcbp_arm(bool automatic)
     g_dcbp_link_n = 0;
     g_dcbp_ud = g_dcbp_ud_skipped = 0;
     g_dcbp_ud_bytes = 0;
+    g_dcbp_deep = !automatic && sw_on(DCBP_DEEP_FLAG);
+    g_dcbp_noheap = g_dcbp_deep && sw_on(DCBP_NOHEAP_FLAG);
+    g_dcbp_vbuf_bytes = 0;
+    g_dcbp_vbufs = g_dcbp_vbufs_skipped = g_dcbp_nested = 0;
+    g_dcbp_pgm_bytes = 0;
+    g_dcbp_pgms = g_dcbp_pgms_skipped = g_dcbp_heap_skipped = 0;
+    g_dcbp_pgm_hi[0] = g_dcbp_pgm_hi[1] = 0;
     g_dcbp_restore_result = 0;
     g_dcbp_txt_len = 0;
     __atomic_store_n(&g_dcbp_state, 1, __ATOMIC_RELEASE);
-    flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: armed%s - the render thread's command buffer is captured from the next "
-         "upscaler call (SubmitDcb hook %s)\n", automatic ? " (the UI layer search: no files)" : "", g_orig_submitdcb ? "installed" : "not installed");
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: armed%s%s - the render thread's command buffer is captured from the next "
+         "upscaler call (SubmitDcb hook %s; %zu MiB)\n", automatic ? " (the UI layer search: no files)" : "",
+         g_dcbp_deep ? (g_dcbp_noheap ? " (deep: the last 64 links' tables two levels down, with their V# buffers but not "
+                                        "the descriptor heap, and their shader code)"
+                                      : " (deep: the last 64 links' tables two levels down, with their V# buffers and "
+                                        "their shader code)")
+                     : "",
+         g_orig_submitdcb ? "installed" : "not installed", g_dcbp_cap >> 20);
     return true;
 }
 static bool dcbp_idle(void) { return g_dcbp_state == 0 && !g_dcbp_restore_pending; }
@@ -1098,9 +1287,12 @@ static void dcbp_ui_scan(void)
         }
 }
 
+#include "thunt.inc" /* probe 12: the game's memory searched for descriptor words (/data/ps5-fg-thunt.txt) */
+
 /* with the live switches (the worker): arm on the switch, write the dump once it is captured */
 static void dcbp_poll(void)
 {
+    thunt_poll();
     /* the cached switch (no /data I/O on the worker); cleared through the cache, the housekeeping thread removes it */
     if (g_dcbp_state == 0 && sw_on(DCBP_FLAG))
     {
@@ -1127,6 +1319,7 @@ static void dcbp_poll(void)
                      "%#llx in %u table(s)\n", (unsigned long long)g_dcbp_ui_base[k], g_dcbp_ui_uses[k]);
         }
         g_dcbp_ui_ready = 1;
+        memset(g_dcbp_buf, 0, g_dcbp_len); /* freed memory keeps its bytes: no stale copies for probe 12 to find */
         free(g_dcbp_buf);
         g_dcbp_buf = nullptr;
         __atomic_store_n(&g_dcbp_state, 0, __ATOMIC_RELEASE);
