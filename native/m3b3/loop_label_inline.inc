@@ -146,6 +146,9 @@ static uint64_t g_cmd_ring_switches = 0;
  * know, picks the late one */
 static volatile bool g_early = false;
 static volatile bool g_early_want = true;
+/* the early timing's present: the real frame copied while our block runs (/data/ps5-fg-noprecopy: after it), and a pair
+ * queued behind the screen dropped once (/data/ps5-fg-nodrop: kept) - both live */
+static volatile bool g_lat_precopy_on = true, g_lat_drop_on = true;
 
 /* ---- the /data switches, cached (2026-11-30, base PS5 4.51: a stat on /data now and then takes 100-200 ms, and the
  * worker did ~20 of them every 0.5 s plus the counters file every 120 frames - each stall held up every frame behind
@@ -614,12 +617,10 @@ static void pace_before_flip(void)
     g_pace_wait_ns += TSC_NS(w0, tsc());
 }
 
-/* our buffer b, filled from src, flipped; true when VideoOut took it */
-static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int32_t mode, int64_t arg, int tries,
-                 int32_t *rc_out)
+/* our buffer b, flipped (already filled); true when VideoOut took it */
+static bool show_filled(int32_t handle, uint32_t b, int32_t mode, int64_t arg, int tries, int32_t *rc_out)
 {
-    menu_frame_copy((void *)(uintptr_t)g_our_bufs[b], src, (size_t)g_buf_bytes, gpu_src); /* frame_copy (+ the menu) */
-    pace_before_flip(); /* after the copy: a flip after the first of its block goes out one slot after the last */
+    pace_before_flip(); /* a flip after the first of its block goes out one slot after the last */
     const int32_t rc = flip_retry(handle, (int32_t)(g_our_start + b), mode, arg, tries);
     if (rc_out)
         *rc_out = rc;
@@ -629,6 +630,13 @@ static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int3
     g_vo_flips++;
     g_pace_prev = tsc();
     return true;
+}
+/* our buffer b, filled from src, flipped; true when VideoOut took it */
+static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int32_t mode, int64_t arg, int tries,
+                 int32_t *rc_out)
+{
+    menu_frame_copy((void *)(uintptr_t)g_our_bufs[b], src, (size_t)g_buf_bytes, gpu_src); /* frame_copy (+ the menu) */
+    return show_filled(handle, b, mode, arg, tries, rc_out);
 }
 
 /* ---- before arming: how fast is the display? (the game's handle, from m2inj's struct) ---- */
@@ -1473,7 +1481,12 @@ struct present_job
     uint32_t target; /* LSFG's output set holding them */
     const void *real;
     bool real_gpu;   /* the real frame's source is GPU-written (the game's buffer): flush before the copy */
+    int pre_buf = -1;    /* our buffer the real frame was already copied into (present_frame_job), or -1 */
+    uint64_t t_ready = 0; /* when its frame was done on the GPU and queued (the latency counter) */
 };
+/* the latency counter (ps5-lsfg-run.txt): a real frame's flip reaching VideoOut, from its job being queued, and the
+ * flips VideoOut held then; the early timing's one-off drops of a queued pair (present_now) */
+static uint64_t g_lat_ns = 0, g_lat_max = 0, g_lat_n = 0, g_lat_pending = 0, g_lat_precopied = 0, g_early_drops = 0;
 static volatile uint64_t g_present_done = 0;    /* the last seq fully shown */
 static volatile uint64_t g_present_started = 0; /* the last seq whose chain is over (it ran, or was missed) */
 
@@ -1516,7 +1529,17 @@ static void present_now(const present_job &j)
     const int32_t h = (int32_t)j.f.handle;
     uint32_t shown = 0;
     const bool capture = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
-    for (uint32_t g = 0; g < j.gens; g++)
+    /* the early timing: a job arrives as its frame is done, so VideoOut should be about through the last one's flips.
+     * Holding more than this job's generated frames means a pair queued behind the screen (after a hitch, at the frame
+     * cap nothing drains it): one frame of latency for as long as it stays. This job shows its real frame only, once.
+     * (PR #153's drain held the game instead, which in the early timing cost frames.) */
+    uint32_t gens = j.gens;
+    if (g_early && g_lat_drop_on && gens && vo_pending(h) > (int64_t)gens)
+    {
+        gens = 0;
+        g_early_drops++;
+    }
+    for (uint32_t g = 0; g < gens; g++)
     {
         void *out = g_backend->OutputMapped(g, j.target);
         if (!out)
@@ -1545,9 +1568,21 @@ static void present_now(const present_job &j)
         g_real_only++;
     if (j.real)
     {
-        const uint32_t b = take_buffer(h);
         int32_t rc = 0;
-        (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
+        if (j.pre_buf >= 0)
+            (void)show_filled(h, (uint32_t)j.pre_buf, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
+        else
+            (void)show(h, take_buffer(h), j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
+        if (rc == 0 && j.t_ready)
+        {
+            const uint64_t ns = TSC_NS(j.t_ready, tsc());
+            g_lat_ns += ns;
+            g_lat_n++;
+            if (ns > g_lat_max)
+                g_lat_max = ns;
+            const int64_t p = vo_pending(h);
+            g_lat_pending += p > 0 ? (uint64_t)p : 0u;
+        }
         if (capture)
         {
             if (j.gens >= 1 && (int)j.gens + 2 <= g_cap_n && g_cap_have == 1 + (int)j.gens && j.seq == g_cap_seq0 + 1)
@@ -1639,6 +1674,7 @@ struct frame_job
     bool chained;       /* a block was built for it (its slot holds the decision) */
     int post_slot;      /* the block sharpened the real frame into this picture of post_rcas.inc's (-1: it did not) */
     bool gpu_copy;      /* its block copies the frame into the ring image (copyin.inc), not the worker */
+    uint64_t t_ready = 0; /* set by queue_frame_job: the frame is done on the GPU */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -1654,6 +1690,7 @@ static void present_frame_job(const frame_job &j)
 {
     uint32_t gens = 0;
     bool chain_ran = false; /* its marker was reached: everything in the block ran */
+    int pre_buf = -1;       /* our buffer the real frame was copied into while the block ran */
     if (j.chained)
     {
         chain_slot &s = g_slots[j.seq % 3];
@@ -1698,6 +1735,17 @@ static void present_frame_job(const frame_job &j)
         }
         if (s.seq == j.seq && __atomic_load_n(&s.state, __ATOMIC_ACQUIRE) == SLOT_CALLED)
         {
+            /* the early timing: the real frame is final in the game's buffer now (its label is seen), and the game's
+             * next frame renders into its other buffer - copy it into one of ours while the GPU runs our block, so
+             * only the generated frames are copied after the marker. Not when the block sharpens the real frame (the
+             * picture shown is the block's) */
+            const void *const game_src = (const void *)(uintptr_t)game_buf(j.f.buf);
+            if (g_early && j.post_slot < 0 && game_src && g_lat_precopy_on)
+            {
+                pre_buf = (int)take_buffer((int32_t)j.f.handle);
+                menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], game_src, (size_t)g_buf_bytes, true);
+                g_lat_precopied++;
+            }
             /* the chain runs after the game's next frame (early timing: after its own): wait for its marker (up to
              * 300 ms) */
             const uint64_t m0 = tsc();
@@ -1765,9 +1813,9 @@ static void present_frame_job(const frame_job &j)
     }
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
     present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame,
-                            use_post || frame_gpu});
+                            use_post || frame_gpu, use_post ? -1 : pre_buf, j.t_ready});
 #else
-    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu});
+    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu, pre_buf, j.t_ready});
 #endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
@@ -1898,6 +1946,7 @@ static void queue_frame_job(const frame_job &j)
            FJOB_RING)
         usleep(100);
     g_fjobs[g_fjobs_pushed % FJOB_RING] = j;
+    g_fjobs[g_fjobs_pushed % FJOB_RING].t_ready = tsc();
     __atomic_store_n(&g_fjobs_pushed, g_fjobs_pushed + 1, __ATOMIC_RELEASE);
     const uint64_t depth = g_fjobs_pushed - __atomic_load_n(&g_fjobs_taken, __ATOMIC_ACQUIRE);
     if (depth > g_queue_max)

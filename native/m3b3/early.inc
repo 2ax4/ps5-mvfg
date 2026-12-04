@@ -336,6 +336,8 @@ static void early_frame(const label_slot &f, uint64_t k, bool first, uint32_t ge
 /* the live switch and the generator: a timing other than the one armed with pauses, the worker re-arms in the new one */
 static void early_poll(void)
 {
+    g_lat_precopy_on = !sw_on("/data/ps5-fg-noprecopy");
+    g_lat_drop_on = !sw_on("/data/ps5-fg-nodrop");
     const bool want = !sw_on("/data/ps5-fg-late");
     if (want != g_early_want)
     {
@@ -361,4 +363,12 @@ static void early_counters_append(void)
          (unsigned long long)g_early_fails, (unsigned long long)g_early_ring_busy, (unsigned long long)g_early_skip_menu,
          (unsigned long long)g_early_skip_cut, (unsigned long long)g_early_skip_desc,
          (unsigned long long)g_early_skip_rereg, (unsigned long long)g_early_restarts);
+    flog(PS5FG_LOG_DIR "/ps5-lsfg-run.txt",
+         "latency: a real frame's flip into VideoOut %.2f ms avg, %.2f max after its frame was done (%llu frames) | "
+         "flips VideoOut held then %.2f avg | real frame copied while the block ran %llu (%s) | queued pairs "
+         "dropped %llu (%s)\n",
+         g_lat_n ? (double)g_lat_ns / 1e6 / (double)g_lat_n : 0.0, (double)g_lat_max / 1e6,
+         (unsigned long long)g_lat_n, g_lat_n ? (double)g_lat_pending / (double)g_lat_n : 0.0,
+         (unsigned long long)g_lat_precopied, g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy",
+         (unsigned long long)g_early_drops, g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop");
 }
