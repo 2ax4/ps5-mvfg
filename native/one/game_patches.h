@@ -489,3 +489,4 @@ static const struct gp_patch GP_PATCHES[] = {
 };
 #define GP_COUNT 20
 #define GP_LINE_MAX 302 /* the longest line, bytes */
+#define GP_NLINES_MAX 44 /* the most lines of one patch */

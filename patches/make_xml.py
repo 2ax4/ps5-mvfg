@@ -257,6 +257,7 @@ if len(sys.argv) > 3:
     for pi, (name, note, author, lines) in enumerate(variants):
         h.append(f'    {{"{pid_of(name)}", "{name}", {len(lines)}, gp_l{pi}}},')
     h += ["};", f"#define GP_COUNT {len(variants)}",
-          f"#define GP_LINE_MAX {max(len(o) // 2 for _, _, _, lines in variants for _, o, _ in lines)} /* the longest line, bytes */"]
+          f"#define GP_LINE_MAX {max(len(o) // 2 for _, _, _, lines in variants for _, o, _ in lines)} /* the longest line, bytes */",
+          f"#define GP_NLINES_MAX {max(len(lines) for _, _, _, lines in variants)} /* the most lines of one patch */"]
     open(sys.argv[3], 'w', encoding='utf-8', newline='\n').write('\n'.join(h) + '\n')
     print("wrote", sys.argv[3])

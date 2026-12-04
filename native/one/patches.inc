@@ -474,17 +474,37 @@ int one_patch_game(int pid) {
         else if (orig + already != p->nlines)
             what = "SKIPPED: the game's bytes differ (another build or another patch)";
         else {
-            uint32_t ok = 0;
-            for (uint32_t l = 0; l < p->nlines; l++) {
+            /* each line not in place yet, in pieces of at most 64 bytes (up_write: wr() refuses more - the Field of
+             * view's 302-byte code line failed whole while its 8-byte hooks went in, and the game jumped into empty
+             * padding). If one fails, every line written is put back, newest first (the failed one too: some of its
+             * pieces may be in), so no hook is left pointing at code that is not there. */
+            static uint32_t wrote[GP_NLINES_MAX];
+            static char why[96];
+            uint32_t nw = 0, failed = 0;
+            for (uint32_t l = 0; l < p->nlines && !failed; l++) {
                 const struct gp_line *ln = &p->lines[l];
-                ok += memcmp(ln->orig, ln->patch, ln->len) == 0 ||
-                      wr((pid_t)pid, base + ln->addr - GP_BASE, ln->patch, ln->len) == 0;
+                const uintptr_t at = base + ln->addr - GP_BASE;
+                if (rd((pid_t)pid, at, cur, ln->len) == 0 && memcmp(cur, ln->patch, ln->len) == 0)
+                    continue; /* already these bytes */
+                wrote[nw++] = l;
+                if (up_write((pid_t)pid, at, ln->patch, ln->len) != 0)
+                    failed = l + 1;
             }
-            what = ok == p->nlines ? "applied" : "FAILED to write (partly applied)";
-            if (ok == p->nlines) {
+            if (!failed) {
+                what = "applied";
                 applied++;
                 if (strlen(done) + strlen(p->id) + 3 < sizeof(done))
                     snprintf(done + strlen(done), sizeof(done) - strlen(done), "%s%s", done[0] ? ", " : "", p->id);
+            } else {
+                int back_ok = 1;
+                for (uint32_t k = nw; k-- > 0;) {
+                    const struct gp_line *ln = &p->lines[wrote[k]];
+                    back_ok &= up_write((pid_t)pid, base + ln->addr - GP_BASE, ln->orig, ln->len) == 0;
+                }
+                snprintf(why, sizeof(why), back_ok ? "FAILED to write line %u - put back as it was"
+                                                   : "FAILED to write line %u, and putting it back FAILED - close the game",
+                         failed);
+                what = why;
             }
         }
         out("game patches: %s (%u sites): %s\n", p->name, p->nlines, what);
