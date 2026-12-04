@@ -35,7 +35,7 @@ static const char *const FG_SETTINGS[] = {
     "mvfg", "lsfg", "fsr3", "hybrid", "gens0", "gens1", "huddetect", "hudalways", "nohudmask", "nostale", "nocut",
     "noguard", "nouimask", "uimaskdebug", "lsfg-hdr", "flow50", "flow75", "flow100", "antilag", "nosuspend", "stats",
     "rcas-low", "rcas-med", "rcas-high", "color-subtle", "color-vivid", "color-cinema",
-    "upscaler-taa", "render-1080", "render-720", "output-4k", "upscale-keep", "noauto",
+    "upscaler-taa", "render-1080", "render-720", "output-4k", "upscale-keep", "lodbias-auto", "noauto",
     "profile-balanced", "profile-fast", "profile-perf",
     "patch-fps-unlock", "patch-fps-40", "patch-fps-full", "patch-120hz", "patch-noblur", "patch-fpscounter",
     "patch-gpumem", "patch-skipintro", "patch-closefix", "patch-weather"};

@@ -394,6 +394,7 @@ static bool ul_request_reset(const char *why, bool say)
  * changed), that target is zeroed: only an uncompressed single-level 2D image inside a CPU-writable mapping. Otherwise
  * it is left alone and the worker logs why. */
 #define UL_HAZE_IN (GAME_BASE + 0xbf0dc80ull)
+#define UL_FLAG_NOHAZEFIX "/data/ps5-fg-nohazefix" /* the heat-haze input left as the game makes it (live) */
 #define UL_HAZE_MAX (8ull << 20)
 static uint64_t g_ul_hz_gen = 0;         /* render thread: the target last handled */
 static volatile uint64_t g_ul_hz_n = 0;  /* targets handled (the worker logs each new one) */
@@ -427,6 +428,8 @@ static uint64_t ul_hz_bytes(uint32_t w, uint32_t h, uint32_t bpp, uint32_t sw)
 static void ul_haze_after_reset(void) /* render thread, after the apply */
 {
     if (*(const volatile uint8_t *)(uintptr_t)UL_IN_RESET != 0)
+        return;
+    if (sw_on(UL_FLAG_NOHAZEFIX)) /* off: nothing written; the next reset after it is removed is handled as usual */
         return;
     const uint64_t obj = *(const volatile uint64_t *)(uintptr_t)UL_HAZE_IN;
     const uint64_t desc = mv_ld(mv_ld(mv_ld(obj, 8), 0x28), 0x18);
