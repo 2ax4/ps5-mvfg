@@ -1,8 +1,9 @@
 /* patches.inc (included by ps5fg.c) - the game patches of patches/PPSA38500.xml, applied by this payload at launch, so
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
- *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, weather, gpumem (base PS5); closefix is
- *   on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, weather, gpumem (base PS5),
+ *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view); closefix is on unless
+ *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -130,6 +131,8 @@ static int gp_on(const char *id) {
 static int gp_is_fps(const char *id) {
     return strncmp(id, "fps-", 4) == 0 && strcmp(id, "fpscounter") != 0;
 }
+/* the Field of view presets: the same code and hooks, each with its own value word - one at a time */
+static int gp_is_fov(const char *id) { return strncmp(id, "fov-", 4) == 0; }
 
 /* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
  * /data/ps5-fg-presets/ (the first 10 by name) go to /data/ps5-fg-preset-list.txt here, a name a line, at launch */
@@ -302,7 +305,7 @@ int one_patch_game(int pid) {
         gp_list_presets();
         loaded_for = pid;
     }
-    int want[GP_COUNT], n = 0, fps = 0;
+    int want[GP_COUNT], n = 0, fps = 0, fov = 0;
     int64_t dms_mib = 0;
     const int model = gp_model(&dms_mib);
     const int keep = gp_keep_pssr();
@@ -323,6 +326,10 @@ int one_patch_game(int pid) {
         want[i] = gp_on(id);
         if (want[i] && gp_is_fps(id) && fps++) {
             out("game patches: %s also switched on - only one frame-rate patch at a time, skipped\n", id);
+            want[i] = 0;
+        }
+        if (want[i] && gp_is_fov(id) && fov++) {
+            out("game patches: %s also switched on - only one Field of view at a time, skipped\n", id);
             want[i] = 0;
         }
         if (strcmp(id, "gpumem") == 0 && !want[i] && (model == GP_MODEL_BASE || (pssr_live && model == GP_MODEL_PRO))) {
@@ -434,7 +441,8 @@ int one_patch_game(int pid) {
         up_write_list();
         return 1;
     }
-    uint8_t cur[64];
+    uint8_t cur[512]; /* a line of a game patch at a time (the Field of view's code: 302 bytes) */
+    _Static_assert(GP_LINE_MAX <= sizeof(cur), "a game patch line is longer than the compare buffer");
     if (rd((pid_t)pid, base + GP_PSSR_STUB, cur, 16) != 0) /* readable yet? (the code; the patches' sites are in it) */
         return 0;
     if (res_prof && rd((pid_t)pid, base + GP_TAA2U_RES_RVA, cur, sizeof(GP_TAA2U_ORIG)) != 0)

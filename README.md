@@ -161,7 +161,7 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
   4K, at once; greyed while the Upscaler is OFF).
 - **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather,
-  Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
+  Field of view (`110 %` .. `140 %`: a wider third-person view, next launch), Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
   XML patches.
 
 **All settings in one file: `/data/ps5-fg/settings.txt`.** Every setting is a switch: an empty folder
@@ -261,7 +261,9 @@ game process may not call them. No GPU-usage reading is exposed, so the GPU cloc
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
 UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the launch render resolution (`/data/ps5-fg-profile-balanced|fast|perf`:
 1260p / 1188p / 1116p instead of the game's 1440p, display buffers stay 4K), motion blur, the game's FPS counter, skip
-intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg-patch-weather`), GPU
+intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg-patch-weather`), field of view
+(ZiZc3's VI-Patch view cave: third person 10-40 % wider, first person as shipped; `/data/ps5-fg-patch-fov-110|120|130|140`,
+one at a time), GPU
 memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
 (Eizovoid's patch: no hang / CE-108255-1 closing after a save; on by default since v0.7, `/data/ps5-fg-patch-closefix-off`
 turns it off). The payload applies
@@ -343,7 +345,10 @@ This project is built on its contributors' work. Thank you:
 - **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (from their
   FPS unlocker; no code included).
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
-  patch.
+  patch and the "Field of view" code (VI-Patch's view cave, `src/asm/fov.asm` + `fov_fp.asm`, GPL-3.0; its bytes as
+  VI-Patch publishes them).
+- **[@Kemerd](https://github.com/Kemerd)** ([Broadside-RT](https://github.com/Kemerd/Broadside-RT), GPL-3.0): the
+  projection filter and widen rule the "Field of view" code is built on.
 - **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
 - **[@HSgod](https://github.com/HSgod)** ([ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6),
   GPL-3.0): the "Dynamic weather" patch sites (its `weather_fix` and 181-cycle fix; no code included).

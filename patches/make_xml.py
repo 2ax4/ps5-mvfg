@@ -6,7 +6,8 @@ def orig(addr, n):
     va = addr - BASE
     if va < 0x8f692dc: off = va + 0x4000                     # text
     elif 0xa3f0000 <= va < 0xa3f0000 + 0x7ee4b6: off = va - 0xa3f0000 + 0xa3f4000   # data
-    elif 0x8f692dc <= va and va + n <= 0x8f6a000: return bytes(n)   # the text's zero-filled last page (not in the file)
+    elif 0x8f692dc <= va and va + n <= 0x8f6c000: return bytes(n)   # the text's padding up to .rodata (not in the file)
+    elif 0x9ec8ec0 <= va and va + n <= 0x9ecc000: return bytes(n)   # the read-only segment's padding (not in the file)
     else: raise SystemExit(f"{addr:#x} not file-backed")
     return data[off:off + n]
 # (address, original bytes, new bytes) — originals are checked against this eboot
@@ -123,6 +124,22 @@ ps5_preset_taa = [(0x004f3447, "0442ff0d", "8c37ba09"),
 # space while they live - only for a render below the output (the payload applies it in the Pro's TAA mode).
 fx_lifetime = [(0x03c6a184, "bf83009200", "bf8300ac00"),
                (0x03c6a1e0, "bf8300aa00", "bf8300ac00")]
+# FIELD OF VIEW: ZiZc3's VI-Patch "view cave" v2 (src/asm/fov.asm + fov_fp.asm, GPL-3.0; the 16:9 filter and the widen
+# rule from Kemerd's Broadside-RT, GPL-3.0), bytes as VI-Patch's payload publishes them (src/patches.h, group
+# "FOV"), disassembled and checked against the asm before adding. Four hooks - the camera's viewport FOV, its
+# previous-frame FOV (TAA / motion vectors stay consistent), the render slot's camera FOV and grcViewport::Perspective -
+# call one routine: for a 16:9 (+-2 %) perspective under 160 degrees, tan(fov / 2) *= pct / 100 - an even zoom out,
+# nothing stretched. pct is read from the bss word VI-Patch's payload writes live (0xe7c7f80, zero without it), else
+# the third-person preset word in the read-only segment's padding (0x0a2c9f08; first person +8 is left 0, so first
+# person stays as shipped), else 100. Every preset writes the same cave and hooks and its own preset word.
+fov_cave = [(0x0936a270, "00" * 302, "e86e000000e9e900b1f7e864000000c4e3792285d4f1ffff01e9c601b1f75051524969d4b00000004801da8b0d771885058b82101d0000e8510000008982101d00005a5958f60558c78b0404e96be3b0f75051c5f97ec9c5f97ec0e82d000000c5f96ec05958c5fa118bdc060000e9611da0f850518b0d2d1885058b85d0f1ffffe807000000c5f96ec05958c381e92301df3f81f92c1a09000f878e0000003d000020430f838300000050488d055edc8505e8811c000075044883c0088b0885c975098b88881f70fb67e30383e9645885c97509833db5fbf5000074504883ec08894c2404890424d90424c7042435fa0e3cd80c24d9f2ddd8d9c0d80d8ffbf500dec1d9c0da4c2404c704240ad7233cd80c24dec1d9e8d9f3c70424e12ee542d80c24d91c248b04244883c408c3"),
+            (0x0936bfa8, "00" * 80, "50518b0db0b38b0467e32dffc981e1d42b57004869c110010000488b0d9fb38b04e3154801c86a10598178105eea952b740b4883c010e2f14885e4eb10488b40184885c074f283b898000000025958c3"),
+           (0x00e7a35b, "c5fa1085d0f1ffff", "e910ff4e080f1f00"),
+           (0x00e7a44c, "c5fb1085d0f1ffff", "e929fe4e080f1f00"),
+           (0x00e78625, "f605e8e3da0c04", "e9641c4f086690"),
+           (0x01d6c03c, "c5fa118bdc060000", "e980e25f070f1f00")]
+def fov(pct):
+    return fov_cave + [(0x0a2c9f08, "00000000", pct.to_bytes(4, "little").hex())]
 # base PS5: the game reserves its GPU memory as ONE 6236 MiB (0x185c00000) direct-memory block, and the size is an
 # imm64 at exactly 10 places, all comparing it with one "used" counter (going over budget only raises a soft per-frame
 # flag). A base PS5 has ~76 MiB left after it - too little for the frame generation's 4 display buffers and memory -
@@ -181,6 +198,10 @@ variants = [
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
   ("Dynamic weather", "Experimental. Skips the calendar forecast and lets the weather cycle pick from all 181 of the game's cycles (rain, clouds, storms), not only the region's sunny list.", "HSgod", weather_fix),
+  ("Field of view 110 %", "Third person: the view 10 % wider (tan of half the angle x 1.1), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(110)),
+  ("Field of view 120 %", "Third person: the view 20 % wider (tan of half the angle x 1.2), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(120)),
+  ("Field of view 130 %", "Third person: the view 30 % wider (tan of half the angle x 1.3), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(130)),
+  ("Field of view 140 %", "Third person: the view 40 % wider (tan of half the angle x 1.4), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(140)),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -211,7 +232,9 @@ if len(sys.argv) > 3:
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset on PS5 Pro with TAA": "ps5-preset-taa", "L3+R3 effect image": "fx-lifetime",
-           "PS5 preset": "ps5-preset", "Dynamic weather": "weather"}
+           "PS5 preset": "ps5-preset", "Dynamic weather": "weather",
+           "Field of view 110": "fov-110", "Field of view 120": "fov-120", "Field of view 130": "fov-130",
+           "Field of view 140": "fov-140"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):
@@ -233,6 +256,7 @@ if len(sys.argv) > 3:
     h.append("static const struct gp_patch GP_PATCHES[] = {")
     for pi, (name, note, author, lines) in enumerate(variants):
         h.append(f'    {{"{pid_of(name)}", "{name}", {len(lines)}, gp_l{pi}}},')
-    h += ["};", f"#define GP_COUNT {len(variants)}"]
+    h += ["};", f"#define GP_COUNT {len(variants)}",
+          f"#define GP_LINE_MAX {max(len(o) // 2 for _, _, _, lines in variants for _, o, _ in lines)} /* the longest line, bytes */"]
     open(sys.argv[3], 'w', encoding='utf-8', newline='\n').write('\n'.join(h) + '\n')
     print("wrote", sys.argv[3])
