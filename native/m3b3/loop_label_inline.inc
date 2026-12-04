@@ -148,6 +148,10 @@ static volatile bool g_early_want = true;
 /* the early timing's present: the real frame copied while our block runs (/data/ps5-fg-noprecopy: after it), and a pair
  * queued behind the screen dropped once (/data/ps5-fg-nodrop: kept) - both live */
 static volatile bool g_lat_precopy_on = true, g_lat_drop_on = true;
+/* each latency change on its own, live (early_poll), for A/B tests: the present thread's own label wait
+ * (/data/ps5-fg-nolabelwait), the spinning waits (/data/ps5-fg-nospin), the flip-status reads behind DISP
+ * (/data/ps5-fg-nodisp), the free buffer shown longest ago (/data/ps5-fg-rotate: a fixed rotation) */
+static volatile bool g_lat_labelwait_on = true, g_lat_spin_on = true, g_lat_disp_on = true, g_buf_rotate = false;
 /* the stats overlay's LAG row: the last second's average, real frame done on the GPU -> its flip into VideoOut (ms,
  * rounded; -1 none yet) - present_now updates it, the menu thread reads it */
 static volatile int g_lat_recent_ms = -1;
@@ -349,8 +353,17 @@ static int32_t flip_retry(int32_t handle, int32_t index, int32_t mode, int64_t a
  * buffer on screen with 2 generated frames - free only once that frame itself was shown, so every such job waited the
  * full 16 vblanks (console, 40 -> 120: the game at 17 fps). A vblank at a time, up to 16 (~133 ms at 120 Hz). */
 static bool g_buf_res[4] = {};
+static uint32_t g_rr = 0; /* the fixed rotation's next buffer (/data/ps5-fg-rotate) */
 static int free_buffer(int64_t p)
 {
+    if (g_buf_rotate)
+    {
+        const uint32_t b = g_rr;
+        if (p < 0 || g_buf_res[b] || g_buf_last[b] >= (int64_t)g_vo_flips - p - 1)
+            return -1;
+        g_rr = (g_rr + 1) & 3;
+        return (int)b;
+    }
     int best = -1;
     for (int b = 0; b < 4; b++)
         if (!g_buf_res[b] && p >= 0 && g_buf_last[b] < (int64_t)g_vo_flips - p - 1 &&
@@ -370,6 +383,12 @@ static uint32_t take_buffer(int32_t handle)
         (void)sceVideoOutWaitVblank(handle);
     }
     g_guard_timeouts++;
+    if (g_buf_rotate)
+    {
+        const uint32_t r = g_rr;
+        g_rr = (g_rr + 1) & 3;
+        return r;
+    }
     int b = 0; /* none came free: the one not reserved shown longest ago */
     for (int k = 1; k < 4; k++)
         if (!g_buf_res[k] && (g_buf_res[b] || g_buf_last[k] < g_buf_last[b]))
@@ -1691,6 +1710,11 @@ static uint32_t g_ls_logged = 0;
  * was done is not counted (the first few are logged) */
 static void lat_screen_poll(int32_t handle)
 {
+    if (!g_lat_disp_on)
+    {
+        g_ls_target = 0;
+        return;
+    }
     if (!g_ls_target)
         return;
     uint64_t st[16] = {0};
@@ -1821,6 +1845,7 @@ static void present_now(const present_job &j)
             (void)show(h, take_buffer(h), j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         if (rc == 0 && j.t_ready)
         {
+            if (g_lat_disp_on)
             {
                 /* to the screen: it is shown once VideoOut's count reaches today's plus the flips pending (this one
                  * included) */
@@ -1949,6 +1974,7 @@ struct frame_job
     bool gpu_copy;      /* its block copies the frame into the ring image (copyin.inc), not the worker */
     uint64_t t_ready = 0; /* set by queue_frame_job: the frame is done on the GPU */
     uint32_t post_fence = 0; /* early timing: the fence value once its block's sharpening is over (0: none) */
+    bool label_wait = false; /* queued before its frame was done: present_frame_job waits for the label */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -1977,10 +2003,10 @@ static uint64_t lat_wait_label(uint32_t seq)
             return now;
         if (g_ls_target && g_lat_handle >= 0)
             lat_screen_poll(g_lat_handle);
-        if (g_lat_label_t && g_lat_label_dt && now + lead < g_lat_label_t + g_lat_label_dt)
+        if (!g_lat_spin_on || (g_lat_label_t && g_lat_label_dt && now + lead < g_lat_label_t + g_lat_label_dt))
         {
             const uint64_t n0 = tsc();
-            usleep(500);
+            usleep(g_lat_spin_on ? 500 : 100);
             g_lat_nap_ns += TSC_NS(n0, tsc());
             g_lat_naps++;
         }
@@ -2002,7 +2028,7 @@ static void present_frame_job(const frame_job &j)
     int pre_buf = -1;       /* our buffer the real frame was copied into while the block ran */
     /* the early timing's jobs come before their frame is done (early_frame): the frame's label, waited for here */
     g_lat_handle = (int32_t)j.f.handle;
-    const uint64_t t_ready = g_early && j.f.label ? lat_wait_label(j.f.label) : j.t_ready;
+    const uint64_t t_ready = g_early && j.f.label && j.label_wait ? lat_wait_label(j.f.label) : j.t_ready;
     bool pre_post = false;  /* ... the sharpened picture (not the game's frame) */
     if (j.chained)
     {
@@ -2078,7 +2104,10 @@ static void present_frame_job(const frame_job &j)
                         break;
                     if (TSC_NS(w0, tsc()) > 100000000ull)
                         break;
-                    __asm__ volatile("pause"); /* the sharpening: well under a millisecond */
+                    if (g_lat_spin_on)
+                        __asm__ volatile("pause"); /* the sharpening: well under a millisecond */
+                    else
+                        usleep(50);
                 }
                 ps5vk_flush_cpu_cache((const void *)g_lat_fence, 4);
                 if ((int32_t)(*g_lat_fence - j.post_fence) >= 0 || marker_reached(j.seq))
@@ -2102,7 +2131,7 @@ static void present_frame_job(const frame_job &j)
             {
                 if (TSC_NS(m0, tsc()) > 300000000ull)
                     break;
-                if (g_early)
+                if (g_early && g_lat_spin_on)
                     __asm__ volatile("pause"); /* the rest of our block: a few ms at most, taken the moment it ends */
                 else
                     usleep(100);

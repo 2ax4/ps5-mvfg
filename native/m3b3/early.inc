@@ -359,8 +359,11 @@ static void early_frame(const label_slot &f, uint64_t k, bool first, uint32_t ge
      * real frame's early copy starts the moment it lands, not after a hand-off from here */
     frame_job job{f, k, s.target, s.frame, true, s.post_slot, true};
     job.post_fence = s.post_fence;
+    job.label_wait = g_lat_labelwait_on;
+    if (!job.label_wait && f.label)
+        (void)wait_label(f.label);
     queue_frame_job(job);
-    if (f.label)
+    if (job.label_wait && f.label)
         (void)wait_label(f.label);
 #if G6_MVFG
     lsfg_hdr_check(g_flips, k, s.target, src);
@@ -374,6 +377,22 @@ static void early_poll(void)
     g_lat_precopy_on = !sw_on("/data/ps5-fg-noprecopy");
     g_lat_drop_on = !sw_on("/data/ps5-fg-nodrop");
     g_cp_on = !sw_on("/data/ps5-fg-onecopy");
+    {
+        const bool lw = !sw_on("/data/ps5-fg-nolabelwait"), sp = !sw_on("/data/ps5-fg-nospin"),
+                   dp = !sw_on("/data/ps5-fg-nodisp"), rot = sw_on("/data/ps5-fg-rotate");
+        static int s_logged = -1;
+        const int bits = (lw ? 1 : 0) | (sp ? 2 : 0) | (dp ? 4 : 0) | (rot ? 8 : 0) |
+                         (g_cp_on ? 32 : 0) | (g_lat_precopy_on ? 64 : 0) | (g_lat_drop_on ? 128 : 0);
+        g_lat_labelwait_on = lw, g_lat_spin_on = sp, g_lat_disp_on = dp, g_buf_rotate = rot;
+        if (bits != s_logged)
+        {
+            s_logged = bits;
+            flog(EARLY_LOG, "live: latency changes - three-core copies %s, early copy %s, queued-pair drop %s, own label "
+                            "wait %s, spinning waits %s, DISP %s, buffers %s\n",
+                 g_cp_on ? "on" : "OFF", g_lat_precopy_on ? "on" : "OFF", g_lat_drop_on ? "on" : "OFF",
+                 lw ? "on" : "OFF", sp ? "on" : "OFF", dp ? "on" : "OFF", rot ? "fixed rotation" : "free shown longest ago");
+        }
+    }
     const bool want = !sw_on("/data/ps5-fg-late");
     if (want != g_early_want)
     {
