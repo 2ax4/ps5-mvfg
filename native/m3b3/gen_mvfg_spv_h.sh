@@ -11,7 +11,13 @@ trap 'exit 143' TERM
 for p in 0 1 2 3 4 5 6 7 8 9 10 11 12 13; do # 10: the hole check (#164), 11: the UI mask (#138), 12 / 13: UI motion (#163)
   output="$work_dir/mvfg$p.spv"
   log="$work_dir/mvfg$p.log"
-  glslangValidator -V --target-env vulkan1.1 -DPASS=$p ${MVFG_DEFS:-} -o "$output" "$HERE/mvfg.comp" > "$log" || { cat "$log"; exit 1; }
+  glslangValidator -V --target-env vulkan1.1 -DPASS=$p ${MVFG_DEFS:-} -o "$output.raw" "$HERE/mvfg.comp" > "$log" || { cat "$log"; exit 1; }
+  # Optimised like FSR3's (gen_fsr3_spv_h.sh). Unoptimised, the resolve keeps 200+ function-scope variables
+  # and the console's compiler crashed on them once the shader grew (PS5 Pro 13.60: SIGSEGV in nir_opt_copy_prop_vars ->
+  # invalidate_copies_for_cf_node -> nir_get_deref_path -> _mesa_hash_table_next_entry on a NULL table, then the game's
+  # SIGSYS). spirv-opt leaves none in the resolve; only dynamically indexed arrays stay. It also keeps MOTION's
+  # pipeline compiles inside the 32 MiB compile arena (unoptimised: 88 requests / 4.7 MiB past it on a Pro 13.00).
+  spirv-opt -Os --strip-debug --target-env=vulkan1.1 "$output.raw" -o "$output"
   spirv-val --target-env vulkan1.1 "$output"
 done
 python3 - "$work_dir" "$HERE/mvfg.comp" <<'EOF'
