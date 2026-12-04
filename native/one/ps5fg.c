@@ -186,7 +186,7 @@ static void sleep_ms(long ms) {
  * Pro 13.00, 2 of 2: the debugger's memory request into the game failed and the module's shader-compile thread went on at
  * address 0 right after a write() (the same crash a tester sent on 2026-12-04). The other tool sent after FRAME GEN ON
  * was fine, and so was the same order with frame generation off. So while the debugger's port is taken, frame
- * generation loads DBG_WAIT_S after the world, when such a tool has finished; /data/ps5-fg-nodbgwait loads it at once.
+ * generation loads DBG_WAIT_S after the world, when such a tool has finished; /data/ps5-fg/switches/nodbgwait loads it at once.
  * The port is tested by binding it, not by connecting: the debugger never sees us. */
 #define DBG_PORT 744
 #define DBG_WAIT_S 25
@@ -739,11 +739,11 @@ int main(void) {
 #else
     if (debugger_port_taken()) {
         struct stat st;
-        if (stat("/data/ps5-fg-nodbgwait", &st) == 0) {
-            out("a debugger payload is running (port %d taken): loading at once (/data/ps5-fg-nodbgwait)\n", DBG_PORT);
+        if (stat("/data/ps5-fg/switches/nodbgwait", &st) == 0) {
+            out("a debugger payload is running (port %d taken): loading at once (/data/ps5-fg/switches/nodbgwait)\n", DBG_PORT);
         } else {
             out("a debugger payload is running (port %d taken, ps5debug): frame generation loads %d s after the world, so "
-                "a tool that writes into the game when the world appears has finished first (/data/ps5-fg-nodbgwait: "
+                "a tool that writes into the game when the world appears has finished first (/data/ps5-fg/switches/nodbgwait: "
                 "load at once)\n", DBG_PORT, DBG_WAIT_S);
             step("Frame generation loads in 25 seconds\n(a debugger payload is running). Keep playing.");
             for (int i = 0; i < DBG_WAIT_S * 40; i++) {
