@@ -219,7 +219,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", 2, {"PSSR 35%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
      "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
     {"↻", "Keep after restart", 2, {"OFF", "ON"},
-     "ON: these picks come back each launch (one short hitch\nonce loaded). Hazy distance after a change? Restart."},
+     "ON: these picks come back each launch (one short hitch\nonce loaded)."},
     {"◈", "Texture detail", 2, {"OFF", "AUTO"},
      "The game’s own texture LOD bias. AUTO: textures as\nsharp as the render size allows. Applies at once."},
 };
