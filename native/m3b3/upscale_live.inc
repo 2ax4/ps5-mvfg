@@ -872,12 +872,16 @@ static bool ul_fxo_swap(uint32_t how)
 }
 
 /* the frame worker, at each frame: the L3+R3 effect's images appearing (it started) -> their descriptors re-pointed now
- * (ul_fx_check above), not at the next poll; retried for a few frames while the game is still filling them in */
+ * (ul_fx_check above), not at the next poll; retried for a few frames while the game is still filling them in.
+ * Also after a game reset with the effect on (g17, 2026-12-04: a render change while the effect showed): the reset
+ * remakes its images at the same object addresses, and until the next poll its tonemap read an output-size image
+ * no pass draws - about a second of garbage */
 static uint64_t g_ul_fx_seen[2] = {};
 static uint32_t g_ul_fx_tries = 0;
+static uint64_t g_ul_fx_epoch = 0; /* the reset epoch (ul_fxo_epoch) the last check ran in */
 static void ul_fx_frame(void)
 {
-    const uint64_t c = ul_q(UL_FX_GLOBAL), m = ul_q(UL_FX_GLOBAL + 0x18);
+    const uint64_t c = ul_q(UL_FX_GLOBAL), m = ul_q(UL_FX_GLOBAL + 0x18), ep = ul_fxo_epoch();
     if (c != g_ul_fx_seen[0] || m != g_ul_fx_seen[1])
     {
         g_ul_fx_seen[0] = c;
@@ -886,13 +890,16 @@ static void ul_fx_frame(void)
         if (!c)
             g_fxo.seen_obj = 0; /* it ended: the game reuses the object's address, so the next start counts anew */
     }
+    else if ((c || m) && ep != g_ul_fx_epoch && !g_ul_fx_tries)
+        g_ul_fx_tries = 16; /* a reset ran (or runs) with the effect on: checked again once the layout is settled */
     if (!g_ul_fx_tries)
         return;
     if (!ul_fxo_layout_ok())
     {
-        g_ul_fx_tries = 0; /* a reset is on its way: the poll looks after it */
+        g_ul_fx_tries = 0; /* a reset is on its way or running: re-armed by its epoch once it is over */
         return;
     }
+    g_ul_fx_epoch = ep;
     g_ul_fx_tries--;
     if (ul_fx_check(true) == 2)
         g_ul_fx_tries = 0;

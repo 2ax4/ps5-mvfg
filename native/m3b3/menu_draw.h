@@ -864,6 +864,8 @@ static void md_render(uint16_t *cv, const md_view &v)
 #define MS_TY0 0u
 #define MS_TW (MS_W / 128u)
 #define MS_TH (MS_H / 128u)
+#define MS_BTX0 (MD_BUF_TPR - MS_TW) /* the status banner's first tile: the top-right corner (owner, 2026-12-04: where
+                                       * the console's own notifications show) */
 struct md_stats_view
 {
     int real_fps, total_fps; /* < 0: measuring */
@@ -876,6 +878,7 @@ struct md_stats_view
      * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
     const char *note1 = nullptr, *note2 = nullptr;
     bool rows = true;
+    bool right = false; /* the banner's lines against the picture's right edge (the banner alone, top right) */
 };
 /* white, amber when warm, red when hot */
 static md_rgb md_level_col(int v, int warn, int hot)
@@ -905,13 +908,15 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     const float x0 = 24.f, gap = 9.f, line = 34.f; /* a small margin from the screen's corner */
     char s[32];
     float y = 18.f;
+    /* a banner line's pen: the margin from the left, or as far from the right edge (its shadow inside the picture) */
+    const auto bx = [&](const char *s) { return v.right ? (float)MS_W - x0 - 2.f - md_text_w(MF_STAT, s, 1.f) : x0; };
     if (v.note1 && v.note1[0]) /* the status banner: pink like the menu's title line, its second line in the label grey */
     {
-        md_stext(cv, x0, y, v.note1, md_rgb{255, 120, 230});
+        md_stext(cv, bx(v.note1), y, v.note1, md_rgb{255, 120, 230});
         y += line;
         if (v.note2 && v.note2[0])
         {
-            md_stext(cv, x0, y, v.note2, LABEL);
+            md_stext(cv, bx(v.note2), y, v.note2, LABEL);
             y += line;
         }
         y += 6.f;

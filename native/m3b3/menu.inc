@@ -101,7 +101,7 @@ static bool menu_stats_on(void)
 {
     return (g_ival[IT_OVERLAY] & OVL_STATS) != 0;
 }
-/* THE STATUS BANNER (2026-12-03): one or two short lines in the top-left corner, in the stats overlay's picture,
+/* THE STATUS BANNER (2026-12-03): one or two short lines in the top-right corner (top left until 2026-12-04), in a picture the stats overlay's size,
  * shown whether the overlay is on or not. It says what frame generation is doing when the player has to wait:
  * starting (it takes a while after the game's world is reached), on, and a render / output change that waits for
  * the game's reset (a short hitch). Before the module is in the game nothing of ours can draw: that part is the
@@ -1685,7 +1685,7 @@ static void *menu_thread(void *arg)
                      (int)hdr != b_drawn_hdr))
         {
             md_stats_view bv = {};
-            bv.rows = false, bv.note1 = g_note[0], bv.note2 = g_note[1];
+            bv.rows = false, bv.right = true, bv.note1 = g_note[0], bv.note2 = g_note[1];
             md_render_stats(g_bpic.cv, bv);
             const int back = pic_back(g_bpic);
             md_convert(g_bpic.cv, g_bpic.col[back], g_bpic.alpha[back], hdr, MS_W, MS_H);
@@ -1768,12 +1768,12 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         if (f >= 0 && g_spic.hdr[f] == hdr)
             ly[n++] = md_layer{MS_TX0, MS_TY0, MS_TW, MS_TH, g_spic.col[f], g_spic.alpha[f], hdr};
     }
-    if (menu_note_on()) /* the banner: top left, under the stats overlay when that is on */
+    if (menu_note_on()) /* the banner: top right (the stats overlay keeps the top left) */
     {
         const int f = pic_claim(g_bpic);
         banner_claimed = true;
         if (f >= 0 && g_bpic.hdr[f] == hdr)
-            ly[n++] = md_layer{MS_TX0, stats_on ? MS_TY0 + MS_TH : MS_TY0, MS_TW, MS_TH, g_bpic.col[f], g_bpic.alpha[f], hdr};
+            ly[n++] = md_layer{MS_BTX0, MS_TY0, MS_TW, MS_TH, g_bpic.col[f], g_bpic.alpha[f], hdr};
     }
     if (!n)
         frame_copy(dst, src, bytes, gpu_src); /* nothing to blend (yet): the next frame has it */

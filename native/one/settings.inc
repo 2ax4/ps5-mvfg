@@ -97,11 +97,12 @@ static const struct {
     {ST_G_PICTURE, "color-subtle", "Color & contrast: subtle"},
     {ST_G_PICTURE, "color-vivid", "Color & contrast: vivid"},
     {ST_G_PICTURE, "color-cinema", "Color & contrast: cinema"},
-    /* m3b3/upscale_live.inc (every launch starts native: the module clears these three), one/patches.inc */
+    /* m3b3/upscale_live.inc (every launch starts native: the module clears these four, unless upscale-keep), one/patches.inc */
     {ST_G_SIZE, "upscaler-taa", "Upscaling > Upscaler: GAME TAA (none: OFF, the game's upscaler as shipped)"},
     {ST_G_SIZE, "output-4k", "Upscaling > Output: 4K (with GAME TAA; none: 1440p)"},
     {ST_G_SIZE, "render-1080", "Upscaling > Render resolution: 1080p"},
     {ST_G_SIZE, "render-720", "Upscaling > Render resolution: 720p"},
+    {ST_G_SIZE, "upscale-keep", "Upscaling > Keep after restart: ON (the picks above come back at every launch)"},
     {ST_G_SIZE, "profile-balanced", "launch render resolution: Balanced (58%, 2240x1260)"},
     {ST_G_SIZE, "profile-fast", "launch render resolution: Fast (55%, 2112x1188)"},
     {ST_G_SIZE, "profile-perf", "launch render resolution: Perf (52%, 1984x1116)"},
