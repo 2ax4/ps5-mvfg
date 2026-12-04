@@ -4,7 +4,9 @@ numpy):
     python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, a digit an item (IT_*)] [page 0-5]
         [the output the game runs at: 0 1440p, 1 4K]
         [the render the game launched with: 0 1440p, 1 1080p, -1 no Render resolution row]
-Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size)."""
+Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size).
+MD_DEFS (environment) adds compiler definitions, e.g. MD_DEFS='-DMD_VERSION="V0.9"' for pictures without the TEST label;
+MD_PRO=1 / MD_PRO_TAA=1 draw a PS5 Pro's Upscaling page (menu_preview.cpp)."""
 import os
 import subprocess
 import sys
@@ -24,8 +26,8 @@ page = sys.argv[5] if len(sys.argv) > 5 else '0'
 out_now = sys.argv[6] if len(sys.argv) > 6 else '-1'
 render_top = sys.argv[7] if len(sys.argv) > 7 else '0'
 
-subprocess.run(['g++', '-std=c++20', '-O2', '-mavx2', '-Wall', '-Wextra', '-o', BIN,
-                os.path.join(HERE, 'menu_preview.cpp')], check=True)
+subprocess.run(['g++', '-std=c++20', '-O2', '-mavx2', '-Wall', '-Wextra', *os.environ.get('MD_DEFS', '').split(), '-o',
+                BIN, os.path.join(HERE, 'menu_preview.cpp')], check=True)
 
 img = Image.open(src).convert('RGB')
 if img.size != (3840, 2160):

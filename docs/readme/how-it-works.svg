@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 430" width="1000" height="430" font-family="DejaVu Sans, Verdana, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e0e2a"/>
+      <stop offset="0.55" stop-color="#0e0c1c"/>
+      <stop offset="1" stop-color="#0b1a24"/>
+    </linearGradient>
+    <linearGradient id="gen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3a1240"/>
+      <stop offset="1" stop-color="#241046"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8c92b4"/>
+    </marker>
+    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1000" height="430" rx="22" fill="url(#bg)"/>
+
+  <!-- row 1: the game's own frames -->
+  <text x="40" y="58" font-size="15" font-weight="bold" letter-spacing="2" fill="#2ee6ff">THE GAME</text>
+  <text x="40" y="80" font-size="14" fill="#b0b6cc">renders 40 frames a second</text>
+  <rect x="250" y="38" width="150" height="58" rx="12" fill="#12263a" stroke="#2ee6ff" stroke-width="2"/>
+  <text x="325" y="64" font-size="16" font-weight="bold" fill="#ebfcff" text-anchor="middle">Real frame</text>
+  <text x="325" y="84" font-size="13" fill="#9fdcea" text-anchor="middle">picture + depth</text>
+  <rect x="800" y="38" width="150" height="58" rx="12" fill="#12263a" stroke="#2ee6ff" stroke-width="2"/>
+  <text x="875" y="64" font-size="16" font-weight="bold" fill="#ebfcff" text-anchor="middle">Next frame</text>
+  <text x="875" y="84" font-size="13" fill="#9fdcea" text-anchor="middle">picture + depth</text>
+  <line x1="410" y1="67" x2="790" y2="67" stroke="#3a4060" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="600" y="58" font-size="13" fill="#8c92b4" text-anchor="middle">25 ms</text>
+
+  <!-- row 2: frame generation -->
+  <text x="40" y="186" font-size="15" font-weight="bold" letter-spacing="2" fill="#ff5fe0">FRAME GEN</text>
+  <text x="40" y="208" font-size="14" fill="#b0b6cc">on the PS5's GPU</text>
+  <path d="M325 100 C325 126 470 116 522 136" fill="none" stroke="#8c92b4" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M875 100 C875 126 730 116 678 136" fill="none" stroke="#8c92b4" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="470" y="140" width="260" height="92" rx="16" fill="url(#gen)" stroke="#ff2fd6" stroke-width="2" filter="url(#glow)"/>
+  <text x="600" y="170" font-size="18" font-weight="bold" fill="#ffffff" text-anchor="middle">MOTION</text>
+  <text x="600" y="193" font-size="13" fill="#f0c8ec" text-anchor="middle">the game's motion vectors</text>
+  <text x="600" y="214" font-size="12" fill="#c8a8e8" text-anchor="middle">or FSR3 · or LSFG</text>
+  <rect x="250" y="160" width="190" height="68" rx="12" fill="#1a1630" stroke="#965aff" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="345" y="185" font-size="13" font-weight="bold" fill="#d8c8ff" text-anchor="middle">From the game's</text>
+  <text x="345" y="202" font-size="13" font-weight="bold" fill="#d8c8ff" text-anchor="middle">upscaler:</text>
+  <text x="345" y="219" font-size="12" fill="#b0a0e0" text-anchor="middle">motion vectors, depth</text>
+  <line x1="442" y1="194" x2="466" y2="194" stroke="#965aff" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="758" y1="194" x2="734" y2="194" stroke="#965aff" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="760" y="160" width="190" height="68" rx="12" fill="#1a1630" stroke="#965aff" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="855" y="185" font-size="13" font-weight="bold" fill="#d8c8ff" text-anchor="middle">Kept from the</text>
+  <text x="855" y="202" font-size="13" font-weight="bold" fill="#d8c8ff" text-anchor="middle">real frame:</text>
+  <text x="855" y="219" font-size="12" fill="#b0a0e0" text-anchor="middle">HUD, menus, the player</text>
+
+  <!-- row 3: what the TV shows -->
+  <text x="40" y="314" font-size="15" font-weight="bold" letter-spacing="2" fill="#f2f4fa">YOUR TV</text>
+  <text x="40" y="336" font-size="14" fill="#b0b6cc">shows 120 frames a second</text>
+  <line x1="600" y1="236" x2="600" y2="268" stroke="#8c92b4" stroke-width="2" marker-end="url(#arrow)"/>
+  <g font-size="14" font-weight="bold" text-anchor="middle">
+    <rect x="250" y="282" width="150" height="70" rx="12" fill="#12263a" stroke="#2ee6ff" stroke-width="2"/>
+    <text x="325" y="314" fill="#ebfcff">Real</text>
+    <text x="325" y="336" font-size="12" font-weight="normal" fill="#9fdcea">0 ms</text>
+    <rect x="433" y="282" width="150" height="70" rx="12" fill="url(#gen)" stroke="#ff2fd6" stroke-width="2"/>
+    <text x="508" y="314" fill="#ffffff">Generated</text>
+    <text x="508" y="336" font-size="12" font-weight="normal" fill="#f0c8ec">8.3 ms</text>
+    <rect x="617" y="282" width="150" height="70" rx="12" fill="url(#gen)" stroke="#ff2fd6" stroke-width="2"/>
+    <text x="692" y="314" fill="#ffffff">Generated</text>
+    <text x="692" y="336" font-size="12" font-weight="normal" fill="#f0c8ec">16.7 ms</text>
+    <rect x="800" y="282" width="150" height="70" rx="12" fill="#12263a" stroke="#2ee6ff" stroke-width="2"/>
+    <text x="875" y="314" fill="#ebfcff">Next real</text>
+    <text x="875" y="336" font-size="12" font-weight="normal" fill="#9fdcea">25 ms</text>
+  </g>
+  <text x="600" y="398" font-size="13" fill="#8c92b4" text-anchor="middle">40 → 120: two generated frames between real ones · 30 → 60: one</text>
+</svg>

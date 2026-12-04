@@ -16,14 +16,18 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, 'docs', 'social-preview.png')
 MENU_BG, MENU = '/tmp/social-bg.png', '/tmp/social-menu-sdr-crop.png'
 
-# 1. a plain dark 4K frame with a soft violet glow where the menu sits, and the V0.5 menu drawn over it
+VERSION = os.environ.get('MVFG_VERSION', 'V0.9')  # the menu's title line, without a TEST label
+
+# 1. a plain dark 4K frame with a soft violet glow where the menu sits, and the main page drawn over it
 fy, fx = np.mgrid[0:2160, 0:3840].astype(np.float32)
 fg = np.exp(-(((fx - 3070) / 900) ** 2 + ((fy - 1080) / 700) ** 2))
 frame = np.stack([8 + 10 * fg, 8 + 4 * fg, 18 + 22 * fg], -1).clip(0, 255).astype(np.uint8)
 Image.fromarray(frame).save(MENU_BG)
-# row 1 (Generator) selected; values: Frame generation AUTO, Generator MOTION, HUD boxes DETECT, the rest default
-subprocess.run(['python3', os.path.join(REPO, 'native', 'm3b3', 'menu_preview.py'), MENU_BG, '/tmp/social-menu', '1',
-                '0010000000', '0'], check=True, stdout=subprocess.DEVNULL)
+# row 2 (Generator) selected; values in IT_* order: Preset AUTO, Mode 40->120, Generator MOTION, Sharpness LOW,
+# Color & contrast OFF, the rest default
+subprocess.run(['python3', os.path.join(REPO, 'native', 'm3b3', 'menu_preview.py'), MENU_BG, '/tmp/social-menu', '2',
+                '00010', '0'], check=True, stdout=subprocess.DEVNULL,
+               env=dict(os.environ, MD_DEFS='-DMD_VERSION="%s"' % VERSION))
 W, H = 1280, 640
 FONTS = '/usr/share/fonts/truetype/dejavu/'
 BOLD, REG = FONTS + 'DejaVuSans-Bold.ttf', FONTS + 'DejaVuSans.ttf'
@@ -39,17 +43,19 @@ for (cx, cy, sx, sy, col, k) in [(140, 60, 520, 300, MAG, 0.22), (1180, 640, 560
     bg += g * np.array(col, np.float32) * k
 img = Image.fromarray(bg.clip(0, 255).astype(np.uint8)).convert('RGBA')
 
-# the menu: menu_preview.py's crop is the 4K frame's (2440, 304)-(3704, 1872); the panel sits at (154, 114)-(1110, 1454)
-# in it with a 46 px corner (menu_draw.h MD_INSET / MD_RAD). Outside the panel only the menu's glow is carried over
-# (the crop minus the frame it was drawn on), so it lands on this background without a box around it.
-CROP = (2440, 304, 3704, 1872)
-SEL = (118, 78, 1148, 1494)  # the panel and its glow, within the crop
+# the menu: menu_preview.py's crop is the 4K frame's (2440, 432)-(3704, 1744) (its RX/RY/RW/RH with 120 / 80 around);
+# the menu's 1024 x 1152 region sits at (120, 80) in it and the panel MD_INSET (34) inside that, with a 46 px corner
+# (menu_draw.h MD_W / MD_H / MD_INSET / MD_RAD). Outside the panel only the menu's glow is carried over (the crop minus
+# the frame it was drawn on), so it lands on this background without a box around it.
+CROP = (2440, 432, 3704, 1744)
+SEL = (118, 78, 1146, 1234)  # the menu's region (panel and glow), within the crop
+PANEL = (154, 114, 1110, 1198)
 crop = np.asarray(Image.open(MENU).convert('RGB').crop(SEL), np.float32)
 under = np.asarray(Image.open(MENU_BG).convert('RGB').resize((3840, 2160)).crop(CROP).crop(SEL), np.float32)
 panel = Image.new('L', (SEL[2] - SEL[0], SEL[3] - SEL[1]), 0)
-ImageDraw.Draw(panel).rounded_rectangle((154 - SEL[0] + 1, 114 - SEL[1] + 1, 1110 - SEL[0] - 1, 1454 - SEL[1] - 1), 45,
-                                        fill=255)
-mh = 596
+ImageDraw.Draw(panel).rounded_rectangle((PANEL[0] - SEL[0] + 1, PANEL[1] - SEL[1] + 1, PANEL[2] - SEL[0] - 1,
+                                         PANEL[3] - SEL[1] - 1), 45, fill=255)
+mh = 560
 mw = round(crop.shape[1] * mh / crop.shape[0])
 mx, my = W - mw - 44, (H - mh) // 2
 
@@ -99,7 +105,7 @@ for i, (txt, col) in enumerate([('30 → 60', CYAN), ('40 → 120 FPS', MAG)]):
 
 # feature pills, as the menu's value pills
 f_pill = ImageFont.truetype(BOLD, 21)
-pills = [['MOTION VECTORS', 'ANY FIRMWARE'], ['IN-GAME MENU', 'YOUR XML PATCHES']]
+pills = [['MOTION VECTORS', 'FSR3 · LSFG'], ['IN-GAME MENU', 'ANY FIRMWARE']]
 py = 352
 for row in pills:
     x = L
