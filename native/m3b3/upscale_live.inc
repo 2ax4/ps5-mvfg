@@ -397,6 +397,7 @@ static bool ul_request_reset(const char *why, bool say)
 #define UL_FLAG_NOHAZEFIX "/data/ps5-fg-nohazefix" /* the heat-haze input left as the game makes it (live) */
 #define UL_HAZE_MAX (8ull << 20)
 static uint64_t g_ul_hz_gen = 0;         /* render thread: the target last handled */
+static volatile bool g_ul_hz_off = false; /* worker -> render thread: UL_FLAG_NOHAZEFIX (no stat on the render thread) */
 static volatile uint64_t g_ul_hz_n = 0;  /* targets handled (the worker logs each new one) */
 static struct
 {
@@ -429,7 +430,8 @@ static void ul_haze_after_reset(void) /* render thread, after the apply */
 {
     if (*(const volatile uint8_t *)(uintptr_t)UL_IN_RESET != 0)
         return;
-    if (sw_on(UL_FLAG_NOHAZEFIX)) /* off: nothing written; the next reset after it is removed is handled as usual */
+    if (__atomic_load_n(&g_ul_hz_off, __ATOMIC_ACQUIRE)) /* off: nothing written; once removed, a target that changed
+                                                          * meanwhile is zeroed at the next frame */
         return;
     const uint64_t obj = *(const volatile uint64_t *)(uintptr_t)UL_HAZE_IN;
     const uint64_t desc = mv_ld(mv_ld(mv_ld(obj, 8), 0x28), 0x18);
@@ -1169,6 +1171,7 @@ static void ul_fxo_check(void)
 static void ul_poll(void)
 {
     ul_haze_log();
+    __atomic_store_n(&g_ul_hz_off, sw_on(UL_FLAG_NOHAZEFIX), __ATOMIC_RELEASE); /* read here, used by the render thread */
     if (!__atomic_load_n(&g_ul_ready, __ATOMIC_ACQUIRE))
         return;
     /* the Upscaler switch */
