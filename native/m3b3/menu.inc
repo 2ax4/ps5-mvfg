@@ -1317,6 +1317,7 @@ struct menu_pic
 };
 static menu_pic g_mpic = {nullptr, {}, {}, {}, -1, -1}; /* the menu */
 static menu_pic g_spic = {nullptr, {}, {}, {}, -1, -1}; /* the stats overlay */
+static menu_pic g_bpic = {nullptr, {}, {}, {}, -1, -1}; /* the status banner (its own picture, the stats overlay's size) */
 static volatile int g_mstat_real = -1, g_mstat_gen = -1; /* fps for the status chips and the overlay; -1 measuring */
 static volatile uint32_t g_mstat_seq = 0;
 static uint64_t g_mstat_t = 0, g_mstat_real0 = 0, g_mstat_gen0 = 0;
@@ -1369,7 +1370,7 @@ static void pic_hide(menu_pic &p)
 #define STATS_ALPHA_BYTES ((size_t)MS_TW * MS_TH * MD_TILE_TEXELS)
 #define MENU_MEM_BYTES                                                                                                 \
     (MENU_CV_BYTES + 2u * MENU_COL_BYTES + 2u * MENU_ALPHA_BYTES + STATS_CV_BYTES + 2u * STATS_COL_BYTES +             \
-     2u * STATS_ALPHA_BYTES + 64u)
+     2u * STATS_ALPHA_BYTES + STATS_CV_BYTES + 2u * STATS_COL_BYTES + 2u * STATS_ALPHA_BYTES + 64u)
 /* both canvases and all four pictures out of one block (every part a multiple of 64 bytes) */
 static void menu_carve(void *mem)
 {
@@ -1383,7 +1384,12 @@ static void menu_carve(void *mem)
     g_spic.col[0] = (uint32_t *)p, p += STATS_COL_BYTES;
     g_spic.col[1] = (uint32_t *)p, p += STATS_COL_BYTES;
     g_spic.alpha[0] = p, p += STATS_ALPHA_BYTES;
-    g_spic.alpha[1] = p;
+    g_spic.alpha[1] = p, p += STATS_ALPHA_BYTES;
+    g_bpic.cv = (uint16_t *)p, p += STATS_CV_BYTES;
+    g_bpic.col[0] = (uint32_t *)p, p += STATS_COL_BYTES;
+    g_bpic.col[1] = (uint32_t *)p, p += STATS_COL_BYTES;
+    g_bpic.alpha[0] = p, p += STATS_ALPHA_BYTES;
+    g_bpic.alpha[1] = p;
     __atomic_store_n(&g_mmem_ready, true, __ATOMIC_RELEASE); /* last: the menu thread starts from it */
 }
 /* bring-up (lsfg_test.cpp, its own thread, right after mvfg_init - the allocator is externally synchronized): the
@@ -1636,12 +1642,16 @@ static void *menu_thread(void *arg)
             ul_was = ul;
         }
         const bool note = menu_note_on();
-        const bool open = g_menu_open, stats = menu_stats_on() || note;
+        const bool open = g_menu_open, stats = menu_stats_on();
+        static uint32_t b_drawn_seq = 0;
+        static int b_drawn_hdr = -1;
         if (!open)
             pic_hide(g_mpic), drawn_hdr = -1;
         if (!stats)
             pic_hide(g_spic), s_drawn_hdr = -1;
-        if (!open && !stats)
+        if (!note)
+            pic_hide(g_bpic), b_drawn_hdr = -1;
+        if (!open && !stats && !note)
         {
             usleep(20000);
             continue;
@@ -1666,19 +1676,23 @@ static void *menu_thread(void *arg)
         /* the stats overlay: once a second (new fps, new readings), or when the format changes */
         const uint32_t st = g_mstat_seq;
         const uint64_t now = tsc();
-        static uint32_t s_drawn_note = 0;
-        static bool s_drawn_note_on = false;
+        /* the status banner: only when its text changes (it has no numbers of its own to refresh) */
+        if (note && (__atomic_load_n(&g_bpic.front, __ATOMIC_SEQ_CST) < 0 || g_note_seq != b_drawn_seq ||
+                     (int)hdr != b_drawn_hdr))
+        {
+            md_stats_view bv = {};
+            bv.rows = false, bv.note1 = g_note[0], bv.note2 = g_note[1];
+            md_render_stats(g_bpic.cv, bv);
+            const int back = pic_back(g_bpic);
+            md_convert(g_bpic.cv, g_bpic.col[back], g_bpic.alpha[back], hdr, MS_W, MS_H);
+            pic_publish(g_bpic, back, hdr);
+            b_drawn_seq = g_note_seq, b_drawn_hdr = hdr;
+        }
         if (stats && (__atomic_load_n(&g_spic.front, __ATOMIC_SEQ_CST) < 0 || st != s_drawn_stat ||
-                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 1000000000ull ||
-                      g_note_seq != s_drawn_note || note != s_drawn_note_on))
+                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 1000000000ull))
         {
             md_stats_view sv = {};
-            sv.rows = menu_stats_on();
-            if (sv.rows)
-                stats_sample(sv);
-            if (note)
-                sv.note1 = g_note[0], sv.note2 = g_note[1];
-            s_drawn_note = g_note_seq, s_drawn_note_on = note;
+            stats_sample(sv);
             md_render_stats(g_spic.cv, sv);
             const int back = pic_back(g_spic);
             md_convert(g_spic.cv, g_spic.col[back], g_spic.alpha[back], hdr, MS_W, MS_H);
@@ -1732,9 +1746,9 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
     }
     g_menu_last_show = tsc();
     const bool hdr = menu_hdr_now();
-    md_layer ly[2];
+    md_layer ly[3];
     int n = 0;
-    bool menu_claimed = false, stats_claimed = false;
+    bool menu_claimed = false, stats_claimed = false, banner_claimed = false;
     if (g_menu_open)
     {
         const int f = pic_claim(g_mpic);
@@ -1742,12 +1756,20 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         if (f >= 0 && g_mpic.hdr[f] == hdr)
             ly[n++] = md_layer{MD_TX0, MD_TY0, MD_TW, MD_TH, g_mpic.col[f], g_mpic.alpha[f], hdr};
     }
-    if (menu_stats_on() || menu_note_on())
+    const bool stats_on = menu_stats_on();
+    if (stats_on)
     {
         const int f = pic_claim(g_spic);
         stats_claimed = true;
         if (f >= 0 && g_spic.hdr[f] == hdr)
             ly[n++] = md_layer{MS_TX0, MS_TY0, MS_TW, MS_TH, g_spic.col[f], g_spic.alpha[f], hdr};
+    }
+    if (menu_note_on()) /* the banner: top left, under the stats overlay when that is on */
+    {
+        const int f = pic_claim(g_bpic);
+        banner_claimed = true;
+        if (f >= 0 && g_bpic.hdr[f] == hdr)
+            ly[n++] = md_layer{MS_TX0, stats_on ? MS_TY0 + MS_TH : MS_TY0, MS_TW, MS_TH, g_bpic.col[f], g_bpic.alpha[f], hdr};
     }
     if (!n)
         frame_copy(dst, src, bytes, gpu_src); /* nothing to blend (yet): the next frame has it */
@@ -1771,6 +1793,8 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         pic_release(g_mpic);
     if (stats_claimed)
         pic_release(g_spic);
+    if (banner_claimed)
+        pic_release(g_bpic);
 }
 
 /* the present thread, every shown frame: real and generated fps, once a second (while the menu, the overlay or the

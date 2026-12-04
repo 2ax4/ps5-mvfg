@@ -148,6 +148,16 @@ static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEvery launch starts here (native 1440p).",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
+/* LAUNCH RES. while PSSR runs: it sets the game's own upscaler, which PSSR replaces (PSSR 35% keeps 1344x756) */
+static const char *const MD_RES_PSSR_HELP =
+    "For GAME TAA: PSSR 35% runs at its own 1344x756 and does\nnot use it. Applies at the next launch in GAME TAA.";
+/* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
+static const char *const MD_UPS_PRO_NEXT_HELP[2] = {
+    "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
+    "GAME TAA at the next launch: restart the game to apply.\nPSSR 35% runs until then."};
+/* the Render resolution row while a Pro runs PSSR */
+static const char *const MD_RENDER_PSSR_PRO_HELP =
+    "PSSR 35% renders at its own 1344x756. Pick GAME TAA\nabove (next launch) to change the render resolution.";
 /* OFF picked while a lower render runs and the game's reset did not take the launch render back */
 static const char *const MD_UPS_STUCK_HELP =
     "OFF at the next launch: the render could not go back\nwhile the game runs. Restart the game to apply.";
@@ -207,7 +217,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""}, /* values and help: MD_UPS_NAMES / MD_UPS_HELP (md_page_set) */
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
-    {"✦", "Pro upscaler", 2, {"PSSR 35%", "GAME TAA"},
+    {"✦", "Upscaler", 2, {"PSSR 35%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
      "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
@@ -260,7 +270,7 @@ struct md_state
     bool out_off;    /* the Output row greyed: Upscaler OFF, or no live output */
     bool ups_stuck;  /* Upscaler OFF picked, but the hook stays in until the next launch (upscale_live.inc) */
     bool ups_greyed; /* the Upscaler row can change nothing (no live upscaler, or another launch render) */
-    bool pro;        /* a PS5 Pro: the Upscaling page starts with the Pro's choice, PSSR 35% or GAME TAA (next launch) */
+    bool pro;        /* a PS5 Pro: its Upscaler row is PSSR 35% / GAME TAA (next launch) while one of them runs */
     bool pro_taa;    /* this launch runs the Pro's TAA mode: live control of the game's TAA is on by itself */
     /* when set (menu.inc, with what runs now): the Upscaler and Render rows' help, the greyed Output row's help */
     const char *ups_help = nullptr, *render_help = nullptr, *out_off_help = nullptr;
@@ -296,6 +306,8 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.help = MD_HUD_HELP[v >= 0 && v <= HUD_OTHER ? v : 0];
         else if (id == IT_SAVE)
             it.help = s.save_help ? s.save_help : "";
+        else if (id == IT_RES && s.v[IT_UPSCALER] == UPS_PSSR) /* changeable: it is for GAME TAA */
+            it.help = MD_RES_PSSR_HELP;
         else if (id == IT_OUTPUT)
         {
             const int o = v == OUT_4K ? OUT_4K : OUT_1440;
@@ -310,7 +322,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             for (int j = 0; j < MD_MAX_VALS; j++)
                 it.vals[j] = j < it.nvals ? MD_RENDER_VALS[top + j] : nullptr;
             if (s.render_off)
-                it.greyed = true, it.help = MD_RENDER_OFF_HELP;
+                it.greyed = true, it.help = s.pro && s.v[IT_UPSCALER] == UPS_PSSR ? MD_RENDER_PSSR_PRO_HELP : MD_RENDER_OFF_HELP;
             else if (s.render_help)
                 it.help = s.render_help;
         }
@@ -323,6 +335,16 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                                                     : MD_UPS_HELP[v >= 0 && v < UPS_COUNT ? v : UPS_OFF];
             if (s.ups_greyed)
                 it.greyed = true;
+            if (v == UPS_PSSR) /* PSSR kept by hand: shown, not changeable here */
+                it.greyed = true;
+        }
+        else if (id == IT_TAAMODE) /* a Pro's Upscaler row: what runs now, or what the next launch runs */
+        {
+            const int now = s.pro_taa ? 1 : 0, pick = v == 1 ? 1 : 0;
+            if (pick != now)
+                it.help = MD_UPS_PRO_NEXT_HELP[pick];
+            else if (pick == 1 && s.ups_help)
+                it.help = s.ups_help; /* GAME TAA: the sizes it runs at now */
         }
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
@@ -334,11 +356,8 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
 static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
-    /* PSSR sets its own size: the launch resolution row does nothing while it runs, so it is not shown */
-    const bool pssr = s.v[IT_UPSCALER] == UPS_PSSR;
-    static const int PATCHES_ALL[] = {IT_RES, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
-    const int *const PATCHES = PATCHES_ALL + (pssr ? 1 : 0);
-    const int npatches = (int)(sizeof(PATCHES_ALL) / sizeof(PATCHES_ALL[0])) - (pssr ? 1 : 0);
+    static const int PATCHES[] = {IT_RES, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
+    const int npatches = (int)(sizeof(PATCHES) / sizeof(PATCHES[0]));
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;
@@ -358,23 +377,14 @@ static void md_build_pages(const md_state &s)
     md_page_set(2, PATCHES, npatches, s);
     /* no Render resolution row without the live render resolution in this session (another upscaler, or the hook
      * could not go in) */
-    /* 2026-12-03: one page for everything about upscaling, and only the rows that can do something now. A Pro's
-     * first row is its choice of upscaler (PSSR 35% or GAME TAA, next launch). While PSSR runs nothing else here can
-     * change, so nothing else is shown (the rows used to be there, locked, with the way out on another page). In the
-     * Pro's TAA mode live control is on by itself: no Upscaler row, the render resolution and the output follow. */
+    /* the Upscaling page: one Upscaler row. A Pro running PSSR 35% or the TAA mode: PSSR 35% / GAME TAA, next launch
+     * (IT_TAAMODE); otherwise the main's OFF / GAME TAA, live. Every row is shown; one that cannot change now is
+     * greyed with the reason (md_page_set) */
     int up[4], m = 0;
-    if (s.pro)
-        up[m++] = IT_TAAMODE;
-    if (!pssr && !s.pro_taa)
-        up[m++] = IT_UPSCALER;
-    if (!pssr)
-    {
-        up[m++] = IT_OUTPUT;
-        if (s.render_top >= 0)
-            up[m++] = IT_RENDER;
-    }
-    if (!m) /* never an empty page */
-        up[m++] = IT_UPSCALER;
+    up[m++] = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR) ? IT_TAAMODE : IT_UPSCALER;
+    up[m++] = IT_OUTPUT;
+    if (s.render_top >= 0)
+        up[m++] = IT_RENDER;
     md_page_set(4, up, m, s);
 }
 /* the row an item is on (-1: not on that page now) */
