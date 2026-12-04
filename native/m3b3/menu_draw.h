@@ -72,6 +72,7 @@ enum
     IT_UPSCALER, /* upscaling: the upscaler the game uses (MD_UPS_*) */
     IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
     IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % or the game's TAA (/data/ps5-fg-patch-ps5-preset-taa, next launch) */
+    IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg-upscale-keep, upscale_live.inc) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -145,7 +146,7 @@ enum
 #define MD_UPS_PICK 2
 static const char *const MD_UPS_NAMES[UPS_COUNT] = {"OFF", "GAME TAA", "PSSR"};
 static const char *const MD_UPS_HELP[UPS_COUNT] = {
-    "The game’s upscaler as shipped, nothing changed in it.\nEvery launch starts here (native 1440p).",
+    "The game’s upscaler as shipped, nothing changed in it.\nEach launch starts here unless Keep after restart is ON.",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
 /* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
@@ -216,6 +217,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
     {"✦", "Upscaler", 2, {"PSSR 35%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
      "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
+    {"↻", "Keep after restart", 2, {"OFF", "ON"},
+     "ON: these picks come back each launch (one short hitch\nonce loaded). Hazy distance after a change? Restart."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -379,11 +382,12 @@ static void md_build_pages(const md_state &s)
     /* the Upscaling page: one Upscaler row. A Pro running PSSR 35% or the TAA mode: PSSR 35% / GAME TAA, next launch
      * (IT_TAAMODE); otherwise the main's OFF / GAME TAA, live. Every row is shown; one that cannot change now is
      * greyed with the reason (md_page_set) */
-    int up[4], m = 0;
+    int up[5], m = 0;
     up[m++] = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR) ? IT_TAAMODE : IT_UPSCALER;
     up[m++] = IT_OUTPUT;
     if (s.render_top >= 0)
         up[m++] = IT_RENDER;
+    up[m++] = IT_ULKEEP;
     md_page_set(4, up, m, s);
 }
 /* the row an item is on (-1: not on that page now) */
