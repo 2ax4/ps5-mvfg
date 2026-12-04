@@ -31,6 +31,8 @@
 #include <pthread.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
@@ -178,6 +180,30 @@ static void step(const char *msg) {
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
+}
+/* A DEBUGGER PAYLOAD (2026-12-05). Other tools write into the game through ps5debug (port 744) at the moment the game's
+ * world appears - the same moment this payload loads frame generation. Both at once closed the game at launch on a PS5
+ * Pro 13.00, 2 of 2: the debugger's memory request into the game failed and the module's shader-compile thread went on at
+ * address 0 right after a write() (the same crash a tester sent on 2026-12-04). The other tool sent after FRAME GEN ON
+ * was fine, and so was the same order with frame generation off. So while the debugger's port is taken, frame
+ * generation loads DBG_WAIT_S after the world, when such a tool has finished; /data/ps5-fg-nodbgwait loads it at once.
+ * The port is tested by binding it, not by connecting: the debugger never sees us. */
+#define DBG_PORT 744
+#define DBG_WAIT_S 25
+static int debugger_port_taken(void) {
+    const int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0)
+        return 0;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(DBG_PORT);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    const int r = bind(s, (const struct sockaddr *)&a, sizeof(a));
+    const int e = errno;
+    close(s);
+    return r != 0 && e == EADDRINUSE;
 }
 static void raise_rights(void) {
     static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -711,6 +737,30 @@ int main(void) {
     out("control: the game is %s\nps5-fg: done\n", proc_stopped(pid) >= 0 ? "still running" : "gone");
     return 0;
 #else
+    if (debugger_port_taken()) {
+        struct stat st;
+        if (stat("/data/ps5-fg-nodbgwait", &st) == 0) {
+            out("a debugger payload is running (port %d taken): loading at once (/data/ps5-fg-nodbgwait)\n", DBG_PORT);
+        } else {
+            out("a debugger payload is running (port %d taken, ps5debug): frame generation loads %d s after the world, so "
+                "a tool that writes into the game when the world appears has finished first (/data/ps5-fg-nodbgwait: "
+                "load at once)\n", DBG_PORT, DBG_WAIT_S);
+            step("Frame generation loads in 25 seconds\n(a debugger payload is running). Keep playing.");
+            for (int i = 0; i < DBG_WAIT_S * 40; i++) {
+                sleep_ms(25);
+                poll_alloc_log(pid, base);
+                if (i % 40 == 39 && proc_stopped(pid) < 0) {
+                    out("the game closed while frame generation waited for the debugger's tool\nps5-fg: done\n");
+                    return 1;
+                }
+            }
+            if (find_game() != pid) {
+                out("the game restarted while frame generation waited: close it and send this again\nps5-fg: done\n");
+                return 1;
+            }
+            out("waited %d s for the debugger's tool -> loading frame generation\n", DBG_WAIT_S);
+        }
+    }
     watch_registrations(pid, base, "before the module load");
     step("Frame generation is loading.\nIt takes up to a minute. Keep playing, do not close the game.");
     const int r = m3b3c_main();

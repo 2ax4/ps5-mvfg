@@ -121,6 +121,7 @@ static const struct {
     {ST_G_OVERLAY, "stats", "the stats overlay"},
     {ST_G_OVERLAY, "quiet", "no loading-step notifications on screen"},
     {ST_G_OVERLAY, "noauto", "Auto-launch OFF: launches run without frame generation until the launcher starts again"},
+    {ST_G_OVERLAY, "nodbgwait", "frame generation loads at once even while a debugger payload (port 744) runs"},
     /* diagnostics and A/B switches: loop_label_inline.inc, mvfg.inc, fsr3.inc, lsfg_hdr.inc, mvcalib.inc, dcbprobe.inc,
      * padhook.inc, m3b3c.c, one/cave.inc */
     {ST_G_DIAG, "hidegens", "only the real frames are shown, the generation keeps running (A/B)"},
