@@ -363,6 +363,23 @@ static uint32_t take_buffer(int32_t handle)
     return b;
 }
 
+/* the next of our buffers if it is free right now (take_buffer's test, no waiting), else -1: the early copy of a real
+ * frame takes a buffer before the last pair may be off the screen, and waiting for one there held the generated frame
+ * back a vblank (console, 2026-12-04: guard waits in 44 % of the jobs, from 2 %) - it then copies after the block */
+static uint64_t g_lat_no_buf = 0;
+static int take_buffer_now(int32_t handle)
+{
+    const uint32_t b = g_rr;
+    const int64_t p = vo_pending(handle);
+    if (p < 0 || g_buf_last[b] >= (int64_t)g_vo_flips - p - 1)
+    {
+        g_lat_no_buf++;
+        return -1;
+    }
+    g_rr = (g_rr + 1) & 3;
+    return (int)b;
+}
+
 /* a 4K frame copied with non-temporal stores: they bypass the CPU cache, so the GPU and the display read the
  * result with nothing flushed after, and the copy doesn't evict the game's working set. A source the GPU
  * wrote (the game's buffer, an LSFG output) has its CPU-cached lines dropped first (gpu_src): a line kept
@@ -2028,9 +2045,12 @@ static void present_frame_job(const frame_job &j)
             const bool one_gen = s.gens <= 1u;
             if (g_early && one_gen && j.post_slot < 0 && game_src && g_lat_precopy_on)
             {
-                pre_buf = (int)take_buffer((int32_t)j.f.handle);
-                menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], game_src, (size_t)g_buf_bytes, true);
-                g_lat_precopied++;
+                pre_buf = take_buffer_now((int32_t)j.f.handle);
+                if (pre_buf >= 0)
+                {
+                    menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], game_src, (size_t)g_buf_bytes, true);
+                    g_lat_precopied++;
+                }
             }
 #if G6_MVFG
             /* sharpened: the picture shown is the block's, done once its first dispatches are (the sharpening comes
@@ -2051,11 +2071,14 @@ static void present_frame_job(const frame_job &j)
                 ps5vk_flush_cpu_cache((const void *)g_lat_fence, 4);
                 if ((int32_t)(*g_lat_fence - j.post_fence) >= 0 || marker_reached(j.seq))
                 {
-                    pre_buf = (int)take_buffer((int32_t)j.f.handle);
-                    menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], g_post_mapped[j.post_slot],
-                                    (size_t)g_buf_bytes, true);
-                    pre_post = true;
-                    g_lat_precopied_post++;
+                    pre_buf = take_buffer_now((int32_t)j.f.handle);
+                    if (pre_buf >= 0)
+                    {
+                        menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], g_post_mapped[j.post_slot],
+                                        (size_t)g_buf_bytes, true);
+                        pre_post = true;
+                        g_lat_precopied_post++;
+                    }
                 }
             }
 #endif
