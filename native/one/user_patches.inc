@@ -133,6 +133,39 @@ static int up_known_crash(const char *b, const struct xp_entry *e) {
     return 0;
 }
 
+/* V0.9 TEST 7 (owner, 2026-12-04: "have the elf dictate res and stuff"): entries that set the frame rate, the output
+ * size or the render share are unavailable - the mod sets these itself (Mode / Frame rate, the Upscaling page, its own
+ * PSSR and TAA patches). An "AP8 - Native 60 - PSSR 35%" preset kept the game's PSSR and its own 60 fps limit running,
+ * so the Upscaling page found no live upscaler and the 40 LOCK stood aside. The sites are the ones every frame-rate,
+ * "1080p" and "PSSR scale" entry seen writes (XML addresses); an entry with a line on any of them goes whole.
+ * /data/ps5-fg/switches/allow-res-patches lets them run anyway (for testing). */
+#ifndef UP_ALLOW_RES
+#define UP_ALLOW_RES "/data/ps5-fg/switches/allow-res-patches"
+#endif
+#define UP_RES_WHY "the mod sets resolution and frame rate" /* "Cannot be used: ..." fits one line */
+static const uint32_t UP_RES_SITES[] = {
+    0x04373db4u, 0x04373dc9u, 0x04373dd7u,                         /* output size target */
+    0x04373e51u, 0x04373e57u, 0x04373ecdu, 0x04373ef3u,             /* frame-rate limit */
+    0x044d2bc8u, 0x044d2be1u, 0x045ec831u,                          /* frame-rate limit */
+    0x0afab49cu, 0x0afab4a0u,                                       /* the game's frame step (GP_STEP_SITE) */
+    0x048a3300u, 0x0891c8a8u, 0x08922321u,                          /* flip interval */
+    0x066eadc0u,                                                    /* the TAA upscaler's render size ("1080p") */
+    0x066e6bc5u,                                                    /* PSSR's render share ("PSSR scale 35 %") */
+};
+static int up_res_entry(const char *b, const struct xp_entry *e) {
+    struct stat st;
+    if (stat(UP_ALLOW_RES, &st) == 0)
+        return 0;
+    static struct xp_line l;
+    size_t pos = e->body;
+    char lwhy[XP_WHY_MAX];
+    while (xp_entry_line(e, b, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+        for (size_t i = 0; i < sizeof(UP_RES_SITES) / sizeof(UP_RES_SITES[0]); i++)
+            if (up_overlaps(l.addr, l.len, UP_RES_SITES[i], 1u))
+                return 1;
+    return 0;
+}
+
 static void up_load_file(const char *path, const char *shown) {
     if (up_nfiles >= UP_MAX_FILES) {
         out("your patches: more than %d files, %s not read\n", UP_MAX_FILES, shown);
@@ -196,6 +229,8 @@ static void up_load_file(const char *path, const char *shown) {
             snprintf(why, sizeof(why), "it patches %s, not eboot.bin", e->appelf);
         else if (up_known_crash(b, e))
             snprintf(why, sizeof(why), "%s", UP_CRASH_WHY);
+        else if (up_res_entry(b, e))
+            snprintf(why, sizeof(why), "%s", UP_RES_WHY);
         else {
             char flag[512];
             struct stat st;

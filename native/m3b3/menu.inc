@@ -101,7 +101,7 @@ static bool menu_stats_on(void)
 {
     return (g_ival[IT_OVERLAY] & OVL_STATS) != 0;
 }
-/* THE STATUS BANNER (2026-12-03): one or two short lines in the top-left corner, in the stats overlay's picture,
+/* THE STATUS BANNER (2026-12-03): one or two short lines in the top-right corner (top left until 2026-12-04), in a picture the stats overlay's size,
  * shown whether the overlay is on or not. It says what frame generation is doing when the player has to wait:
  * starting (it takes a while after the game's world is reached), on, and a render / output change that waits for
  * the game's reset (a short hitch). Before the module is in the game nothing of ours can draw: that part is the
@@ -599,7 +599,7 @@ static void menu_ups_helps(int ups, bool greyed, const char **ups_help, const ch
                  st == 1 ? " Switching..." : "");
     const char *l1;
     if (greyed)
-        l1 = menu_ul_ready() ? "Needs Launch resolution QUALITY 1440P (Game patches)."
+        l1 = menu_ul_ready() ? "Needs the game's own 1440p launch: restart the game."
                              : "Not available yet: the game’s upscaler is not hooked.";
     else if (st == 2)
         l1 = ups == UPS_TAA ? "Applies at the game’s next reset, or a restart."
@@ -966,6 +966,7 @@ static void menu_read_switches(void)
     g_ival[IT_FLOW] = flag_on("flow100") ? 3 : flag_on("flow75") ? 2 : flag_on("flow50") ? 1 : 0;
     g_ival[IT_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_ival[IT_ANTILAG] = flag_on("antilag") ? 1 : 0;
+    g_ival[IT_ULKEEP] = flag_on("upscale-keep") ? 1 : 0;
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
@@ -1029,6 +1030,7 @@ static void menu_write_switches(void)
     flag_set("flow100", g_ival[IT_FLOW] == 3);
     flag_set("lsfg-hdr", g_ival[IT_LSFGHDR] == 1);
     flag_set("antilag", g_ival[IT_ANTILAG] == 1); /* live: antilag_poll reads /data/ps5-fg/switches/antilag */
+    flag_set("upscale-keep", g_ival[IT_ULKEEP] == 1); /* read at the next launch (ul_start_native) */
     flag_set("stats", (g_ival[IT_OVERLAY] & OVL_STATS) != 0); /* at once (the menu thread follows the value) */
     /* the game patches: the one payload applies them at the next launch (native/one/patches.inc). GPU memory and the
      * close game fix are no menu rows any more: GPU memory goes on by itself where it is needed, the close fix is on
@@ -1039,9 +1041,11 @@ static void menu_write_switches(void)
     flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
     flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 1); /* TAA mode on a Pro (native/one/patches.inc) */
     /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
-    flag_set("profile-balanced", g_ival[IT_RES] == 1);
-    flag_set("profile-fast", g_ival[IT_RES] == 2);
-    flag_set("profile-perf", g_ival[IT_RES] == 3);
+    /* no Launch resolution row any more: the game launches at its own size, RENDER RESOLUTION picks the render live */
+    g_ival[IT_RES] = 0;
+    flag_set("profile-balanced", false);
+    flag_set("profile-fast", false);
+    flag_set("profile-perf", false);
     flag_set("noauto", g_ival[IT_AUTO] == 1);
     if (g_ival[IT_UPSCALER] != UPS_PSSR) /* live: upscale_live.inc puts its hook in / out */
         flag_set("upscaler-taa", g_ival[IT_UPSCALER] == UPS_TAA);
@@ -1681,7 +1685,7 @@ static void *menu_thread(void *arg)
                      (int)hdr != b_drawn_hdr))
         {
             md_stats_view bv = {};
-            bv.rows = false, bv.note1 = g_note[0], bv.note2 = g_note[1];
+            bv.rows = false, bv.right = true, bv.note1 = g_note[0], bv.note2 = g_note[1];
             md_render_stats(g_bpic.cv, bv);
             const int back = pic_back(g_bpic);
             md_convert(g_bpic.cv, g_bpic.col[back], g_bpic.alpha[back], hdr, MS_W, MS_H);
@@ -1764,12 +1768,12 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         if (f >= 0 && g_spic.hdr[f] == hdr)
             ly[n++] = md_layer{MS_TX0, MS_TY0, MS_TW, MS_TH, g_spic.col[f], g_spic.alpha[f], hdr};
     }
-    if (menu_note_on()) /* the banner: top left, under the stats overlay when that is on */
+    if (menu_note_on()) /* the banner: top right (the stats overlay keeps the top left) */
     {
         const int f = pic_claim(g_bpic);
         banner_claimed = true;
         if (f >= 0 && g_bpic.hdr[f] == hdr)
-            ly[n++] = md_layer{MS_TX0, stats_on ? MS_TY0 + MS_TH : MS_TY0, MS_TW, MS_TH, g_bpic.col[f], g_bpic.alpha[f], hdr};
+            ly[n++] = md_layer{MS_BTX0, MS_TY0, MS_TW, MS_TH, g_bpic.col[f], g_bpic.alpha[f], hdr};
     }
     if (!n)
         frame_copy(dst, src, bytes, gpu_src); /* nothing to blend (yet): the next frame has it */
@@ -1833,14 +1837,22 @@ static void menu_install(void)
     g_menu_dms_mib = dms >> 20;
     g_menu_model = dms < (INT64_C(8) << 30) ? 0 : dms < (INT64_C(13056) << 20) ? 1 : 2; /* as native/one/patches.inc */
 #if G6_MVVIEW
-    ul_start_native(); /* upscale_live.inc: the Upscaling rows start native each launch (before they are read) */
+    ul_start_native(); /* upscale_live.inc: the Upscaling rows start native each launch unless Keep after restart (before they are read) */
 #endif
     /* the Pro's TAA mode: live control of the game's TAA and the 720p render go on by themselves - the mode is made for
      * that size (about PSSR 35%'s cost; at the launch size it does not hold 40), and it took three steps on two pages.
      * One change from the launch size, which is the clean one. The Render resolution row changes it from there. */
     g_taa_launched = g_menu_model == 2 && flag_on("patch-ps5-preset-taa");
 #if G6_MVVIEW
-    if (g_taa_launched)
+    if (g_taa_launched && sw_on(UL_FLAG_KEEP))
+    {
+        /* Keep after restart: the render (and output) picked last time stay - only GAME TAA is the mode's own */
+        sw_set(UL_FLAG_TAA, true);
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "menu: the Pro's TAA mode - GAME TAA switched on; render %s kept (Keep "
+                                                       "after restart)\n",
+             sw_on(UL_FLAG_720) ? "720p" : sw_on(UL_FLAG_1080) ? "1080p" : "as launched");
+    }
+    else if (g_taa_launched)
     {
         sw_set(UL_FLAG_TAA, true);
         sw_set(UL_FLAG_720, true);

@@ -159,8 +159,7 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   resolution below, at once; `PSSR` shown when kept on a Pro), Output (`1440P`, the default / `4K`, at once; greyed at
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
   4K, at once; greyed while the Upscaler is OFF).
-- **Game patches:** Launch resolution (`QUALITY 1440P` stock / `BALANCED 1260P` / `FAST 1188P` / `PERF 1116P`, next
-  launch), Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather,
+- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather,
   Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
   XML patches.
 

@@ -539,7 +539,7 @@ static int switch_is_normal(const char *sw) {
     static const char *const SAME[] = {"patches",     "presets",      "loader.txt", "loader-prev.txt", "auto.txt",
                                        "auto.pid",    "autoarm",      "armed.pid",  "events.txt",      "sensors.txt",
                                        "m2inj.txt",   "pad.txt",      "preset-list.txt", "xml-list.txt", "uimask-ok.txt",
-                                       "profile.txt"};
+                                       "profile.txt", "preset-auto", "quiet"};
     static const char *const START[] = {"flow", "patch-", "xml-", "profile-"};
     for (size_t i = 0; i < sizeof(FG_SETTINGS) / sizeof(FG_SETTINGS[0]); i++)
         if (!strcmp(sw, FG_SETTINGS[i]))

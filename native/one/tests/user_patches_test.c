@@ -58,8 +58,9 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
 }
 
 #define UP_HOST_TEST 1
-static char g_dir[256], g_psp[300], g_ours[300], g_list[300], g_flag[300], g_allow[300];
+static char g_dir[256], g_psp[300], g_ours[300], g_list[300], g_flag[300], g_allow[300], g_allow_res[300];
 #define UP_ALLOW_WEATHER g_allow
+#define UP_ALLOW_RES g_allow_res
 #define UP_PSP_XML g_psp
 #define UP_DIR g_ours
 #define UP_LIST g_list
@@ -300,6 +301,7 @@ static void test_apply(const char *repo_xml) {
     snprintf(g_list, sizeof(g_list), "%s/list.txt", g_dir);
     snprintf(g_flag, sizeof(g_flag), "%s/xml-", g_dir);
     snprintf(g_allow, sizeof(g_allow), "%s/allow-weather-fix", g_dir);
+    snprintf(g_allow_res, sizeof(g_allow_res), "%s/allow-res-patches", g_dir);
     mkdir(g_ours, 0777);
     size_t len;
     char *x = slurp(repo_xml, &len);
@@ -386,15 +388,38 @@ static void test_apply(const char *repo_xml) {
     for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++)
         switch_on(on[i]);
     up_load();
-    CHECK(up_want == 11, "switched on and usable: %d (11 expected)", up_want);
+    CHECK(up_want == 10, "switched on and usable: %d (10 expected: \"60 FPS\" is a frame-rate entry)", up_want);
     /* the allow switch makes the Weather fix usable again (it is switched on above), and gone again without it */
     mkdir(g_allow, 0777);
     up_load();
-    CHECK(find("Weather") && find("Weather")->state == UP_WANT && up_want == 12, "Weather: usable with the allow switch (%d, want %d)",
+    CHECK(find("Weather") && find("Weather")->state == UP_WANT && up_want == 11, "Weather: usable with the allow switch (%d, want %d)",
           find("Weather") ? find("Weather")->state : -1, up_want);
     rmdir(g_allow);
     up_load();
-    CHECK(find("Weather") && find("Weather")->state == UP_NA && up_want == 11, "Weather: unavailable again (want %d)", up_want);
+    CHECK(find("Weather") && find("Weather")->state == UP_NA && up_want == 10, "Weather: unavailable again (want %d)", up_want);
+    /* V0.9 TEST 7: entries that set the frame rate, the output size or the render share are unavailable - the mod sets
+     * these (the PS Patch System file here is the repo's XML: its frame-rate and PSSR scale entries are such entries) */
+    static const char *const RES[] = {"60 FPS", "Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Locked 40 FPS (120 Hz)",
+                                      "PSSR scale 35 % (1344x756 at 4K)"};
+    for (size_t i = 0; i < sizeof(RES) / sizeof(RES[0]); i++) {
+        const struct up_ent *r = find(RES[i]);
+        CHECK(r && r->state == UP_NA && strcmp(r->why, UP_RES_WHY) == 0, "%s: unavailable (%d \"%s\")", RES[i],
+              r ? r->state : -1, r ? r->why : "");
+    }
+    static const char *const NOT_RES[] = {"Motion blur off (cleaner generated frames)", "PSSR off (frame generation on backports that keep PSSR)",
+                                          "PSSR jitter 128 phases (for PSSR 35 %)", "PS5 preset on PS5 Pro with TAA", "Good"};
+    for (size_t i = 0; i < sizeof(NOT_RES) / sizeof(NOT_RES[0]); i++) {
+        const struct up_ent *r = find(NOT_RES[i]);
+        CHECK(r && strcmp(r->why, UP_RES_WHY) != 0, "%s: not a resolution / frame-rate entry (%d \"%s\")", NOT_RES[i],
+              r ? r->state : -1, r ? r->why : "");
+    }
+    /* so no player entry writes the game's frame step, and "40 LOCK" goes on by itself with 120 Hz FORCED (patches.inc) */
+    CHECK(up_wants_site(0x0afab4a0u, 4) == 0, "the frame step is not written by a player entry (no allow switch)");
+    /* the allow switch makes them usable again; it stays for the rest of this test (the apply checks write "60 FPS") */
+    mkdir(g_allow_res, 0777);
+    up_load();
+    CHECK(find("60 FPS") && find("60 FPS")->state == UP_WANT && up_want == 11, "60 FPS: usable with the allow switch (%d, want %d)",
+          find("60 FPS") ? find("60 FPS")->state : -1, up_want);
     /* 0.6: a switched-on frame-rate entry ("60 FPS" writes the game's frame step) keeps "40 LOCK" from going on by
      * itself with 120 Hz FORCED (patches.inc) */
     CHECK(up_wants_site(0x0afab4a0u, 4) == 1, "the frame step is written by a switched-on entry");

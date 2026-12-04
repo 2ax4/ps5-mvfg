@@ -27,6 +27,13 @@ static void out(const char *fmt, ...) {
     if (strlen(g_out) + strlen(line) < sizeof(g_out))
         strcat(g_out, line);
 }
+/* what profiles.inc gives settings.inc */
+static int fg_edit_applied = 0;
+static int g_auto_dropped = 0;
+static void fg_auto_request_drop(const char *why) {
+    (void)why;
+    g_auto_dropped++;
+}
 static char g_top[64], g_root[128], g_dir[96], g_xml[96];
 #define ST_ROOT g_root
 #define ST_DIR g_dir
@@ -175,7 +182,10 @@ static void test_first_run(void) {
 static void test_edit(void) {
     edit("#lsfg", "lsfg");
     edit("mvfg", "#mvfg");
+    fg_edit_applied = 0, g_auto_dropped = 0;
     launch();
+    CHECK(fg_edit_applied == 1 && g_auto_dropped == 1, "edit: a pending AUTO request is dropped (%d / %d)",
+          fg_edit_applied, g_auto_dropped);
     CHECK(is_dir(sw("lsfg")), "edit: lsfg turned on, as a folder (what the menu and the PC tools make)");
     CHECK(!there(sw("mvfg")), "edit: mvfg turned off");
     CHECK(there(sw("patch-noblur")), "edit: a switch not edited stays");

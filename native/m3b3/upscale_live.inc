@@ -59,6 +59,7 @@
 #define UL_FLAG_720 "/data/ps5-fg/switches/render-720"
 /* 4K output with GAME TAA, switched through the game's reset like the render (point 1 above) */
 #define UL_FLAG_OUT4K "/data/ps5-fg/switches/output-4k"
+#define UL_FLAG_KEEP "/data/ps5-fg/switches/upscale-keep" /* the menu's Keep after restart: no ul_start_native clearing */
 #define UL_POST_1440 0x3f2aaaabu /* 2/3: the game's own post-chain scale */
 #define UL_POST_4K 0x3f800000u   /* 1.0 */
 #define UL_LOG "/data/ps5-fg/logs/ps5-worker.txt"
@@ -97,6 +98,7 @@ static volatile uint32_t g_ul_mode = UL_KEEP;    /* wanted: the worker writes, t
 static volatile uint32_t g_ul_applied = UL_KEEP; /* the mode the current images were made with (latched in a reset) */
 static volatile uint64_t g_ul_s10_calls = 0;       /* slot 10 calls since the hook went in (queries + size setups) */
 static volatile uint64_t g_ul_s10_reset_calls = 0; /* of those, calls while the game's reset runs */
+static uint64_t g_ul_req_s10 = 0; /* g_ul_s10_reset_calls when the last reset was requested */
 static volatile uint64_t g_ul_latches = 0;         /* new modes taken over inside a reset */
 static volatile uint32_t g_ul_s10_last[3] = {};    /* the last call in a reset: mode, +0x90 bits, +0x94 bits */
 static uint64_t g_ul_resets_req = 0, g_ul_req_tsc = 0;
@@ -286,6 +288,13 @@ static void ul_start_native(void)
     static int done = 0;
     if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL))
         return;
+    if (sw_on(UL_FLAG_KEEP)) /* Keep after restart: the picks stay; ul_poll takes them once the renderer is up */
+    {
+        flog(UL_LOG, "upscale: Keep after restart ON: Upscaler %s, output %s, render %s from the last session\n",
+             sw_on(UL_FLAG_TAA) ? "GAME TAA" : "OFF", sw_on(UL_FLAG_OUT4K) ? "4K" : "1440p",
+             sw_on(UL_FLAG_720) ? "720" : sw_on(UL_FLAG_1080) ? "1080" : "as launched");
+        return;
+    }
     sw_set(UL_FLAG_TAA, false);
     sw_set(UL_FLAG_OUT4K, false);
     sw_set(UL_FLAG_1080, false);
@@ -364,6 +373,7 @@ static bool ul_request_reset(const char *why, bool say)
     if (!ul_fxo_reset_ok())
         return false; /* the L3+R3 effect's own memory: the game's goes back at a frame's end first (below) */
     g_ul_req_tsc = tsc();
+    g_ul_req_s10 = __atomic_load_n(&g_ul_s10_reset_calls, __ATOMIC_ACQUIRE); /* the calls inside it: from here */
     g_ul_req_open = true;
     g_ul_resets_req++;
     *(volatile uint8_t *)(uintptr_t)UL_RESET_PENDING = 1; /* what the game's 0x852f9a0 does */
@@ -862,12 +872,25 @@ static bool ul_fxo_swap(uint32_t how)
 }
 
 /* the frame worker, at each frame: the L3+R3 effect's images appearing (it started) -> their descriptors re-pointed now
- * (ul_fx_check above), not at the next poll; retried for a few frames while the game is still filling them in */
+ * (ul_fx_check above), not at the next poll; retried for a few frames while the game is still filling them in.
+ * Also after a game reset with the effect on (g17, 2026-12-04: a render change while the effect showed): the reset
+ * remakes its images at the same object addresses, and until the next poll its tonemap read an output-size image
+ * no pass draws - about a second of garbage */
 static uint64_t g_ul_fx_seen[2] = {};
 static uint32_t g_ul_fx_tries = 0;
+static uint64_t g_ul_fx_epoch = 0; /* the reset epoch (ul_fxo_epoch) the last check ran in */
+/* the game's images as they stand: our render on, no reset pending or running (the game's own two bytes). Unlike
+ * ul_fxo_layout_ok it does not wait for the poll to close our request (g_ul_req_open): the frames right after a reset
+ * already read the remade images, and the poll's own check came up to a second later (g17b). The own memory
+ * (ul_fxo_*) keeps the stricter gate */
+static bool ul_fx_frame_ok(void)
+{
+    return __atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE) && g_ul_applied != UL_KEEP &&
+           *(volatile uint8_t *)(uintptr_t)UL_RESET_PENDING == 0 && *(volatile uint8_t *)(uintptr_t)UL_IN_RESET == 0;
+}
 static void ul_fx_frame(void)
 {
-    const uint64_t c = ul_q(UL_FX_GLOBAL), m = ul_q(UL_FX_GLOBAL + 0x18);
+    const uint64_t c = ul_q(UL_FX_GLOBAL), m = ul_q(UL_FX_GLOBAL + 0x18), ep = ul_fxo_epoch();
     if (c != g_ul_fx_seen[0] || m != g_ul_fx_seen[1])
     {
         g_ul_fx_seen[0] = c;
@@ -876,13 +899,16 @@ static void ul_fx_frame(void)
         if (!c)
             g_fxo.seen_obj = 0; /* it ended: the game reuses the object's address, so the next start counts anew */
     }
+    else if ((c || m) && ep != g_ul_fx_epoch && !g_ul_fx_tries)
+        g_ul_fx_tries = 16; /* a reset ran (or runs) with the effect on: checked again once the layout is settled */
     if (!g_ul_fx_tries)
         return;
-    if (!ul_fxo_layout_ok())
+    if (!ul_fx_frame_ok())
     {
-        g_ul_fx_tries = 0; /* a reset is on its way: the poll looks after it */
+        g_ul_fx_tries = 0; /* a reset is on its way or running: re-armed by its epoch once it is over */
         return;
     }
+    g_ul_fx_epoch = ep;
     g_ul_fx_tries--;
     if (ul_fx_check(true) == 2)
         g_ul_fx_tries = 0;
@@ -1070,10 +1096,10 @@ static void ul_poll(void)
         __atomic_add_fetch(&g_ul_resets_done, 1u, __ATOMIC_RELEASE); /* mvfg_poll looks for the UI layer again */
         flog(UL_LOG, "upscale: the game's reset ran within %.0f ms of the request; slot-10 calls inside resets %llu -> "
                      "%llu (all calls incl. size queries %llu); images now made with %s (latches %llu)%s\n",
-             (double)TSC_NS(g_ul_req_tsc, tsc()) / 1e6, (unsigned long long)s10_seen, (unsigned long long)s10,
+             (double)TSC_NS(g_ul_req_tsc, tsc()) / 1e6, (unsigned long long)g_ul_req_s10, (unsigned long long)s10,
              (unsigned long long)__atomic_load_n(&g_ul_s10_calls, __ATOMIC_ACQUIRE), ul_name(g_ul_applied),
              (unsigned long long)__atomic_load_n(&g_ul_latches, __ATOMIC_ACQUIRE),
-             s10 == s10_seen ? " - NO slot-10 call inside it: the mode was not taken" : "");
+             s10 == g_ul_req_s10 ? " - NO slot-10 call inside it: the mode was not taken" : "");
     }
     if (s10 != s10_seen)
     {

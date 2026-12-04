@@ -97,11 +97,12 @@ static const struct {
     {ST_G_PICTURE, "color-subtle", "Color & contrast: subtle"},
     {ST_G_PICTURE, "color-vivid", "Color & contrast: vivid"},
     {ST_G_PICTURE, "color-cinema", "Color & contrast: cinema"},
-    /* m3b3/upscale_live.inc (every launch starts native: the module clears these three), one/patches.inc */
+    /* m3b3/upscale_live.inc (every launch starts native: the module clears these four, unless upscale-keep), one/patches.inc */
     {ST_G_SIZE, "upscaler-taa", "Upscaling > Upscaler: GAME TAA (none: OFF, the game's upscaler as shipped)"},
     {ST_G_SIZE, "output-4k", "Upscaling > Output: 4K (with GAME TAA; none: 1440p)"},
     {ST_G_SIZE, "render-1080", "Upscaling > Render resolution: 1080p"},
     {ST_G_SIZE, "render-720", "Upscaling > Render resolution: 720p"},
+    {ST_G_SIZE, "upscale-keep", "Upscaling > Keep after restart: ON (the picks above come back at every launch)"},
     {ST_G_SIZE, "profile-balanced", "launch render resolution: Balanced (58%, 2240x1260)"},
     {ST_G_SIZE, "profile-fast", "launch render resolution: Fast (55%, 2112x1188)"},
     {ST_G_SIZE, "profile-perf", "launch render resolution: Perf (52%, 1984x1116)"},
@@ -114,6 +115,7 @@ static const struct {
     {ST_G_PATCH, "patch-ps5-preset-off", "leaves out the PS5 preset with PSSR (on by default on a Pro with PSSR)"},
     {ST_G_PATCH, "nopssr", "PSSR off on a Pro: the game's own upscaler at its own size"},
     {ST_G_PATCH, "allow-weather-fix", "lets the XML \"Weather fix\" run with frame generation (it crashed the game; for testing)"},
+    {ST_G_PATCH, "allow-res-patches", "lets XML entries that set the frame rate, output size or render share run (the mod sets these; for testing)"},
     /* m3b3/menu.inc + one/sensors.inc, one/ps5fg.c, native/auto */
     {ST_G_OVERLAY, "stats", "the stats overlay"},
     {ST_G_OVERLAY, "quiet", "no loading-step notifications on screen"},
@@ -397,10 +399,12 @@ static int st_apply_edit(const char *when) {
         else if (r < 0)
             failed++;
     }
-    if (on[0] || off[0])
+    if (on[0] || off[0]) {
         out("settings: settings.txt was edited (%s) - turned on:%s; turned off:%s%s\n", when, on[0] ? on : " none",
             off[0] ? off : " none", failed ? "; some could not be changed (above)" : "");
-    else
+        fg_edit_applied = 1; /* profiles.inc: a choice - no AUTO over it, no automatic profile after it */
+        fg_auto_request_drop("settings.txt was edited");
+    } else
         out("settings: settings.txt was edited (%s), but every switch it names is already as it asks%s\n", when,
             failed ? " or could not be changed (above)" : "");
     if (bad)
