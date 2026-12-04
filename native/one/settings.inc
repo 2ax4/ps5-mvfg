@@ -132,6 +132,7 @@ static const struct {
     {ST_G_DIAG, "pool", "the device-memory pool, as on a Pro (when the console reading is wrong)"},
     {ST_G_DIAG, "noearlysnap", "the early motion snapshot off (live)"},
     {ST_G_DIAG, "earlysnap-taa", "the early snapshot with the game's own upscaler (read once at start)"},
+    {ST_G_DIAG, "patch-fx-lifetime-off", "L3+R3 effect: its images' lifetimes left as shipped (TAA mode)"},
     {ST_G_DIAG, "nofxown", "L3+R3 effect at a lower render: no memory of its own (V0.9 TEST 6 fix off)"},
     {ST_G_DIAG, "lsfg-rawcheck", "self-test of the raw-view words: LSFG must look exactly as without them (live)"},
     {ST_G_DIAG, "test-copy", "copy mode: the generated frames are copies of the real one (the generation's GPU cost)"},

@@ -113,6 +113,16 @@ ps5_preset_taa = [(0x004f3447, "0442ff0d", "8c37ba09"),
                   (0x0882a973, "d8cccb05", "60c28601"),
                   (0x0891ca7b, "d0abbc05", "58a17701"),
                   (0x08f6eab8, "948b5705", "1c811201")]
+# THE L3+R3 EFFECT'S IMAGE LIFETIMES (2026-12-04, bsk; found with Swordpdf's handoff on the effect, confirmed live on the
+# Pro 11.60). The effect's images are transient: each create in 0x386a0e0 gets "mov edi, first | last << 16" (passes),
+# and the allocator (0x8530c20) lends a resource's 64 KiB pages to later resources after its last pass. When the render
+# is smaller than the output, the descriptor fix (m3b3/upscale_live.inc, ul_fx_check) makes the effect's tonemap, blur
+# and composite (about passes 0xa5-0xa7) read the render-size colour (last pass 0x92) and mask (0xaa) - after their
+# pages may belong to another image: red / green 8x8 blocks at 1152..1280 and 1536 wide, clean at other sizes only by
+# the packing. Both get the output-size pair's last pass, 0xac: with this, 1152x648 .. 1280x720 are clean. Costs pool
+# space while they live - only for a render below the output (the payload applies it in the Pro's TAA mode).
+fx_lifetime = [(0x03c6a184, "bf83009200", "bf8300ac00"),
+               (0x03c6a1e0, "bf8300aa00", "bf8300ac00")]
 # base PS5: the game reserves its GPU memory as ONE 6236 MiB (0x185c00000) direct-memory block, and the size is an
 # imm64 at exactly 10 places, all comparing it with one "used" counter (going over budget only raises a soft per-frame
 # flag). A base PS5 has ~76 MiB left after it - too little for the frame generation's 4 display buffers and memory -
@@ -167,6 +177,7 @@ variants = [
   ("PSSR texture bias for 35 %", "PS5 Pro with PSSR at 35 %: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51), about what the game uses at its own PSSR size. Less sparkle on foliage; distant textures slightly softer.", "bsk193", pssr_lodbias),
   ("PS5 preset on PS5 Pro with PSSR", "The game uses the base PS5's graphics configuration on a Pro, PSSR kept: more frames a second.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("PS5 preset on PS5 Pro with TAA", "PS5 Pro with PSSR off: the game uses the base PS5's graphics configuration and its own TAA upscaler. No flashing dots where bright sky shows through foliage; softer than PSSR.", "Criminal, Raul (VI-Patch)", ps5_preset_taa),
+  ("L3+R3 effect image lifetimes (render below output)", "Keeps the L3+R3 / aim / throw effect's render-size images alive until the effect's last read, so no other image reuses their memory first (red / green blocks at some render sizes). For a render below the output only.", "bsk", fx_lifetime),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
   ("Dynamic weather", "Experimental. Skips the calendar forecast and lets the weather cycle pick from all 181 of the game's cycles (rain, clouds, storms), not only the region's sunny list.", "HSgod", weather_fix),
@@ -199,7 +210,7 @@ if len(sys.argv) > 3:
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
-           "PS5 preset on PS5 Pro with TAA": "ps5-preset-taa",
+           "PS5 preset on PS5 Pro with TAA": "ps5-preset-taa", "L3+R3 effect image": "fx-lifetime",
            "PS5 preset": "ps5-preset", "Dynamic weather": "weather"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))

@@ -157,6 +157,12 @@
       <Line Type="bytes" Address="0x08f6eab8" Value="1c811201" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="L3+R3 effect image lifetimes (render below output)" Note="Keeps the L3+R3 / aim / throw effect's render-size images alive until the effect's last read, so no other image reuses their memory first (red / green blocks at some render sizes). For a render below the output only." Author="bsk" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x03c6a184" Value="bf8300ac00" />
+      <Line Type="bytes" Address="0x03c6a1e0" Value="bf8300ac00" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Skip intro logos" Note="Skips the logo movie at startup." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x04877f43" Value="c7470801000000eb0f" />

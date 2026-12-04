@@ -354,6 +354,16 @@ int one_patch_game(int pid) {
                         GP_PATCHES[i].name, id);
             }
         }
+        /* the L3+R3 effect's image lifetimes (make_xml.py fx_lifetime): on with the Pro's TAA mode, whose render goes
+         * below its output; /data/ps5-fg-patch-fx-lifetime-off leaves it out */
+        if (strcmp(id, "fx-lifetime") == 0 && !want[i] && gp_taa_mode() && model == GP_MODEL_PRO && !pssr_live &&
+            !gp_on("fx-lifetime-off"))
+        {
+            want[i] = 1;
+            if (!said)
+                out("game patches: \"%s\" on with TAA mode (/data/ps5-fg-patch-fx-lifetime-off turns it off)\n",
+                    GP_PATCHES[i].name);
+        }
         /* the TAA preset: a Pro only, and only with PSSR off (its switch turns PSSR off; on a copy where PSSR could
          * not be switched off it must not go on - its first 22 places are the PSSR preset's) */
         if (strcmp(id, "ps5-preset-taa") == 0 && want[i] && (pssr_live || model != GP_MODEL_PRO)) {
