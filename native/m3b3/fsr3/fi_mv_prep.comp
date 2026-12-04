@@ -30,8 +30,24 @@ layout(push_constant) uniform PC
     uint rh;
 } pc;
 
+#ifdef FROM_SNAP
+/* pass 17 (FSR3_P_MV_PREP_SNAP): with PSSR the game's motion + depth are read where MOTION's early snapshot put them
+ * (mvfg.inc es_record: mvfg.comp pass 0 in the game's own stream, before PSSR runs) - by the time this block runs, PSSR
+ * and the frames after it have reused the live images. Slot (seq+1) % 3, stride 2560, one uvec2 per texel:
+ * (packHalf2x16(motion), floatBitsToUint(depth)); NaN motion is already the game's (-10000, -10000) there (counted by
+ * pass 0 in tags.tag[9]). Binding 1 stays in the set layout (fsr3.inc t_mv_prep_snap) and is not read. */
+const uint SRW = 2560u, SRN = 2560u * 1440u;
+layout(std430, set = 0, binding = 0) readonly buffer Snap { uvec2 px[]; } snap;
+uvec2 snap_at(ivec2 q) { return snap.px[((pc.seq + 1u) % 3u) * SRN + uint(q.y) * SRW + uint(q.x)]; }
+#define READ_DEPTH(q) uintBitsToFloat(snap_at(q).y)
+#define READ_MOTION(q) unpackHalf2x16(snap_at(q).x)
+#else
+/* (macros, not functions: pass 11 compiles to the same SPIR-V as before pass 17 existed) */
 layout(set = 0, binding = 0) uniform texture2D motion_tex; // render size, R16G16_SFLOAT
 layout(set = 0, binding = 1) uniform texture2D depth_tex;  // render size, R32_SFLOAT (reversed-Z)
+#define READ_DEPTH(q) texelFetch(depth_tex, q, 0).x
+#define READ_MOTION(q) texelFetch(motion_tex, q, 0).xy
+#endif
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dmOut;  // 1280x720 g_fsr3_dm[(seq+1)%3]
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl1a;  // 1280x720 g_fg_lvl[0][1]
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl1b;  // 1280x720 g_fg_lvl[1][1]
@@ -87,14 +103,14 @@ void prep(uvec2 o)
         for (int dx = 0; dx < 2; ++dx)
         {
             ivec2 q = min(ivec2((vec2(o) + vec2(dx, dy) * 0.5 + 0.25) * k), hi);
-            float d = texelFetch(depth_tex, q, 0).x;
+            float d = READ_DEPTH(q);
             if (bad_float(d) || d < 0.0 || d > 1.0)
             {
                 cellBad = true;
                 d = 0.0;
             }
             float n = depth_to_nearness(d);
-            vec2 mv = texelFetch(motion_tex, q, 0).xy;
+            vec2 mv = READ_MOTION(q);
             if (bad_float(mv.x) || bad_float(mv.y))
             {
                 /* not counted as an overwritten texture (2026-12-03, owner's Pro, PSSR at 35 %): the game writes NaN in

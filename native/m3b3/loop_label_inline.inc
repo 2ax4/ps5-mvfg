@@ -1147,10 +1147,12 @@ static void inline_counters_append(void)
     lsfg_hdr_counters_append();
 #if G6_FSR3
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
-         "fsr3: %s (%s) ready %d fi_ready %d switches %llu blocks %llu generating %llu | luma %ux%u levels %d\n",
+         "fsr3: %s (%s) ready %d fi_ready %d switches %llu blocks %llu generating %llu | luma %ux%u levels %d | "
+         "vectors: early snapshot %llu, live %llu (snapshot pass %s)\n",
          g_fsr3_on ? "ON" : "off", g_fsr3_fi_ready ? "FI+OF" : "OF-only",
          (int)g_fsr3_ready, (int)g_fsr3_fi_ready, (unsigned long long)g_fsr3_switches,
-         (unsigned long long)g_fsr3_blocks, (unsigned long long)g_fsr3_gen_blocks, FSR3_LW, FSR3_LH, FSR3_LEVELS);
+         (unsigned long long)g_fsr3_blocks, (unsigned long long)g_fsr3_gen_blocks, FSR3_LW, FSR3_LH, FSR3_LEVELS,
+         (unsigned long long)g_fsr3_snap_blocks, (unsigned long long)g_fsr3_live_blocks, g_fsr3_snap_ok ? "ok" : "not built");
 #endif
     post_rcas_counters_append();
 #endif
