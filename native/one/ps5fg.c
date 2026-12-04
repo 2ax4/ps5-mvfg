@@ -38,6 +38,7 @@
 
 #include "reg_shared.h"
 #include "alloc_shared.h"
+#include "proc_write.h"
 
 int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
@@ -230,9 +231,10 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     uint8_t back[64];
     if (n > sizeof(back))
         return -1;
-    if (kernel_proc_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, back, n) == 0 && memcmp(back, src, n) == 0)
+    if (proc_copyin_paged(kernel_proc_copyin, pid, src, addr, n) == 0 && rd(pid, addr, back, n) == 0 &&
+        memcmp(back, src, n) == 0)
         return 0;
-    if (mdbg_copyin(pid, src, (intptr_t)addr, n) == 0 && rd(pid, addr, back, n) == 0 && memcmp(back, src, n) == 0)
+    if (proc_copyin_paged(mdbg_copyin, pid, src, addr, n) == 0 && rd(pid, addr, back, n) == 0 && memcmp(back, src, n) == 0)
         return 0;
     return -1;
 }

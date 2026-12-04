@@ -22,9 +22,10 @@ The compass is protected per pixel with 8-bit buffers (MOTION and FSR3): its cen
 game's own alpha, its letters by colour, its line by its rows - so the world behind it is interpolated like the rest of
 the picture instead of being held as a rectangle. With 10-bit buffers its box is kept from the nearer real frame.
 
-**Sharpening and colour** (the menu's Sharpness and Color & contrast rows; RCAS). With MOTION or FSR3 and 8-bit buffers
-the real frame is sharpened once and the generated frames are built from the sharpened pictures: one full-screen pass
-a real frame, where v0.7 ran five. LSFG and 10-bit buffers sharpen every shown frame, as before.
+**Sharpening and colour** (the menu's Sharpness and Color & contrast rows; RCAS). With MOTION or FSR3 the real frame
+is sharpened once and the generated frames are built from the sharpened pictures: one full-screen pass a real frame,
+where v0.7 ran five. 10-bit buffers too (`/data/ps5-fg/switches/sharp1-hdr-off` keeps the old way there); LSFG sharpens every
+shown frame, as before.
 
 **License: GPL-3.0-or-later** (see `LICENSE`). The payload links the GPL-3.0 PS5 Vulkan driver in `driver/`
 (`Copyright (C) 2026 Mihawk-99`), so the whole work is GPL-3.0. **Building: see `BUILD.md`.**
@@ -160,7 +161,7 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
   1440P while the Upscaler is OFF), Render resolution (`1440P` / `1080P` / `720P` at 1440P output, `1080P` / `720P` at
   4K, at once; greyed while the Upscaler is OFF).
 - **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic weather,
-  Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
+  Field of view (`110 %` .. `140 %`: a wider third-person view, next launch), Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started again), Your
   XML patches.
 
 **Everything on the console is in one folder, `/data/ps5-fg/`:**
@@ -274,13 +275,15 @@ is wide (`mvfg: motion vectors ...`, `fsr3: ...`). LSFG uses no motion vectors.
 
 **Stats overlay** (the menu's **Game patches** > **Overlay**): small text in the top-left corner - real and total fps (our
 own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan
-duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
+duty, APU power in watts. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
 game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
 
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
 UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the launch render resolution (`/data/ps5-fg/switches/profile-balanced|fast|perf`:
 1260p / 1188p / 1116p instead of the game's 1440p, display buffers stay 4K), motion blur, the game's FPS counter, skip
-intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg/switches/patch-weather`), GPU
+intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg/switches/patch-weather`), field of view
+(ZiZc3's VI-Patch view cave: third person 10-40 % wider, first person as shipped; `/data/ps5-fg/switches/patch-fov-110|120|130|140`,
+one at a time), GPU
 memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
 (Eizovoid's patch: no hang / CE-108255-1 closing after a save; on by default since v0.7, `/data/ps5-fg/switches/patch-closefix-off`
 turns it off). The payload applies
@@ -362,11 +365,14 @@ This project is built on its contributors' work. Thank you:
 - **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (from their
   FPS unlocker; no code included).
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch)): the "Skip intro logos"
-  patch.
+  patch and the "Field of view" code (VI-Patch's view cave, `src/asm/fov.asm` + `fov_fp.asm`, GPL-3.0; its bytes as
+  VI-Patch publishes them).
+- **[@Kemerd](https://github.com/Kemerd)** ([Broadside-RT](https://github.com/Kemerd/Broadside-RT), GPL-3.0): the
+  projection filter and widen rule the "Field of view" code is built on.
 - **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
 - **[@HSgod](https://github.com/HSgod)** ([ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6),
   GPL-3.0): the "Dynamic weather" patch sites (its `weather_fix` and 181-cycle fix; no code included).
 - **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
-  overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
+  overlay reads the temperatures, CPU use, GPU clock, fan and APU power (no code included).
 - **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):
   the 120 Hz output call that "120 Hz forced" makes, which the payload now makes itself.

@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.9 TEST 7"
+#define MD_VERSION "V0.9 TEST 9"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -73,6 +73,8 @@ enum
     IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg/switches/antilag) */
     IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % or the game's TAA (/data/ps5-fg/switches/patch-ps5-preset-taa, next launch) */
     IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg/switches/upscale-keep, upscale_live.inc) */
+    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg/switches/lodbias-auto) */
+    IT_FOV,      /* game patches: Field of view (/data/ps5-fg/switches/patch-fov-110 .. -140, next launch) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -183,7 +185,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, Anti-Lag, scene changes, character guard, LSFG\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "Overlay, blur, intro, weather, auto-launch and your\nown XML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "Overlay, blur, intro, weather, view, auto-launch and\nyour own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
@@ -196,7 +198,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "LSFG in HDR", 2, {"OFF", "ON"}, "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
     {"✚", "Save as preset", 0, {}, ""}, /* help from md_state */
     {"▤", "Overlay", 4, {"OFF", "STATS", "GAME FPS", "BOTH"},
-     "STATS: real & total fps, temperatures, clocks (at once).\nGAME FPS: the game’s own counter (next launch)."},
+     "STATS: fps, temperatures, clocks, fan, APU watts (at once).\nGAME FPS: the game’s own counter (next launch)."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
@@ -218,7 +220,11 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", 2, {"PSSR 35%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
      "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
     {"↻", "Keep after restart", 2, {"OFF", "ON"},
-     "ON: these picks come back each launch (one short hitch\nonce loaded). Hazy distance after a change? Restart."},
+     "ON: these picks come back each launch (one short hitch\nonce loaded)."},
+    {"◈", "Texture detail", 2, {"OFF", "AUTO"},
+     "The game’s own texture LOD bias. AUTO: textures as\nsharp as the render size allows. Applies at once."},
+    {"◉", "Field of view", 5, {"OFF", "110 %", "120 %", "130 %", "140 %"},
+     "Wider third-person view (ZiZc3’s VI-Patch FOV);\nfirst person as shipped. Applies at the next launch."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -358,7 +364,7 @@ static void md_build_pages(const md_state &s)
      * picks the render live - live changes only go down from the launch size, so a lower launch only took sizes
      * away. /data/ps5-fg/switches/profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
      * when it writes the settings. */
-    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
+    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_FOV, IT_AUTO, IT_XML};
     const int npatches = (int)(sizeof(PATCHES) / sizeof(PATCHES[0]));
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
@@ -382,11 +388,11 @@ static void md_build_pages(const md_state &s)
     /* the Upscaling page: one Upscaler row. A Pro running PSSR 35% or the TAA mode: PSSR 35% / GAME TAA, next launch
      * (IT_TAAMODE); otherwise the main's OFF / GAME TAA, live. Every row is shown; one that cannot change now is
      * greyed with the reason (md_page_set) */
-    int up[5], m = 0;
+    int up[6], m = 0;
     up[m++] = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR) ? IT_TAAMODE : IT_UPSCALER;
     up[m++] = IT_OUTPUT;
     if (s.render_top >= 0)
-        up[m++] = IT_RENDER;
+        up[m++] = IT_RENDER, up[m++] = IT_LODBIAS; /* #195: texture detail, with the live render only */
     up[m++] = IT_ULKEEP;
     md_page_set(4, up, m, s);
 }
@@ -856,8 +862,8 @@ static void md_render(uint16_t *cv, const md_view &v)
 }
 
 /* ---- the stats overlay (top left): small text only - real and total fps, CPU temperature and use, GPU temperature
- * and clock, fan. The sensors are read the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them (menu.inc); the fps are
- * our own counts: real = the game's frames shown, total = everything shown (real + generated). ---- */
+ * and clock, fan, APU power. The sensors are read the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them (menu.inc);
+ * the fps are our own counts: real = the game's frames shown, total = everything shown (real + generated). ---- */
 #define MS_W 384
 #define MS_H 256
 #define MS_TX0 0u /* the region's first tile: the top-left corner */
@@ -873,7 +879,7 @@ struct md_stats_view
     int cpu_pct;             /* CPU use over all 8 cores; < 0: not available */
     int gpu_mhz;             /* GPU clock; < 0: not available */
     int fan_pct;             /* fan duty; < 0: not available */
-    int power_w;             /* SoC power; < 0: not available (not shown) */
+    int power_w;             /* APU (SoC) power, watts; < 0: not available */
     /* the status banner (2026-12-03): one or two lines above the readings, in capitals (MF_STAT has no small
      * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
     const char *note1 = nullptr, *note2 = nullptr;
@@ -951,6 +957,12 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_stext(cv, x0, y, "FAN", LABEL);
     md_num(s, sizeof(s), v.fan_pct, "%");
     md_stext(cv, c1, y, s, v.fan_pct < 0 ? LABEL : md_level_col(v.fan_pct, 70, 90));
+    /* APU 212 W (sceKernelGetSocPowerConsumption: its 8 lanes in mW, summed as PrefBar does, which calls it the SoC /
+     * APU power) */
+    y += line;
+    md_stext(cv, x0, y, "APU", LABEL);
+    md_num(s, sizeof(s), v.power_w, " W");
+    md_stext(cv, c1, y, s, v.power_w < 0 ? LABEL : VAL);
 }
 
 /* ---- the display layout ---- */

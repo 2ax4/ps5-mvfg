@@ -33,7 +33,10 @@
  * other output set's views removed first. A block that would need more is refused - logged, counted, real frames
  * only (a guard: with today's 3 + 5 split it cannot happen; the driver's drop itself cannot be detected).
  * The motion-vector generator samples the same ring and output views and unpacks the words itself (mvfg.comp px()),
- * so while it records, LSFG's raw views are all removed. */
+ * so while it records, LSFG's raw views are all removed.
+ * FSR3 sharpened once with 10-bit buffers (post_rcas.inc, 2026-12-03): right before its resolves, the ring views are
+ * swapped for the two sharpened pictures that resolve reads (fsr3_post_hw_views: pictures 2 + outputs <= 2, within
+ * the 5) - the pictures are 64KB_R_X 3840x2160 images at 2 MB like the ring's, so they take the same words. */
 
 #define LH_FMT_8888 56u    /* 8_8_8_8_UNORM: ps5vk's word for R8G8B8A8_UNORM (ps5vk_image.c) - the self-test */
 #define LH_FMT_2101010 50u /* 2_10_10_10_UNORM: ps5vk's word for A2B10G10R10_UNORM_PACK32 */
@@ -45,7 +48,8 @@
 #define LH_OTHER_SLOTS 0u
 #endif
 #define LH_BUDGET (LH_RAW_SLOTS - LH_OTHER_SLOTS)
-#define LH_VIEWS 7 /* [0..2] the ring images, [3 + 2 * g + t] output g of set t */
+#define LH_VIEWS 10   /* [0..2] the ring images, [3 + 2 * g + t] output g of set t, [7..9] post_rcas.inc's pictures */
+#define LH_RING_OUT 7 /* the ring and output views (lh_init); the pictures come with the sharpening pass (lh_post_views) */
 #define LH_LOG "/data/ps5-fg/logs/ps5-worker.txt"
 #define LH_RAWCHECK_FLAG "/data/ps5-fg/switches/lsfg-rawcheck"
 
@@ -87,8 +91,10 @@ static void lh_name(int i, char *buf, size_t n)
 {
     if (i < 3)
         snprintf(buf, n, "frame%d", i);
-    else
+    else if (i < LH_RING_OUT)
         snprintf(buf, n, "out[g%d][t%d]", (i - 3) / 2, (i - 3) % 2);
+    else
+        snprintf(buf, n, "post%d", i - LH_RING_OUT);
 }
 
 /* the views and addresses, once (the worker, the first time a block wants them): one line each, with the words */
@@ -96,7 +102,7 @@ static void lh_init(void)
 {
     g_lh_state = -1;
     bool ok = g_backend != nullptr;
-    for (int i = 0; g_backend && i < LH_VIEWS; i++)
+    for (int i = 0; g_backend && i < LH_RING_OUT; i++)
     {
         const uint32_t g = (uint32_t)(i - 3) / 2u, t = (uint32_t)(i - 3) % 2u;
         g_lh_view[i] = i < 3 ? g_backend->FrameView((uint64_t)i) : g_backend->OutputView(g, t);
@@ -141,6 +147,34 @@ static bool lh_install(uint32_t want, uint32_t fmt)
     return !over;
 }
 
+#if G6_FSR3
+/* the sharpening pass's three pictures (post_rcas.inc, once they exist): their views and mappings, one line each with
+ * the words. False when one is not usable - FSR3 with hardware 10-bit then does not sharpen once. */
+static bool g_lh_post_ok = false;
+static bool lh_post_views(const VkImageView view[3], void *const mapped[3])
+{
+    bool ok = true;
+    for (int p = 0; p < 3; p++)
+    {
+        const int i = LH_RING_OUT + p;
+        g_lh_view[i] = view[p];
+        g_lh_addr[i] = (uintptr_t)mapped[p];
+        uint32_t w[8];
+        lh_words(g_lh_addr[i], LH_FMT_2101010, w);
+        char name[24];
+        lh_name(i, name, sizeof(name));
+        const bool good = g_lh_view[i] != VK_NULL_HANDLE && g_lh_addr[i] != 0 && (g_lh_addr[i] & 0x1fffffu) == 0;
+        flog(LH_LOG,
+             "lsfg-hdr: %s view %p addr %p%s words(2_10_10_10) %08x %08x %08x %08x %08x %08x %08x %08x\n", name,
+             (void *)g_lh_view[i], (void *)g_lh_addr[i], good ? "" : " (NOT USABLE: no view, no mapping or not 2 MB aligned)",
+             w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        ok = ok && good;
+    }
+    g_lh_post_ok = ok;
+    return ok;
+}
+#endif
+
 /* worker_frame, before it takes this frame's ring image and records the block (a history Reset is only safe there):
  * the views' descriptors for this block. False when its generated frames must not be shown (10-bit buffers and no
  * 10-bit path for them). */
@@ -165,6 +199,24 @@ static bool fsr3_hw_hdr_prepare(uint32_t gens, uint32_t target)
         return false;
     }
     uint32_t want = 0x7u; /* 3 ring images */
+    const uint32_t n = gens < 1u ? 1u : gens > 2u ? 2u : gens;
+    for (uint32_t g = 0; g < n; g++)
+        want |= 1u << (3u + 2u * g + (target & 1u));
+    return lh_install(want, LH_FMT_2101010);
+}
+
+/* FSR3 sharpened once with hardware 10-bit (fsr3.inc, right before its resolves - every pass before them has recorded
+ * with the ring's views): the resolve reads pictures (r + 2) % 3 and r in place of the ring's frames, so those two
+ * carry the 2_10_10_10 words now, with this block's outputs; the ring's are removed. lsfg_hdr_prepare puts the ring's
+ * back for the next block. False: nothing of ours is installed (the caller resolves in software). */
+static bool fsr3_post_hw_views(uint32_t r, uint32_t gens, uint32_t target)
+{
+    if (!g_lh_post_ok || g_lh_state != 1 || r > 2u)
+    {
+        lh_install(0, 0);
+        return false;
+    }
+    uint32_t want = (1u << (LH_RING_OUT + (r + 2u) % 3u)) | (1u << (LH_RING_OUT + r));
     const uint32_t n = gens < 1u ? 1u : gens > 2u ? 2u : gens;
     for (uint32_t g = 0; g < n; g++)
         want |= 1u << (3u + 2u * g + (target & 1u));

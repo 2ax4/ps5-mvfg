@@ -124,6 +124,9 @@ static VkDescriptorSet g_fsr3_set_fi_resolve[3][3][2][2] = {}; /* [frame r 0..2]
 static VkDescriptorSet g_fsr3_set_fi_resolve_post[3][3][2][2] = {};
 static bool g_fsr3_post_sets = false; /* they exist */
 static bool g_fsr3_post_pre = false;  /* this block's resolves read them */
+/* lsfg_hdr.inc: with hardware 10-bit, the two pictures the resolve reads carry the 2_10_10_10 words in place of the
+ * ring's (false: nothing installed - resolve in software) */
+static bool fsr3_post_hw_views(uint32_t r, uint32_t gens, uint32_t target);
 static inline VkDescriptorSet fsr3_fi_set(uint32_t r, uint32_t dms, uint32_t g, uint32_t t)
 {
     return g_fsr3_post_pre ? g_fsr3_set_fi_resolve_post[r][dms][g][t] : g_fsr3_set_fi_resolve[r][dms][g][t];
@@ -807,6 +810,17 @@ static void fsr3_fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set,
         ps5vk_ps5_set_flags(g_vkdevice, g_driver_flags);
 }
 
+/* the resolve's pass for this block. Sharpened once with hardware 10-bit (post_rcas.inc): every view the passes before
+ * it read is the ring's, so only now, after them, do the two pictures it reads take the ring's 2_10_10_10 words
+ * (lsfg_hdr.inc); if they cannot, nothing of ours is installed and it resolves in software (bit 0, pass 16). */
+static int fsr3_post_res_pass(int res_pass, uint32_t r, uint32_t gens, uint32_t target, uint32_t *flags)
+{
+    if (!g_fsr3_post_pre || !g_fsr3_hw_hdr || fsr3_post_hw_views(r, gens, target))
+        return res_pass;
+    *flags |= 1u;
+    return FSR3_P_FI_RESOLVE_SW;
+}
+
 static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
 {
     /* an HDR switch changes how every frame is encoded: the history's frames are the other encoding */
@@ -963,11 +977,12 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             }
             pc.w = FSR3_OW;
             pc.h = FSR3_OH;
+            const int rp = fsr3_post_res_pass(res_pass, r, gens, target, &pc.flags);
             for (uint32_t g = 0; g < gens; g++)
             {
                 pc.t = (g == 0u) ? t0 : t1;
                 pc.dir = g;
-                fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
+                fsr3_dispatch_ex(cmd, rp, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                                  (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
             }
             g_fsr3_gen_blocks++;
@@ -1137,11 +1152,12 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             mvfg_uimask_check(cmd, seq, g_fg_set_resolve[r][0][target & 1u], sw_hdr, g_fg_hdr);
         pc.w = FSR3_OW;
         pc.h = FSR3_OH;
+        const int rp = fsr3_post_res_pass(res_pass, r, gens, target, &pc.flags);
         for (uint32_t g = 0; g < gens; g++)
         {
             pc.t = (g == 0u) ? t0 : t1;
             pc.dir = g;
-            fsr3_dispatch_ex(cmd, res_pass, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
+            fsr3_dispatch_ex(cmd, rp, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
         }
         if (uim)

@@ -64,7 +64,9 @@ done
 # STUB_DIR: the import stubs (default the SDK's); EXTRA_LIBS: more inputs for the pie link (e.g. libps5platform.a
 # when the tooling's app_crt calls ps5_fp_ieee). Both for building against an SDK without the AGC stubs.
 STUB_DIR=${STUB_DIR:-$SDK/target/lib}
-STUBS=$(find "$STUB_DIR" -maxdepth 1 -name '*.so' ! -name 'libScePosixForWebKit.so' ! -name 'libSceGLSlimVSH.so' | sort)
+# byte order (LC_ALL=C): libkernel.so must come before libkernel_stub_weak.so / libkernel_web.so, or the module's kernel
+# imports bind to libkernel_web and the in-game loader cannot resolve them (macOS's default collation put them first)
+STUBS=$(find "$STUB_DIR" -maxdepth 1 -name '*.so' ! -name 'libScePosixForWebKit.so' ! -name 'libSceGLSlimVSH.so' | LC_ALL=C sort)
 # shellcheck disable=SC2086
 # LLD_EXTRA: newer lld (>= 19) keeps undefined weak symbols as dynamic imports; the module needs lld 18's behaviour
 # (they resolve to 0): pass LLD_EXTRA='-z nodynamic-undefined-weak' there.

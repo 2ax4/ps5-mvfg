@@ -385,6 +385,123 @@ static bool ul_request_reset(const char *why, bool say)
     return true;
 }
 
+/* The heat-haze target after a reset. After some live resets, far detail turned into "wavy glass" (a heat shimmer
+ * that does not match the weather) until the next reset. The game's HeatHaze post effect (drawn in 0x3837d00) has
+ * three 1/8-size targets, 0xbf0dc78 / 80 / 88. Every reset frees them and makes them again (0x3864d90 -> 0x3868f70)
+ * without clearing their memory. Pass 2 reads the second one as its distortion input, and nothing ever writes it. A
+ * launch gets zeroed pages. A reset reuses memory that the freed images held, so the distortion field starts as
+ * leftover data. On the render thread, once after every reset (the target's object, its memory or the reset count
+ * changed), that target is zeroed: only an uncompressed single-level 2D image inside a CPU-writable mapping. Otherwise
+ * it is left alone and the worker logs why. */
+#define UL_HAZE_IN (GAME_BASE + 0xbf0dc80ull)
+#define UL_FLAG_NOHAZEFIX "/data/ps5-fg/switches/nohazefix" /* the heat-haze input left as the game makes it (live) */
+#define UL_HAZE_MAX (8ull << 20)
+static uint64_t g_ul_hz_gen = 0;         /* render thread: the target last handled */
+static volatile bool g_ul_hz_off = false; /* worker -> render thread: UL_FLAG_NOHAZEFIX (no stat on the render thread) */
+static volatile uint64_t g_ul_hz_n = 0;  /* targets handled (the worker logs each new one) */
+static struct
+{
+    uint64_t base, bytes, nonzero;
+    uint32_t w, h, fmt, sw, why; /* why: 0 = zeroed */
+} g_ul_hz;
+/* bytes per texel of GFX10 image formats 1-77 (0: not handled) */
+static uint32_t ul_hz_bpp(uint32_t f)
+{
+    return f == 0u ? 0u : f <= 6u ? 1u : f <= 19u ? 2u : f <= 61u ? 4u : f <= 71u ? 8u : (f >= 75u && f <= 77u) ? 16u : 0u;
+}
+/* level 0 in whole swizzle blocks (256 B / 4 KiB / 64 KiB; a 2D block is 2^ceil(n/2) x 2^floor(n/2) texels,
+ * n = log2(block bytes / texel bytes)); 0: linear or a mode not handled */
+static uint64_t ul_hz_bytes(uint32_t w, uint32_t h, uint32_t bpp, uint32_t sw)
+{
+    uint32_t lb = 0;
+    if (sw >= 1u && sw <= 3u)
+        lb = 8;
+    else if ((sw >= 4u && sw <= 7u) || (sw >= 20u && sw <= 23u))
+        lb = 12;
+    else if ((sw >= 8u && sw <= 11u) || (sw >= 16u && sw <= 19u) || (sw >= 24u && sw <= 27u))
+        lb = 16;
+    const uint32_t eb = bpp == 1u ? 0u : bpp == 2u ? 1u : bpp == 4u ? 2u : bpp == 8u ? 3u : bpp == 16u ? 4u : 99u;
+    if (!lb || eb > lb)
+        return 0;
+    const uint32_t n = lb - eb, bw = 1u << ((n + 1u) / 2u), bh = 1u << (n / 2u);
+    return (uint64_t)((w + bw - 1u) / bw * bw) * (uint64_t)((h + bh - 1u) / bh * bh) * bpp;
+}
+static void ul_haze_after_reset(void) /* render thread, after the apply */
+{
+    if (*(const volatile uint8_t *)(uintptr_t)UL_IN_RESET != 0)
+        return;
+    if (__atomic_load_n(&g_ul_hz_off, __ATOMIC_ACQUIRE)) /* off: nothing written; once removed, a target that changed
+                                                          * meanwhile is zeroed at the next frame */
+        return;
+    const uint64_t obj = *(const volatile uint64_t *)(uintptr_t)UL_HAZE_IN;
+    const uint64_t desc = mv_ld(mv_ld(mv_ld(obj, 8), 0x28), 0x18);
+    if (!mv_plausible(desc))
+        return;
+    const uint64_t gen = obj ^ (mv_ld(desc, 0) << 3) ^ (__atomic_load_n(&g_ul_s10_reset_calls, __ATOMIC_ACQUIRE) << 47);
+    if (gen == g_ul_hz_gen)
+        return;
+    g_ul_hz_gen = gen;
+    uint32_t t[8];
+    for (int i = 0; i < 8; i++)
+        t[i] = *(const volatile uint32_t *)(uintptr_t)(desc + 4u * (uint64_t)i);
+    const uint64_t base = ((uint64_t)(t[1] & 0xffu) << 32 | t[0]) << 8;
+    const uint64_t meta = ((uint64_t)t[7] << 8 | (t[6] >> 24)) << 8;
+    uint32_t w = 0, h = 0;
+    mv_desc_size(t[1], t[2], &w, &h);
+    const uint32_t fmt = (t[1] >> 20) & 0x1ffu, sw = (t[3] >> 20) & 0x1fu;
+    const uint64_t bytes = ul_hz_bytes(w, h, ul_hz_bpp(fmt), sw);
+    void *ms = nullptr, *me = nullptr;
+    uint32_t prot = 0, why = 0;
+    uint64_t nonzero = 0;
+    if ((t[3] >> 28) != 9u || ((t[3] >> 12) & 0xffu) != 0u || !base || w > 4096u || h > 4096u)
+        why = 1; /* not 2D, or base / last level not 0 */
+    else if (!bytes)
+        why = 2;
+    else if (meta || ((t[6] >> 21) & 1u))
+        why = 3;
+    else if (bytes > UL_HAZE_MAX)
+        why = 4;
+    else if (!sceKernelQueryMemoryProtection ||
+             sceKernelQueryMemoryProtection((void *)(uintptr_t)base, &ms, &me, &prot) != 0 ||
+             base < (uint64_t)(uintptr_t)ms || base + bytes > (uint64_t)(uintptr_t)me || (prot & 3u) != 3u)
+        why = 5;
+    else
+    {
+        for (uint64_t o = 0; o < bytes; o += 8u)
+            nonzero += *(const volatile uint64_t *)(uintptr_t)(base + o) != 0;
+        memset((void *)(uintptr_t)base, 0, (size_t)bytes);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    }
+    g_ul_hz.base = base;
+    g_ul_hz.bytes = bytes;
+    g_ul_hz.nonzero = nonzero;
+    g_ul_hz.w = w;
+    g_ul_hz.h = h;
+    g_ul_hz.fmt = fmt;
+    g_ul_hz.sw = sw;
+    g_ul_hz.why = why;
+    __atomic_add_fetch(&g_ul_hz_n, 1u, __ATOMIC_RELEASE);
+}
+static void ul_haze_log(void) /* worker */
+{
+    static uint64_t logged = 0;
+    const uint64_t n = __atomic_load_n(&g_ul_hz_n, __ATOMIC_ACQUIRE);
+    if (n == logged)
+        return;
+    logged = n;
+    static const char *const why[] = {"", "not a single-level 2D image", "format or swizzle not handled",
+                                      "compressed", "larger than 8 MiB", "not in a CPU-writable mapping"};
+    const uint32_t y = g_ul_hz.why; /* 0-5; the render thread may overwrite the record meanwhile: a log line only */
+    if (y == 0u)
+        flog(UL_LOG, "upscale: heat-haze input %ux%u (fmt %u sw %u) zeroed, %llu bytes; %llu of %llu qwords were not "
+                     "zero\n",
+             g_ul_hz.w, g_ul_hz.h, g_ul_hz.fmt, g_ul_hz.sw, (unsigned long long)g_ul_hz.bytes,
+             (unsigned long long)g_ul_hz.nonzero, (unsigned long long)(g_ul_hz.bytes / 8u));
+    else
+        flog(UL_LOG, "upscale: heat-haze input NOT zeroed: %s (base %#llx %ux%u fmt %u sw %u)\n", why[y],
+             (unsigned long long)g_ul_hz.base, g_ul_hz.w, g_ul_hz.h, g_ul_hz.fmt, g_ul_hz.sw);
+}
+
 /* ---- the L3+R3 effect at a lower render (2026-12-04, HANDOFF items 120-122) ----
  * The full-screen effect L3+R3 starts draws its own scene into a render-size pair (colour RGBA8 + mask 8_8), and its
  * tonemap (then a blur and a composite) samples an OUTPUT-size pair. As launched the two sizes are the same and the
@@ -1053,6 +1170,8 @@ static void ul_fxo_check(void)
 /* with the live switches (the worker, twice a second) */
 static void ul_poll(void)
 {
+    ul_haze_log();
+    __atomic_store_n(&g_ul_hz_off, sw_on(UL_FLAG_NOHAZEFIX), __ATOMIC_RELEASE); /* read here, used by the render thread */
     if (!__atomic_load_n(&g_ul_ready, __ATOMIC_ACQUIRE))
         return;
     /* the Upscaler switch */

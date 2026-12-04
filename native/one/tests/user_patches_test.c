@@ -136,7 +136,7 @@ static void test_repo_xml(const char *path) {
         }
         n++;
     }
-    CHECK(n == 16, "%d entries in the repo's XML (16 expected: with pssr-35, its jitter and texture bias, both ps5-presets, fx-lifetime and weather)", n);
+    CHECK(n == 20, "%d entries in the repo's XML (20 expected: with pssr-35, its jitter and texture bias, both ps5-presets, fx-lifetime, weather and the four Field of view)", n);
     /* every built-in patch is one of the repo XML's entries, line for line (make_xml.py made both) */
     free(b);
     printf("repo XML: %d entries\n", n);
@@ -373,7 +373,7 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 16 + 14, "entries %d (16 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
+    CHECK(up_n == 20 + 14, "entries %d (20 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
     /* v0.6 TEST 3: the Weather fix (its hook at 0x0191bf25) is unavailable by default, with the reason */
     CHECK(find("Weather") && find("Weather")->state == UP_NA && strcmp(find("Weather")->why, UP_CRASH_WHY) == 0,
           "Weather: unavailable by default (%d \"%s\")", find("Weather") ? find("Weather")->state : -1,
@@ -442,11 +442,15 @@ static void test_apply(const char *repo_xml) {
     CHECK(u->state == UP_APPLIED && g_mem[FP_CAVE_VA + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
     { /* and its line is among the ranges frame generation keeps clear of (up_written_ranges, cave.inc) */
         uint32_t va[64], len[64];
-        const int n = up_written_ranges(va, len, 64);
-        int seen = 0;
-        for (int i = 0; i < n; i++)
+        const int n = up_written_ranges(va, len, 64, 0x8f69300u, 0x8f6c000u); /* cave_layout.h's CL_LO / CL_HI */
+        int seen = 0, outside = 0;
+        for (int i = 0; i < n; i++) {
             seen |= va[i] == FP_CAVE_VA + 0x10 && len[i] == 1;
+            outside += va[i] + len[i] <= 0x8f69300u || va[i] >= 0x8f6c000u;
+        }
         CHECK(seen, "the written ranges hold the Cave entry's line (%d ranges)", n);
+        CHECK(outside == 0, "only lines in the padding are listed (%d outside)", outside);
+        CHECK(up_written_ranges(va, len, 64, 0, 0xffffffffu) > n, "lines elsewhere (Good at 0x100000) are left out");
     }
     u = find("Blur clash");
     CHECK(u->state == UP_SKIPPED && strstr(u->why, "built-in"), "Blur clash: %d %s", u->state, u->why);
@@ -513,11 +517,59 @@ static void test_apply(const char *repo_xml) {
         printf("note: could not remove %s\n", g_dir);
 }
 
+/* up_psp_padding_ranges (cave.inc keeps clear of them): the padding lines of the PS Patch System's own file, switched
+ * on here or not, for this build only; lines outside [lo, hi) and the entries of our own folder are not in it */
+static void test_psp_padding(void) {
+    snprintf(g_dir, sizeof(g_dir), "/tmp/up-psp-XXXXXX");
+    if (!mkdtemp(g_dir)) {
+        CHECK(0, "mkdtemp");
+        return;
+    }
+    snprintf(g_psp, sizeof(g_psp), "%s/PPSA38500.xml", g_dir);
+    snprintf(g_ours, sizeof(g_ours), "%s/patches", g_dir);
+    snprintf(g_list, sizeof(g_list), "%s/list.txt", g_dir);
+    snprintf(g_flag, sizeof(g_flag), "%s/xml-", g_dir);
+    snprintf(g_allow, sizeof(g_allow), "%s/allow-weather-fix", g_dir);
+    mkdir(g_ours, 0777);
+#define PE(name, attrs, addr, value)                                                                                    \
+    "<Metadata Name=\"" name "\" AppVer=\"01.002.001\"" attrs "><PatchList><Line Type=\"bytes\" Address=\"" addr        \
+    "\" Value=\"" value "\"/></PatchList></Metadata>\n"
+    put(g_psp, "<Patch><TitleID><ID>PPSA38500</ID></TitleID>\n" /* */
+               PE("Weather", "", "0x0936a400", "803d49c9820400")
+               PE("Straddles the code end", "", "0x093692f0", "cccccccccccccccccccccccccccccccccccccccc")
+               PE("Not in the padding", "", "0x00500000", "90")
+               PE("Base zero", " ImageBase=\"0x0\"", "0x08f6b100", "cc")
+               PE("Other elf", " AppElf=\"libfoo.prx\"", "0x0936b200", "cc")
+               "<Metadata Name=\"Old version\" AppVer=\"01.000.000\"><PatchList>"
+               "<Line Type=\"bytes\" Address=\"0x0936b300\" Value=\"cc\"/></PatchList></Metadata>\n"
+               "</Patch>\n");
+    char p[400];
+    snprintf(p, sizeof(p), "%s/ours.xml", g_ours);
+    put(p, "<Patch><TitleID><ID>PPSA38500</ID></TitleID>\n" PE("Ours in the padding", "", "0x0936b400", "cc") "</Patch>\n");
+#undef PE
+    up_load();
+    CHECK(up_nfiles == 2 && up_n == 7, "files %d entries %d (2 and 7 expected)", up_nfiles, up_n);
+    uint32_t va[16], len[16];
+    const int n = up_psp_padding_ranges(va, len, 16, 0x8f69300u, 0x8f6c000u);
+    CHECK(n == 3, "padding lines %d (3 expected)", n);
+    const uint32_t want_va[3] = {0x8f6a400u, 0x8f692f0u, 0x8f6b100u}, want_len[3] = {7, 20, 1};
+    for (int i = 0; i < 3 && i < n; i++)
+        CHECK(va[i] == want_va[i] && len[i] == want_len[i], "padding line %d: %#x+%u (%#x+%u expected)", i, va[i],
+              len[i], want_va[i], want_len[i]);
+    CHECK(up_psp_padding_ranges(va, len, 1, 0x8f69300u, 0x8f6c000u) == 1, "at most cap lines");
+    char cmd[400];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_dir);
+    if (system(cmd) != 0)
+        printf("note: could not remove %s\n", g_dir);
+    printf("PS Patch System padding lines done\n");
+}
+
 int main(int argc, char **argv) {
     const char *repo_xml = argc > 1 ? argv[1] : "patches/PPSA38500.xml";
     test_repo_xml(repo_xml);
     test_edges();
     test_apply(repo_xml);
+    test_psp_padding();
     printf("%s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }
