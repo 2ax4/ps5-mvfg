@@ -962,8 +962,9 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
          * feel like 120; TAA mode was fine). With PSSR the live images this block would read have long been reused by
          * PSSR and the frames after it, so pass 17 reads MOTION's early snapshot of frame seq+1 instead - copied in the
          * game's own stream before PSSR (mvfg.inc es_record), the same copy MOTION reads - at the size kept with it.
-         * Without an early snapshot for that frame (TAA mode, base PS5, /data/ps5-fg-noearlysnap) pass 11 reads the live
-         * images as before. */
+         * The Pro's TAA mode has an early snapshot too (es_fallback_insert, after the upscaler's apply), so FSR3 reads it
+         * there as well. Without one for that frame (base PS5, a Pro with PSSR off and no TAA mode, /data/ps5-fg-
+         * noearlysnap) pass 11 reads the live images as before. */
         const bool from_snap = g_fsr3_snap_ok && g_fsr3_set_mv_prep_snap[next_slot] != VK_NULL_HANDLE && es_early(seq) &&
                                g_fg_slot_seq[next_slot] == seq + 1ull && g_fg_slot_w[next_slot] != 0u &&
                                g_fg_slot_h[next_slot] != 0u;
@@ -984,7 +985,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             said_n++;
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: frame %llu: motion + depth %s\n",
                  (unsigned long long)seq,
-                 from_snap ? "from the early snapshot (before PSSR; the same copy MOTION reads)"
+                 from_snap ? "from the early snapshot (the copy MOTION reads, made in the game's stream)"
                            : "from the game's live images (no early snapshot for this frame)");
         }
 

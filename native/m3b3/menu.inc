@@ -1123,8 +1123,8 @@ static void menu_hz_bringup(int32_t handle)
 /* ---- the game's scePadReadState, through us ---- */
 typedef int32_t (*pad_read_fn)(int32_t, void *);
 /* each button's state as the menu sees it: down from the first read it is down at; up again once it has read up at two
- * reads in a row over at least 40 ms (MBTN_UP_NS) */
-#define MBTN_UP_NS 40000000ull
+ * reads in a row from two different game frames (MBTN_UP_NS apart: the game's handles are read at the same instant) */
+#define MBTN_UP_NS 15000000ull
 static bool g_mbtn_down[31];
 static uint64_t g_mbtn_up_t[31]; /* the first read it was up at, since it was down (0: none) */
 static uint8_t g_mbtn_up_n[31];  /* up reads in a row since it was down */
@@ -1146,9 +1146,10 @@ static void menu_input(uint32_t b, uint64_t now)
     /* a press: down now while the button was up. The game reads the pad once a game frame, and in the city it delivers
      * its frames ~50 ms apart every other frame (2026-12-02, base PS5, 2,932 gaps of 46..58 ms in one session): a
      * button held across such a gap was down at the read before it, so it stays one press however long the gap. An
-     * empty read in between is not a release either: up needs two up reads in a row, 40 ms apart or more. (Until V0.9
-     * TEST 10 a press needed 150 ms with no down read before it: quick taps in a row were lost and the menu looked
-     * hung - owner, 2026-12-04.) */
+     * empty read in between is not a release either: up needs up reads in two different frames. (Until V0.9 TEST 10 a
+     * press needed 150 ms with no down read before it: quick taps in a row were lost and the menu looked hung - owner,
+     * 2026-12-04. A simulation of the game's read timing: 60-90 ms taps, 1 of 5 counted at 40 fps; now 5 of 5, and 4-5
+     * of 5 with the city's 25 / 50 ms frames; TEST 10a's 40 ms still lost 2-3 of 5 there.) */
     uint32_t pressed = 0, recent = 0;
     for (int i = 0; i < 31; i++)
     {
