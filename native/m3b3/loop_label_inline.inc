@@ -424,6 +424,9 @@ static uint64_t g_pace_waits = 0, g_pace_wait_ns = 0;
  * fixed-refresh output shows one flip per vblank whatever the spacing, so a rate its refresh does not divide (90 on
  * 120 Hz) is 3 frames in 4 vblanks either way. /data/ps5-fg-noevenpace turns the even spacing off (live). */
 static volatile bool g_even_off = false;       /* the opt-out switch (poll_live_switches) */
+/* test aid (2026-12-05): /data/ps5-fg-noflipspace (live) turns ALL spacing off - a block's flips go out back to back
+ * as before this change - for an A/B on one build, and a way back if a fixed-refresh TV ever shows repeated frames */
+static volatile bool g_space_off = false;
 static volatile uint64_t g_real_ivl_ticks = 0; /* the game's real-frame interval, smoothed (flip_hook writes it) */
 static uint64_t g_vrr_grid = 0;                /* tsc() the previous block's first flip was due or sent (present thread) */
 static uint64_t g_vrr_blocks = 0, g_vrr_grid_waits = 0, g_vrr_grid_wait_ns = 0, g_vrr_resyncs = 0;
@@ -457,7 +460,7 @@ static bool even_gap(uint64_t *gap_out)
 static uint64_t pace_gap_ticks(void)
 {
     const uint64_t vb = g_vblank_ticks;
-    if (vb == 0 || g_tsc_hz == 0)
+    if (vb == 0 || g_tsc_hz == 0 || g_space_off)
         return 0;
     uint64_t even = 0;
     if (even_gap(&even))
@@ -865,6 +868,15 @@ static void poll_live_switches(void)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: even pacing %s\n", off ? "OFF (the vblank spacing)" : "on (automatic)");
         }
     }
+    {
+        const bool off = sw_on("/data/ps5-fg-noflipspace");
+        if (off != g_space_off)
+        {
+            g_space_off = off;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: flip spacing %s\n",
+                 off ? "OFF (/data/ps5-fg-noflipspace: a block's flips back to back, as before)" : "on");
+        }
+    }
     /* Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
     /* (review) a 119.88 / 120 Hz output only: at 100 Hz, 4 vblanks are 25 fps and a stock game runs at 83 % speed */
     const double out_hz = g_vblank_ticks ? (double)g_tsc_hz / (double)g_vblank_ticks : 0.0;
@@ -1010,9 +1022,18 @@ static void label_counters_append(void)
 {
     inline_counters_append();
     antilag_counters_append();
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt", "flip spacing: waits %llu wait_ms %llu gap_us %llu\n",
-         (unsigned long long)g_pace_waits, (unsigned long long)(g_pace_wait_ns / 1000000ull),
-         (unsigned long long)(pace_gap_ticks() * 1000000ull / (g_tsc_hz ? g_tsc_hz : 1)));
+    {
+        /* VideoOut's own count of flips it has shown (status word 0) and the TSC now: two samples give the shown rate,
+         * which on a fixed-refresh output at its full rate is one new frame per vblank (fewer = repeated frames) */
+        uint64_t st[16] = {0};
+        const int32_t src = g_handle >= 0 ? sceVideoOutGetFlipStatus((int32_t)g_handle, st) : -9;
+        flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+             "flip spacing: %s waits %llu wait_ms %llu gap_us %llu | vo_count %llu vo_tsc %llu now_tsc %llu status_rc %d\n",
+             g_space_off ? "OFF (noflipspace)" : "on", (unsigned long long)g_pace_waits,
+             (unsigned long long)(g_pace_wait_ns / 1000000ull),
+             (unsigned long long)(pace_gap_ticks() * 1000000ull / (g_tsc_hz ? g_tsc_hz : 1)), (unsigned long long)st[0],
+             (unsigned long long)st[2], (unsigned long long)tsc(), (int)src);
+    }
     flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
