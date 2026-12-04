@@ -1,5 +1,5 @@
-"""ui_capture_view.py - turn the UI-layer capture (/data/ps5-ui-NN-<seq>.bin, mvview.inc's /data/ps5-ui-capture) and the
-real frames captured with it (/data/ps5-cap-NN-<seq>-real.raw) into pictures, check the composite formula and rebuild
+"""ui_capture_view.py - turn the UI-layer capture (/data/ps5-fg/captures/ps5-ui-NN-<seq>.bin, mvview.inc's /data/ps5-fg/switches/ui-capture) and the
+real frames captured with it (/data/ps5-fg/captures/ps5-cap-NN-<seq>-real.raw) into pictures, check the composite formula and rebuild
 the UI-free scene. Read-only, PC side; works on files already copied to a folder.
 
 usage: python -I ui_capture_view.py <folder with ps5-ui-*.bin and ps5-cap-*-real.raw> [--bgra]

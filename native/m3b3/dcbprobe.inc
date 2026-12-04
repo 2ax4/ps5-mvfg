@@ -1,5 +1,5 @@
 /* dcbprobe.inc - a one-shot dump of what the game submits to the GPU for one frame, for the UI-free capture (phase 0,
- * 2026-12-01, AI-assisted). Off unless /data/ps5-fg-dcbdump appears; it is removed when the dump is armed, so one switch
+ * 2026-12-01, AI-assisted). Off unless /data/ps5-fg/switches/dcbdump appears; it is removed when the dump is armed, so one switch
  * = one dump (re-armable; the files are overwritten).
  *
  * Question: does the game draw its UI (Scaleform) straight into the display buffer after the scene (a UI-free copy
@@ -18,14 +18,14 @@
  *    DCBP_DEPTH deep - a command buffer that runs out of space chains to its next segment), each only after
  *    sceKernelQueryMemoryProtection says the range is mapped and CPU-readable, each size-capped; the flip's own buffer
  *    (kind 4) ends the capture;
- *  - the worker writes /data/ps5-framegen-logs/ps5-dcb.bin (the hang dump's sections: u32 kind, u32 index, u64 address, u64 bytes, then
- *    the bytes) and /data/ps5-framegen-logs/ps5-dcb.txt; native/tools/dcb_probe_decode.py decodes them on a PC.
+ *  - the worker writes /data/ps5-fg/logs/ps5-dcb.bin (the hang dump's sections: u32 kind, u32 index, u64 address, u64 bytes, then
+ *    the bytes) and /data/ps5-fg/logs/ps5-dcb.txt; native/tools/dcb_probe_decode.py decodes them on a PC.
  * One visible hitch while capturing (copies on the render thread) and at the file write on the worker. */
 
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot)
     __attribute__((weak));
 
-#define DCBP_FLAG "/data/ps5-fg-dcbdump"
+#define DCBP_FLAG "/data/ps5-fg/switches/dcbdump"
 #define DCBP_CAP_MAX (24u << 20)       /* the whole dump (bytes; 12 / 8 MiB if that much is not available) */
 #define DCBP_SUBMIT_MAX (8u << 20)     /* one submitted buffer */
 #define DCBP_TABLE_MAX (16u << 10)     /* one register table */
@@ -247,11 +247,11 @@ static uint32_t g_dcbp_link_n = 0;
 static bool g_dcbp_ud_all = false; /* set for the walk: every link, compute user data too */
 /* probe 10 (2026-12-04, the same garbage): the frame's passes read the effect's inputs through tables a table points
  * at, and through buffers (V#) such as the 3 MiB raw buffer in the global table - none of them copied by probe 9. A
- * manual dump with /data/ps5-fg-dcbdump-deep as well (left in place: one dump per /data/ps5-fg-dcbdump) takes only the
+ * manual dump with /data/ps5-fg/switches/dcbdump-deep as well (left in place: one dump per /data/ps5-fg/switches/dcbdump) takes only the
  * frame's last DCBP_DEEP_LINKS links' tables (the post chain and the effect), follows the plain pointers inside each
  * copy two levels deep (256 bytes each, kind 8 with index = the depth), and copies each buffer a V# in them describes,
  * whole (kind 9, index = its stride; 16 bytes .. DCBP_VBUF_MAX, budgeted, deduplicated, readable-checked). */
-#define DCBP_DEEP_FLAG "/data/ps5-fg-dcbdump-deep"
+#define DCBP_DEEP_FLAG "/data/ps5-fg/switches/dcbdump-deep"
 #define DCBP_DEEP_LINKS 64u
 #define DCBP_DEEP_DEPTH 2
 #define DCBP_VBUF_MAX (4u << 20)
@@ -263,10 +263,10 @@ static uint32_t g_dcbp_vbufs = 0, g_dcbp_vbufs_skipped = 0, g_dcbp_nested = 0;
  * tables show, so a deep dump also copies the shader code of each pass in those links (kind 10, index 0 = pixel shader
  * from SPI_SHADER_PGM_LO/HI_PS = SH 0x8/0x9, 1 = compute from COMPUTE_PGM_LO/HI = SH 0x20c/0x20d; DCBP_PGM_BYTES, or
  * less when the mapping ends sooner) for a disassembler on the PC - in a pass of their own before the tables, so the
- * buffers cannot crowd them out of the dump. With /data/ps5-fg-dcbdump-noheap as well (left in place too), V# buffers
+ * buffers cannot crowd them out of the dump. With /data/ps5-fg/switches/dcbdump-noheap as well (left in place too), V# buffers
  * over 1 MiB other than raw ones (stride 1) - the game's 4 MiB descriptor heap and a 3 MiB stride-16 one, already in
  * earlier dumps - are not copied, so the global table's 3 MiB raw buffer fits the V# budget. */
-#define DCBP_NOHEAP_FLAG "/data/ps5-fg-dcbdump-noheap"
+#define DCBP_NOHEAP_FLAG "/data/ps5-fg/switches/dcbdump-noheap"
 #define DCBP_PGM_BYTES (8u << 10)
 #define DCBP_PGM_BUDGET (1u << 20)
 static bool g_dcbp_noheap = false;
@@ -615,7 +615,7 @@ static void dcbp_log_agc_slots(void)
             n += (size_t)k;
     }
     line[n < sizeof(line) ? n : sizeof(line) - 1] = 0;
-    flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: AGC import slots resolved: %d of 84:%s\n", resolved, line);
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: AGC import slots resolved: %d of 84:%s\n", resolved, line);
 }
 
 /* mvview's apply hook, on the render thread: where its command buffer stands around the upscaler; capture starts at
@@ -758,7 +758,7 @@ static void dcbp_apply_after(void)
 /* ---- automatic runtime UI-layer T# discovery (2026-12-02) ----
  * The game's 3840x2160 RGBA8 premultiplied UI layer shifts in GPU memory across consoles, memory recipes and internal
  * render-resolution profiles (base PS5 1440p: 0xfbdd080000, PS5 Pro 13.60: 0xfbdbf80000, base PS5 1116p: 0xfbe3880000).
- * Rather than requiring /data/ps5-fg-uidesc.txt, we keep the last 4 SubmitDcb kicks and, once per session on a flip,
+ * Rather than requiring /data/ps5-fg/switches/uidesc.txt, we keep the last 4 SubmitDcb kicks and, once per session on a flip,
  * walk one completed kick's CHAIN links read-only (zero heap allocation, < 0.5 ms) and scan its last 64 links' pixel-
  * shader descriptor tables for the unique 3840x2160 fmt 56 UI T# (w[1] & ~0xff == 0xc3800000, w[2] == 0x021bc3bf,
  * w[3] == 0x91b00fac). Once found (state 1 -> 2 in mvfg_poll), both hooks short-circuit on one atomic load. */
@@ -1168,12 +1168,12 @@ static bool dcbp_arm(bool automatic)
 {
     if (!sceKernelQueryMemoryProtection)
     {
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
         return false;
     }
     if (g_dcbp_restore_pending)
     {
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the last dump's callback is not restored yet - try again in a moment\n");
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: the last dump's callback is not restored yet - try again in a moment\n");
         return false;
     }
     if (!automatic)
@@ -1189,7 +1189,7 @@ static bool dcbp_arm(bool automatic)
     }
     if (!g_dcbp_buf)
     {
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: no memory for a dump buffer (24, 12, 8 MiB all refused)\n");
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: no memory for a dump buffer (24, 12, 8 MiB all refused)\n");
         return false;
     }
     g_dcbp_len = 0;
@@ -1221,7 +1221,7 @@ static bool dcbp_arm(bool automatic)
     g_dcbp_restore_result = 0;
     g_dcbp_txt_len = 0;
     __atomic_store_n(&g_dcbp_state, 1, __ATOMIC_RELEASE);
-    flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: armed%s%s - the render thread's command buffer is captured from the next "
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: armed%s%s - the render thread's command buffer is captured from the next "
          "upscaler call (SubmitDcb hook %s; %zu MiB)\n", automatic ? " (the UI layer search: no files)" : "",
          g_dcbp_deep ? (g_dcbp_noheap ? " (deep: the last 64 links' tables two levels down, with their V# buffers but not "
                                         "the descriptor heap, and their shader code)"
@@ -1287,7 +1287,7 @@ static void dcbp_ui_scan(void)
         }
 }
 
-#include "thunt.inc" /* probe 12: the game's memory searched for descriptor words (/data/ps5-fg-thunt.txt) */
+#include "thunt.inc" /* probe 12: the game's memory searched for descriptor words (/data/ps5-fg/switches/thunt.txt) */
 
 /* with the live switches (the worker): arm on the switch, write the dump once it is captured */
 static void dcbp_poll(void)
@@ -1301,7 +1301,7 @@ static void dcbp_poll(void)
     }
     else if (g_dcbp_restore_result)
     {
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the render buffer's callback %s\n",
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: the render buffer's callback %s\n",
              g_dcbp_restore_result == 1 ? "is restored" : "had changed meanwhile - left alone (not ours any more)");
         g_dcbp_restore_result = 0;
     }
@@ -1310,12 +1310,12 @@ static void dcbp_poll(void)
         dcbp_ui_scan();
         if (!g_dcbp_auto)
         {
-            dcbp_write("/data/ps5-framegen-logs/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
-            dcbp_write("/data/ps5-framegen-logs/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: wrote /data/ps5-framegen-logs/ps5-dcb.bin (%zu bytes) and /data/ps5-framegen-logs/ps5-dcb.txt:\n%s",
+            dcbp_write("/data/ps5-fg/logs/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
+            dcbp_write("/data/ps5-fg/logs/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: wrote /data/ps5-fg/logs/ps5-dcb.bin (%zu bytes) and /data/ps5-fg/logs/ps5-dcb.txt:\n%s",
                  g_dcbp_len, g_dcbp_txt);
             for (int k = 0; k < g_dcbp_ui_n; k++)
-                flog("/data/ps5-framegen-logs/ps5-worker.txt", "dcbprobe: the UI layer's descriptor (3840x2160 RGBA8, the game's layout): "
+                flog("/data/ps5-fg/logs/ps5-worker.txt", "dcbprobe: the UI layer's descriptor (3840x2160 RGBA8, the game's layout): "
                      "%#llx in %u table(s)\n", (unsigned long long)g_dcbp_ui_base[k], g_dcbp_ui_uses[k]);
         }
         g_dcbp_ui_ready = 1;

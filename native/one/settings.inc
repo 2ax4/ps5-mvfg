@@ -1,6 +1,6 @@
 /* settings.inc (included by ps5fg.c) - every switch in one readable file, /data/ps5-fg/settings.txt.
  *
- * A switch is still an entry /data/ps5-fg-<name> (on while it exists): about 20 source files read them, here and in
+ * A switch is still an entry /data/ps5-fg/switches/<name> (on while it exists): about 20 source files read them, here and in
  * the module inside the game, and the in-game menu writes them. None of that changes. This file only keeps one text
  * file in step with those entries, so a person can see what is on and change it by editing one file.
  *
@@ -17,7 +17,7 @@
  *      (a line whose switch has the same state in both files is left alone). That matters: the file is as old as the
  *      last start, and the in-game menu may have changed other switches since; applying the whole file would undo the
  *      menu's changes. No settings.applied at all: every line of the file is applied.
- *        on:  the folder /data/ps5-fg-<name> is made if it is missing (a folder, as the menu, the profiles and the PC
+ *        on:  the folder /data/ps5-fg/switches/<name> is made if it is missing (a folder, as the menu, the profiles and the PC
  *             tools make them - the PC tools list and clear folders only);
  *        off: the entry is removed if it is an empty folder or an empty file. A folder with files in it, a file with
  *             content, a link: left alone and said so.
@@ -25,7 +25,7 @@
  *      switch found - and the same bytes go to settings.applied. So the menu's changes show up at the next start.
  *
  * Safety (this runs with high rights): a name is [a-z0-9.-], at most 48 characters, never with ".." - so a path is
- * always exactly /data/ps5-fg-<name>, nothing above or below it. Logs, lock files, the launcher's own markers and the
+ * always exactly /data/ps5-fg/switches/<name>, nothing above or below it. Logs, lock files, the launcher's own markers and the
  * data folders (st_not_switch) are never made, removed or listed.
  *
  * ST_ROOT, ST_DIR and ST_XML_LIST exist for the host test (tests/settings_test.c). */
@@ -34,13 +34,13 @@
 #include "game_patches.h"
 
 #ifndef ST_ROOT
-#define ST_ROOT "/data"
+#define ST_ROOT "/data/ps5-fg/switches"
 #endif
 #ifndef ST_DIR
 #define ST_DIR "/data/ps5-fg"
 #endif
 #ifndef ST_XML_LIST
-#define ST_XML_LIST "/data/ps5-framegen-logs/ps5-fg-xml-list.txt" /* the players' XML entries, as user_patches.inc lists them */
+#define ST_XML_LIST "/data/ps5-fg/logs/ps5-fg-xml-list.txt" /* the players' XML entries, as user_patches.inc lists them */
 #endif
 #define ST_NAME_MAX 48
 #define ST_MAX 320               /* switches listed */
@@ -54,7 +54,7 @@ static const char *const ST_GROUPS[ST_G_N] = {"Mode and generator", "Picture", "
                                               "Game patches",       "Your XML patches", "Overlay and launcher",
                                               "Diagnostics",        "Other"};
 
-/* The switches the code reads or writes (grep "/data/ps5-fg-" in native/), each with what its own comment or the
+/* The switches the code reads or writes (grep "/data/ps5-fg/switches/" in native/), each with what its own comment or the
  * README says it does. The game patches' own switches (patch-<id>) are not here: they come from game_patches.h. */
 static const struct {
     uint8_t group;
@@ -124,7 +124,7 @@ static const struct {
     {ST_G_DIAG, "onecmd", "back to one command buffer in place of the ring (A/B)"},
     {ST_G_DIAG, "nobarrier", "driver: no barrier after each compute dispatch"},
     {ST_G_DIAG, "gate", "the chain gate (off by default: with the GPU saturated it never opened in time)"},
-    {ST_G_DIAG, "capture", "frame capture: the next frames shown go to /data/ps5-cap-*.raw (once per appearance)"},
+    {ST_G_DIAG, "capture", "frame capture: the next frames shown go to /data/ps5-fg/captures/ps5-cap-*.raw (once per appearance)"},
     {ST_G_DIAG, "replay", "the replay capture (native/tools/replay)"},
     {ST_G_DIAG, "dcbdump", "one dump of what the game submits to the GPU for a frame (the module removes it)"},
     {ST_G_DIAG, "testpad", "remote camera control for unattended tests (read when the module starts)"},
@@ -163,7 +163,7 @@ static const struct {
     {"fsr3-", ST_G_DIAG, ""},
 };
 
-/* Entries named ps5-fg-<something> that are NOT switches: the launcher's and the payload's own markers (made and
+/* Entries in the switches folder that are NOT switches: the launcher's and the payload's own markers (made and
  * removed by them: autoarm, auto-stop, guard), the data folders, a one-time profile request (profiles.inc removes its
  * folder itself), and every log, lock, list, image or package (by its ending). */
 static int st_not_switch(const char *name) {
@@ -199,9 +199,9 @@ static int st_name_ok(const char *name) {
     }
     return 1;
 }
-/* the one place a switch's path is made: always directly in ST_ROOT (callers pass a name st_name_ok accepted) */
+/* the one place a switch's path is made: always directly in ST_ROOT (/data/ps5-fg/switches) (callers pass a name st_name_ok accepted) */
 static void st_path(char *p, size_t cap, const char *name) {
-    snprintf(p, cap, "%s/ps5-fg-%s", ST_ROOT, name);
+    snprintf(p, cap, "%s/%s", ST_ROOT, name);
 }
 static int st_dir_empty(const char *path) {
     DIR *d = opendir(path);
@@ -493,9 +493,9 @@ static void st_collect(void) {
         return;
     }
     for (struct dirent *e; (e = readdir(d)) != NULL;) {
-        if (strncmp(e->d_name, "ps5-fg-", 7) != 0)
+        const char *name = e->d_name;
+        if (name[0] == '.')
             continue;
-        const char *name = e->d_name + 7;
         if (!st_name_ok(name) || st_not_switch(name))
             continue;
         char p[160];

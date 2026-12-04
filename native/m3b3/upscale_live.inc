@@ -16,7 +16,7 @@
  *    outputs in locals (~22 calls a second), not only the size setup.
  *
  * What this file does:
- *  0. The Upscaler switch (/data/ps5-fg-upscaler-taa, the menu's Upscaling > Upscaler): without it (OFF, the default)
+ *  0. The Upscaler switch (/data/ps5-fg/switches/upscaler-taa, the menu's Upscaling > Upscaler): without it (OFF, the default)
  *     the slot-10 hook is not in the game and the game's upscaler runs exactly as shipped; bring-up only checks that
  *     it could go in. Every launch starts native, as main (ul_start_native: the four switches below are cleared, so
  *     nothing is remembered across launches); GAME TAA then puts the hook in live, until the game closes. OFF live: first back to the launch render and output through
@@ -30,8 +30,8 @@
  *     the game launched with: targets made once at boot are that size. Every post-chain-size target is either re-made
  *     by a reset listener (0x64b0940: the upscaler, 0x3fcfed0, the 1/8-size pair 0x38691a0; 0x64fdeb0 -> 0x4236b30;
  *     0x645c840 -> 0x386a0e0) or re-made when its size differs (0x62c5200, 0x62c5990, 0x62e6c60).
- *  2. The mode from the menu's switches (/data/ps5-fg-render-1080, /data/ps5-fg-render-720; neither: as launched;
- *     /data/ps5-fg-output-4k: 4K output, with GAME TAA only):
+ *  2. The mode from the menu's switches (/data/ps5-fg/switches/render-1080, /data/ps5-fg/switches/render-720; neither: as launched;
+ *     /data/ps5-fg/switches/output-4k: 4K output, with GAME TAA only):
  *       1080 = render 1/2 (1920x1080 at the 3840-wide display), 720 = render 1/3 (1280x720). At 4K output the
  *       render is 1080 or 720 (1440 into 4K is not offered).
  *     A new mode becomes the applied one only inside the game's reset (0xe3bdd41 == 1): queries before that keep the
@@ -54,14 +54,14 @@
 #define UL_KIND_NOW (GAME_BASE + 0xb3d2158ull)      /* the active upscaler's kind (6 = the fallback) */
 #define UL_G_RENDER (GAME_BASE + 0xd6fabb0ull)      /* render w, h */
 #define UL_G_POST (GAME_BASE + 0xd6ff360ull)        /* post-chain (upscaler output) w, h */
-#define UL_FLAG_TAA "/data/ps5-fg-upscaler-taa" /* the Upscaler row: GAME TAA (none: OFF) */
-#define UL_FLAG_1080 "/data/ps5-fg-render-1080"
-#define UL_FLAG_720 "/data/ps5-fg-render-720"
+#define UL_FLAG_TAA "/data/ps5-fg/switches/upscaler-taa" /* the Upscaler row: GAME TAA (none: OFF) */
+#define UL_FLAG_1080 "/data/ps5-fg/switches/render-1080"
+#define UL_FLAG_720 "/data/ps5-fg/switches/render-720"
 /* 4K output with GAME TAA, switched through the game's reset like the render (point 1 above) */
-#define UL_FLAG_OUT4K "/data/ps5-fg-output-4k"
+#define UL_FLAG_OUT4K "/data/ps5-fg/switches/output-4k"
 #define UL_POST_1440 0x3f2aaaabu /* 2/3: the game's own post-chain scale */
 #define UL_POST_4K 0x3f800000u   /* 1.0 */
-#define UL_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
+#define UL_LOG "/data/ps5-fg/logs/ps5-worker.txt"
 #define UL_MAX_TRIES 3   /* requests for one mode, one after another */
 #define UL_SLOW_TRIES 12 /* then one every UL_SLOW_NS (a minute), before giving up */
 #define UL_SLOW_NS 5000000000ull
@@ -553,12 +553,12 @@ static void ul_fx_say(void)
  *    same protection, well under a millisecond). A label that had landed before the worker looked is no such moment:
  *    a later frame then. Fallback: the effect off for a second (nothing uses the range).
  *  - put back (the game's memory at the range again, ours released): before each reset this module asks for and with
- *    /data/ps5-fg-nofxown (live) - while the effect runs at the next frame's end the worker sees (the reset request
+ *    /data/ps5-fg/switches/nofxown (live) - while the effect runs at the next frame's end the worker sees (the reset request
  *    waits for it, a second at most) - and at once when a reset of the game's own is seen due or the hook goes out.
  *    The range no longer ours (the game mapped it again): ours released. After a reset we did not see coming, the
  *    game's memory is not mapped back (it may be something else's by then): ours stays.
  * All of it runs on the worker thread (frames and polls); the frame side writes no log, the poll says what happened. */
-#define UL_FLAG_NOFXOWN "/data/ps5-fg-nofxown"
+#define UL_FLAG_NOFXOWN "/data/ps5-fg/switches/nofxown"
 #define UL_FXO_PAGE 0x10000ull
 #define UL_FXO_FIXED 0x10 /* SCE_KERNEL_MAP_FIXED */
 #define UL_FXO_TYPE 12    /* the game's GPU mappings' memory type (every one seen) */
@@ -977,9 +977,9 @@ static void ul_fxo_check(void)
     if (sw_on(UL_FLAG_NOFXOWN))
     {
         if (!said_off)
-            flog(UL_LOG, "fx own: /data/ps5-fg-nofxown is there - the L3+R3 effect keeps the game's memory\n");
+            flog(UL_LOG, "fx own: /data/ps5-fg/switches/nofxown is there - the L3+R3 effect keeps the game's memory\n");
         said_off = true;
-        ul_fxo_restore_safe("/data/ps5-fg-nofxown is there");
+        ul_fxo_restore_safe("/data/ps5-fg/switches/nofxown is there");
         g_fxo.refused_obj = g_fxo.failed_obj = 0;
         return;
     }

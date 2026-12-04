@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""decode_hang_step.py - read a ps5vk hang dump (.bin from /data/ps5-hang.bin) and decode the
+"""decode_hang_step.py - read a ps5vk hang dump (.bin from /data/ps5-fg/logs/ps5-hang.bin) and decode the
 hung step: each dispatch's program address, workgroup, grid, RSRC words, and every descriptor
 in the tables its user data points at (GFX10 image T#, buffer V#, sampler S#).
 

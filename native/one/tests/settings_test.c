@@ -27,7 +27,7 @@ static void out(const char *fmt, ...) {
     if (strlen(g_out) + strlen(line) < sizeof(g_out))
         strcat(g_out, line);
 }
-static char g_top[64], g_root[80], g_dir[96], g_xml[96];
+static char g_top[64], g_root[128], g_dir[96], g_xml[96];
 #define ST_ROOT g_root
 #define ST_DIR g_dir
 #define ST_XML_LIST g_xml
@@ -62,12 +62,12 @@ static void put(const char *path, const char *text) {
     fputs(text, f);
     fclose(f);
 }
-/* paths in the stand-in /data: sw("mvfg") = <root>/ps5-fg-mvfg */
+/* paths in the stand-in /data/ps5-fg/switches: sw("mvfg") = <root>/mvfg */
 static const char *sw(const char *name) {
     static char p[4][400];
     static int k;
     k = (k + 1) % 4;
-    snprintf(p[k], sizeof(p[k]), "%s/ps5-fg-%s", g_root, name);
+    snprintf(p[k], sizeof(p[k]), "%s/%s", g_root, name);
     return p[k];
 }
 static const char *in_dir(const char *name) {
@@ -266,12 +266,15 @@ static void test_bad_names(void) {
     snprintf(p, sizeof(p), "%s/x", g_top);
     CHECK(!there(p), "bad names: nothing made above the folder");
     snprintf(p, sizeof(p), "%s/x", g_root);
-    CHECK(!there(p) && !there(sw("a")) && !there(sw("..")) && !there(sw(longname)) && !there(sw("UPPER")) && !there(sw("na")),
+    /* (sw("..") is the folder above the switches folder now: "nothing made above the folder" covers "..") */
+    CHECK(!there(p) && !there(sw("a")) && !there(sw(longname)) && !there(sw("UPPER")) && !there(sw("na")),
           "bad names: nothing made for them");
+    snprintf(p, sizeof(p), "%s/x", g_dir);
+    CHECK(!there(p), "bad names: nothing made in the folder above the switches");
     CHECK(there(sw("armed.pid")) && there(sw("guard")) && there(sw("autoarm")) && is_dir(sw("presets")),
           "bad names: locks, markers and data folders are not removed");
     snprintf(p, sizeof(p), "%s/mine.xml", sw("patches"));
-    CHECK(there(p), "bad names: ps5-fg-patches and its files untouched");
+    CHECK(there(p), "bad names: a patches folder and its files untouched");
     CHECK(there(sw("nohudextra")), "bad names: the good line among them is applied");
     const char *first = strstr(g_out, "ignored");
     CHECK(first && !strstr(first + 1, "ignored"), "bad names: said once: %s", g_out);
@@ -382,9 +385,13 @@ int main(void) {
         printf("FAIL: no temporary folder\n");
         return 1;
     }
-    snprintf(g_root, sizeof(g_root), "%s/data", g_top);
-    snprintf(g_dir, sizeof(g_dir), "%s/ps5-fg", g_root);
+    char data[80];
+    snprintf(data, sizeof(data), "%s/data", g_top);
+    snprintf(g_dir, sizeof(g_dir), "%s/ps5-fg", data);
+    snprintf(g_root, sizeof(g_root), "%s/switches", g_dir);
     snprintf(g_xml, sizeof(g_xml), "%s/xml-list.txt", g_top);
+    mkdir(data, 0777);
+    mkdir(g_dir, 0777);
     mkdir(g_root, 0777);
     test_first_run();
     test_edit();

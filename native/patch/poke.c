@@ -1,9 +1,9 @@
 /* poke.c - test tool (not needed to play): checked writes into the RUNNING game, from a list.
  *
- * Reads /data/ps5-framegen-logs/ps5-poke.txt: one write per line, "<eboot offset hex> <expected bytes hex> <new bytes hex>"
+ * Reads /data/ps5-fg/logs/ps5-poke.txt: one write per line, "<eboot offset hex> <expected bytes hex> <new bytes hex>"
  * (up to 32 bytes; '#' starts a comment). The game is stopped once (SIGSTOP), every line is checked - the bytes there
  * must be the expected ones (written) or already the new ones (left) - and the game is resumed. A line whose bytes are
- * neither is refused, and said so. Results in /data/ps5-framegen-logs/ps5-poke-log.txt (rewritten each run); exits.
+ * neither is refused, and said so. Results in /data/ps5-fg/logs/ps5-poke-log.txt (rewritten each run); exits.
  * For finding, without a relaunch per try, which of a patch's writes a running game reacts to. */
 #include <sys/stat.h>
 #include <netinet/in.h>
@@ -27,7 +27,7 @@
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define LOG_PATH "/data/ps5-framegen-logs/ps5-poke-log.txt"
+#define LOG_PATH "/data/ps5-fg/logs/ps5-poke-log.txt"
 
 typedef struct app_info {
     uint32_t app_id;
@@ -132,7 +132,7 @@ static int hexbytes(const char *s, uint8_t *out, int max) {
 }
 
 int main(void) {
-    (void)mkdir("/data/ps5-framegen-logs", 0777);
+    (void)mkdir("/data/ps5-fg/logs", 0777);
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);
     raise_rights();
@@ -142,9 +142,9 @@ int main(void) {
         return 1;
     }
     const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
-    FILE *f = fopen("/data/ps5-framegen-logs/ps5-poke.txt", "r");
+    FILE *f = fopen("/data/ps5-fg/logs/ps5-poke.txt", "r");
     if (!base || !f) {
-        out("poke: %s - nothing written\n", !base ? "no eboot base" : "no /data/ps5-framegen-logs/ps5-poke.txt");
+        out("poke: %s - nothing written\n", !base ? "no eboot base" : "no /data/ps5-fg/logs/ps5-poke.txt");
         return 1;
     }
     static struct { uint32_t va; int n; uint8_t exp[32], neu[32]; } w[64];

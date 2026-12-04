@@ -1,4 +1,4 @@
-"""Print the 40->120 loop's live counters (/data/ps5-lsfg-run.txt) and the latest timing line, over FTP (read-only).
+"""Print the 40->120 loop's live counters (/data/ps5-fg/logs/ps5-lsfg-run.txt) and the latest timing line, over FTP (read-only).
 
 usage: python -I fg_status.py [--host <console-ip>]
 """
@@ -21,7 +21,7 @@ f.set_pasv(True)
 for name in ("ps5-lsfg-run.txt", "ps5-timing.txt"):
     buf = io.BytesIO()
     try:
-        f.retrbinary("RETR /data/" + name, buf.write)
+        f.retrbinary("RETR /data/ps5-fg/logs/" + name, buf.write)
     except ftplib.all_errors as e:
         print(f"{name}: {e}")
         continue

@@ -49,7 +49,7 @@ Drive or walk into the situation you want, then on the PC:
 python -I native/tools/replay/replay.py capture <name>
 ```
 
-This creates `/data/ps5-fg-replay` and waits for the worker log line `mvcalib: saved`. Then it deletes the switch,
+This creates `/data/ps5-fg/switches/replay` and waits for the worker log line `mvcalib: saved`. Then it deletes the switch,
 downloads the set and prepares it. The set is the next two consecutive real frames. Each comes with the game's motion
 vectors and depth at render size (exact), and its final 4K frame as shown. It lands in
 `native/m3b3/runs/replay-<name>/` (gitignored): `index.txt`, the `ps5-cal-*` files, `in/` (the shader inputs, linear),
@@ -59,7 +59,7 @@ Capture several situations once and keep them: straight fast driving, a turn, cl
 damage vignette), on foot, foliage. Use `replay.py list` to see what you have.
 
 The console side is `mvcalib.inc` with `g_cal_shift = 1`. Each slot's frame is the one its vectors belong to, which is
-frame seq + 1: the H1 pairing measured on 2026-12-03. The older calibration switch `/data/ps5-mv-calib` keeps its old
+frame seq + 1: the H1 pairing measured on 2026-12-03. The older calibration switch `/data/ps5-fg/switches/mv-calib` keeps its old
 alignment, and its sets cannot be replayed.
 
 ## Replay
@@ -115,7 +115,7 @@ of them does it go to the console (`gen_fsr3_spv_h.sh`, payload build, test).
 
 The replay should reproduce the console's generated frame up to filtering and float rounding. To check it:
 
-1. Take a normal frame capture (`/data/ps5-fg-capture`: real, generated, real) right after a replay capture, in the
+1. Take a normal frame capture (`/data/ps5-fg/switches/capture`: real, generated, real) right after a replay capture, in the
    same situation.
 2. Compare by eye. The same frames cannot be in both captures: each capture needs its own staging memory and only one
    fits at a time.

@@ -8,7 +8,7 @@
  *    and cave-empty checks, mvview's apply-original check); those stay hard, so nothing is written to a wrong site.
  *    The code cave must still be empty even under ONE_DIAG (a non-empty cave = a module already resident).
  *  tester_dll_ok (ONE_TESTER builds, which carry no Lossless.dll): the player's own Lossless.dll must be in
- *    /data/ps5-lsfg and be the version this was built and tested with. */
+ *    /data/ps5-fg/lossless and be the version this was built and tested with. */
 #include "fingerprint.h"
 #if ONE_DIAG
 #include "fingerprint_bytes.h" /* raw game bytes, git-ignored (eboot_fingerprint.py); diagnostic build only */
@@ -93,13 +93,13 @@ int one_verify_game(int pid, uintptr_t base) {
 }
 
 #if ONE_TESTER
-#define DLL_PATH "/data/ps5-lsfg/Lossless.dll"
+#define DLL_PATH "/data/ps5-fg/lossless/Lossless.dll"
 #define DLL_SIZE 7521280ull
 #define DLL_FNV 0xf472bfac9b8e3813ull /* Lossless Scaling 3.2.2.0's Lossless.dll */
 static int tester_dll_ok(void) {
     const int fd = open(DLL_PATH, O_RDONLY);
     if (fd < 0) {
-        out("No Lossless.dll in /data/ps5-lsfg. Copy your own (Lossless Scaling 3.2.2.0, from its Steam folder) there "
+        out("No Lossless.dll in /data/ps5-fg/lossless. Copy your own (Lossless Scaling 3.2.2.0, from its Steam folder) there "
             "over FTP, then send this again. Nothing done.\n");
         return 0;
     }

@@ -1,4 +1,4 @@
-/* locks.inc - the payloads' lock files (/data/ps5-fg-auto.pid: the auto-launcher; /data/ps5-fg-armed.pid: the one
+/* locks.inc - the payloads' lock files (/data/ps5-fg/state/auto.pid: the auto-launcher; /data/ps5-fg/state/armed.pid: the one
  * payload waiting for the launch), included by native/one/ps5fg.c and native/auto/ps5fg_auto.c.
  * A lock holds "<pid> <start>": start = the process's start time (kinfo_proc ki_start, in microseconds). Lock files
  * survive a console restart and pids are reused after one, so a lock counts only while its pid runs AND started at

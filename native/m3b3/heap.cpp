@@ -65,7 +65,7 @@ struct large_rec { void *ptr; size_t size; size_t cap; bool freed; };
 static large_rec g_large[LSFG_MAX_LARGE];
 static int g_nlarge = 0;
 
-/* 2026-12-02 diagnostics: /data/ps5-heap.txt. A large request the direct chunks had no room for is written at once
+/* 2026-12-02 diagnostics: /data/ps5-fg/logs/ps5-heap.txt. A large request the direct chunks had no room for is written at once
  * (the process may not live to report it: on 13.00 the game closed inside the shader compiler when MOTION's resolve
  * grew), and lsfg_heap_dump() writes the chunks and the block table. No allocation and no formatting library here:
  * open / write / close only. At most 160 lines a session. */
@@ -91,7 +91,7 @@ static char *put_u(char *o, unsigned long long v)
 static void heap_write(const char *b, size_t n)
 {
     const int first = g_heap_notes++ == 0;
-    const int fd = open("/data/ps5-framegen-logs/ps5-heap.txt", O_WRONLY | O_CREAT | (first ? O_TRUNC : O_APPEND), 0666);
+    const int fd = open("/data/ps5-fg/logs/ps5-heap.txt", O_WRONLY | O_CREAT | (first ? O_TRUNC : O_APPEND), 0666);
     if (fd >= 0) {
         (void)!write(fd, b, n);
         close(fd);
@@ -399,7 +399,7 @@ static bool direct_free(void *p)
 /* ---- the arena: the module's own small blocks while a shader is compiled (2026-12-02) ----
  * Small allocations go to the game's own heap (above), and in the game that heap is nearly full: on a PS5 Pro 13.00 it
  * refused a 6,848-byte request in the middle of compiling MOTION's resolve once that shader had grown from 12,958 to
- * 15,981 words (/data/ps5-heap.txt: "SYSTEM HEAP REFUSED"), and Mesa does not check - the game closed in
+ * 15,981 words (/data/ps5-fg/logs/ps5-heap.txt: "SYSTEM HEAP REFUSED"), and Mesa does not check - the game closed in
  * nir_opt_copy_prop_vars. Every compile before had fitted in what the game happened to leave free. So while a compile
  * runs (lsfg_heap_scope: LSFG's, MOTION's, FSR3's and the sharpening pass's pipelines; LSFG's since 2026-12-03) small
  * blocks come from an arena of our own instead: the 32 MiB stack of module_start's thread test, which was never freed or

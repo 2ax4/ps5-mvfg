@@ -34,7 +34,7 @@ It changes the running game's memory only. Nothing on the console is modified ex
 python tools/setup_console.py <console-ip> "<path to your Lossless.dll>"
 ```
 
-This checks the DLL version, copies it to `/data/ps5-lsfg/`, and sets the 40 → 120 build's settings.
+This checks the DLL version, copies it to `/data/ps5-fg/lossless/`, and sets the 40 → 120 build's settings.
 
 ## Each time you play
 

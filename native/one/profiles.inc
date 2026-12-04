@@ -1,11 +1,11 @@
-/* profiles.inc - settings profiles: a named set of the /data/ps5-fg-* switches, applied in one step.
+/* profiles.inc - settings profiles: a named set of the /data/ps5-fg/switches/<name> switches, applied in one step.
  *
  * A profile lists the switches that are ON; applying it also removes every other SETTINGS switch (the ones the in-game
  * menu writes), so the console ends up with exactly the profile's settings. Diagnostics (testpad, capture, ...), the
  * players' XML entries (xml-*) and the lock files are never touched.
  *
  * When a profile is applied (at this payload's start, before the launch hook reads the patches' switches):
- *   - on request: the folder /data/ps5-fg-profile-<id> exists -> that profile is applied and the folder removed;
+ *   - on request: the folder /data/ps5-fg/switches/profile-<id> exists -> that profile is applied and the folder removed;
  *   - by itself: no SETTINGS switch is set at all -> the built-in profile for this console model and firmware: the
  *     11.60 Pro's working profile, else "default" (v0.9 TEST 4: the game's motion blur off, as every preset has it).
  *     The menu always leaves the generator's and the HUD's switches, so "no settings" means the menu never wrote here:
@@ -15,14 +15,14 @@
  * What happened is in the loader log, and the last applied profile's id in <logs>/ps5-fg-profile.txt.
  * Included by ps5fg.c after patches.inc (gp_model) - FG_PROFILE_ROOT and the two hooks below exist for the host test. */
 #ifndef FG_PROFILE_ROOT
-#define FG_PROFILE_ROOT "/data"
+#define FG_PROFILE_ROOT "/data/ps5-fg/switches"
 #endif
 #ifndef FG_PROFILE_MARK
-#define FG_PROFILE_MARK "/data/ps5-framegen-logs/ps5-fg-profile.txt"
+#define FG_PROFILE_MARK "/data/ps5-fg/logs/ps5-fg-profile.txt"
 #endif
 #define FG_PROFILE_MAX_ON 16
 struct fg_profile {
-    const char *id;    /* the folder is /data/ps5-fg-profile-<id> */
+    const char *id;    /* the folder is /data/ps5-fg/switches/profile-<id> */
     const char *title; /* for the log */
     int model;         /* GP_MODEL_PRO / GP_MODEL_BASE; GP_MODEL_UNKNOWN = any */
     uint32_t fw;       /* 0x11600000 = 11.60 (the low 16 bits are ignored); 0 = any */
@@ -47,7 +47,7 @@ static const struct fg_profile FG_PROFILES[] = {
      {"patch-fps-40", "patch-120hz", "patch-noblur", "patch-skipintro", "patch-closefix", "nosuspend", NULL}},
     /* any other console (v0.9 TEST 4): the stock defaults with the game's motion blur off, as every preset has it -
      * blur smears what moves, and frame generation makes ghosts of it. Its id is not balanced / fast / perf / s<NN>:
-     * /data/ps5-fg-profile-<those> are the launch resolution's switches (patches.inc) */
+     * /data/ps5-fg/switches/profile-<those> are the launch resolution's switches (patches.inc) */
     {"default", "Default - motion blur off", GP_MODEL_UNKNOWN, 0u, {"patch-noblur", NULL}},
 };
 #define FG_PROFILE_N (sizeof(FG_PROFILES) / sizeof(FG_PROFILES[0]))
@@ -61,7 +61,7 @@ static int fg_profile_has(const struct fg_profile *p, const char *sw) {
 static int fg_switch_on(const char *sw) {
     char path[128];
     struct stat st;
-    snprintf(path, sizeof(path), FG_PROFILE_ROOT "/ps5-fg-%s", sw);
+    snprintf(path, sizeof(path), FG_PROFILE_ROOT "/%s", sw);
     return stat(path, &st) == 0;
 }
 static void fg_profile_apply(const struct fg_profile *p, const char *why) {
@@ -72,7 +72,7 @@ static void fg_profile_apply(const struct fg_profile *p, const char *why) {
         const char *sw = FG_SETTINGS[i];
         if (fg_profile_has(p, sw) || !fg_switch_on(sw))
             continue;
-        snprintf(path, sizeof(path), FG_PROFILE_ROOT "/ps5-fg-%s", sw);
+        snprintf(path, sizeof(path), FG_PROFILE_ROOT "/%s", sw);
         if (rmdir(path) == 0 || unlink(path) == 0) {
             const int k = snprintf(cleared + nc, sizeof(cleared) - nc, " %s", sw);
             if (k > 0 && (size_t)k < sizeof(cleared) - nc)
@@ -80,7 +80,7 @@ static void fg_profile_apply(const struct fg_profile *p, const char *why) {
         }
     }
     for (int i = 0; i < FG_PROFILE_MAX_ON && p->on[i]; i++) {
-        snprintf(path, sizeof(path), FG_PROFILE_ROOT "/ps5-fg-%s", p->on[i]);
+        snprintf(path, sizeof(path), FG_PROFILE_ROOT "/%s", p->on[i]);
         (void)mkdir(path, 0777);
         const int k = snprintf(set + ns, sizeof(set) - ns, " %s", p->on[i]);
         if (k > 0 && (size_t)k < sizeof(set) - ns)
@@ -100,7 +100,7 @@ static void fg_profiles(int model, uint32_t fw) {
     char path[128];
     struct stat st;
     for (size_t i = 0; i < FG_PROFILE_N; i++) {
-        snprintf(path, sizeof(path), FG_PROFILE_ROOT "/ps5-fg-profile-%s", FG_PROFILES[i].id);
+        snprintf(path, sizeof(path), FG_PROFILE_ROOT "/profile-%s", FG_PROFILES[i].id);
         if (stat(path, &st) == 0) {
             (void)rmdir(path);
             fg_profile_apply(&FG_PROFILES[i], "asked for with its folder");
@@ -117,7 +117,7 @@ static void fg_profiles(int model, uint32_t fw) {
                 close(fd);
             }
             out("profile: this console has settings of its own: left as they are (a profile is applied with the folder "
-                "/data/ps5-fg-profile-<id>; built in: %s, %s)\n",
+                "/data/ps5-fg/switches/profile-<id>; built in: %s, %s)\n",
                 FG_PROFILES[0].id, FG_PROFILES[FG_PROFILE_N - 1].id);
             return;
         }
@@ -131,7 +131,7 @@ static void fg_profiles(int model, uint32_t fw) {
              * the game runs (a Pro 11.60 got "default": 30 -> 60 on a 120 Hz screen), and the screen never is; the
              * module knows both, so it is asked to apply AUTO - what the menu recommends for this console and screen -
              * at its start (m3b3/menu.inc), and removes the request. A console with settings is never asked. */
-            (void)mkdir(FG_PROFILE_ROOT "/ps5-fg-preset-auto", 0777);
+            (void)mkdir(FG_PROFILE_ROOT "/preset-auto", 0777);
             out("profile: the menu's AUTO preset is asked for too (applied when frame generation starts)\n");
             return;
         }

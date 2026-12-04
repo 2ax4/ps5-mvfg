@@ -71,11 +71,11 @@ static int32_t flip_retry(int32_t handle, int32_t index, int32_t mode, int64_t a
     return rc;
 }
 
-/* ---- the owner's toggle (run until the game exits): the directory /data/ps5-fg-off means off.
+/* ---- the owner's toggle (run until the game exits): the directory /data/ps5-fg/switches/off means off.
  * FTP can make and remove directories on this console (STOR is refused), so from the PC:
  * native/tools/fg_toggle.py off | on | status. */
 #include <sys/stat.h>
-#define FG_OFF_FLAG "/data/ps5-fg-off"
+#define FG_OFF_FLAG "/data/ps5-fg/switches/off"
 static bool fg_wanted(void)
 {
     struct stat st;
@@ -102,7 +102,7 @@ extern "C" uint32_t ps5vk_debug_compute_barrier(VkDevice device);
 
 static void label_counters_append(void)
 {
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "pacing: tsc_hz %llu period_ticks %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu "
          "guard_waits %llu guard_timeouts %llu flip_retries %llu\n"
          "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
@@ -271,7 +271,7 @@ static void do_frame(const label_slot &f, bool generate)
         g_total_max = total;
     g_total_acc += total;
     if (g_flips <= 60)
-        flog("/data/ps5-framegen-logs/ps5-timing.txt",
+        flog("/data/ps5-fg/logs/ps5-timing.txt",
              "frame %llu label %u gen %d made %d: label-wait-total %llu us, copyin %llu us, chain %llu us, "
              "present (gen+real copies + flips) %llu us, real_rc %d, backlog-real-only so far %llu\n",
              (unsigned long long)g_flips, f.label, generate ? 1 : 0, made ? 1 : 0,
@@ -389,7 +389,7 @@ static void *frame_worker(void *arg)
     uint64_t idle_since = 0; /* when the worker last saw nothing pending while paused */
     for (;;)
     {
-        /* the owner's toggle, twice a second: the directory /data/ps5-fg-off means off */
+        /* the owner's toggle, twice a second: the directory /data/ps5-fg/switches/off means off */
         const uint64_t now = tsc();
         if (now >= next_poll)
         {

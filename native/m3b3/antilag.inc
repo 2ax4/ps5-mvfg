@@ -1,5 +1,5 @@
 /* antilag.inc - Anti-Lag 2 / Reflex-style zero-jitter analytical pre-input pacer (v3).
- * Included by loop_label_inline.inc before latprobe.inc and menu.inc; toggled live via /data/ps5-fg-antilag.
+ * Included by loop_label_inline.inc before latprobe.inc and menu.inc; toggled live via /data/ps5-fg/switches/antilag.
  *
  * Calibrated from live PPSA38500 traces (Base PS5 30->60, GPU-bound & limiter-bound):
  *  - PPSA38500 pipelines Sim(N+1) (worker pool, calls scePadReadState once/frame) || Render(N) (flip thread).
@@ -225,20 +225,20 @@ static void antilag_on_pad_pre(int32_t handle, bool menu_open)
 
 static void antilag_poll(void)
 {
-    const bool on = sw_on("/data/ps5-fg-antilag");
+    const bool on = sw_on("/data/ps5-fg/switches/antilag");
     if (on != g_al_prev_on)
     {
         g_al_prev_on = on;
         g_al_extra_margin_ns = 0;
         __atomic_store_n(&g_al_on, on, __ATOMIC_RELEASE);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "antilag: %s (analytical v3, /data/ps5-fg-antilag)\n",
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "antilag: %s (analytical v3, /data/ps5-fg/switches/antilag)\n",
              on ? "ON" : "off");
     }
 }
 
 static void antilag_counters_append(void)
 {
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "antilag: %s (v3) sleeps %llu (gpu %llu fps %llu) avg_sleep_us %llu | ren_cpu_us %llu gpu_dt_us %llu "
          "ft_us %llu margin_us %llu | early_wakes %llu bubbles %llu\n",
          g_al_on ? "ON" : "off", (unsigned long long)g_al_sleeps, (unsigned long long)g_al_gpu_limited,

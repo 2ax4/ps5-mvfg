@@ -5,7 +5,7 @@
 #   VARIANT=60: ps5-fg-60.elf, 30->60 with Lossless Scaling only - the exact module of the proven m3b3c.elf
 #     9ee710a7 (HANDOFF item 38; vk.bin c413daa6 = 8377191b with its internal /data names and one log string rewritten to ps5 in place (same lengths), extracted to one/v60/vk.bin, then (f7d27026 -> c413daa6) its reg_shared magic changed to the new REG_MAGIC, 8 bytes in place), run with the game at 30 (no 40 fps patch)
 #   TESTER=1 (either variant): <name>-tester.elf for other consoles - no Lossless.dll inside (the player copies their own
-#     Lossless Scaling 3.2.2.0 Lossless.dll to /data/ps5-lsfg; checked before anything else). All builds check the
+#     Lossless Scaling 3.2.2.0 Lossless.dll to /data/ps5-fg/lossless; checked before anything else). All builds check the
 #     game's code fingerprint (fingerprint.h) before the launch hook writes anything (HANDOFF item 57).
 #   DIAG=1 (item 58): <name>-diag.elf - a fingerprint mismatch is a logged warning (with the differing bytes) instead
 #     of a stop, to get logs from a tester's different build. The per-write guards stay hard; it may still crash their game.

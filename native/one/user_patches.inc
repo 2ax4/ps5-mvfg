@@ -2,10 +2,10 @@
  * (xml_patches.h), applied by this payload at launch together with the built-in ones, so the PS Patch System is not
  * needed for them either.
  *   Where:   /data/user/patches/xml_prospero/PPSA38500.xml (the PS Patch System's own file, so patches people already
- *            have show up) and every *.xml in /data/ps5-fg-patches/.
- *   Menu:    this payload lists every entry it found in /data/ps5-framegen-logs/ps5-fg-xml-list.txt; the in-game menu's
+ *            have show up) and every *.xml in /data/ps5-fg/patches/.
+ *   Menu:    this payload lists every entry it found in /data/ps5-fg/logs/ps5-fg-xml-list.txt; the in-game menu's
  *            "Overlay & patches" > "Your XML patches" page shows that list and switches an entry on with
- *            /data/ps5-fg-xml-<id> (applied at the next launch). The id is a hash of the entry's name and lines, so
+ *            /data/ps5-fg/switches/xml-<id> (applied at the next launch). The id is a hash of the entry's name and lines, so
  *            an edited entry is a new one and starts switched off.
  *   Safety:  an XML line carries no original bytes, so nothing here can tell a wrong address from a right one. So:
  *            - only entries for this build (AppVer 01.002.001, AppElf eboot.bin), and only when the game's code is
@@ -25,13 +25,13 @@
 #define UP_PSP_XML "/data/user/patches/xml_prospero/" TITLE_ID ".xml"
 #endif
 #ifndef UP_DIR
-#define UP_DIR "/data/ps5-fg-patches"
+#define UP_DIR "/data/ps5-fg/patches"
 #endif
 #ifndef UP_LIST
-#define UP_LIST "/data/ps5-framegen-logs/ps5-fg-xml-list.txt"
+#define UP_LIST "/data/ps5-fg/logs/ps5-fg-xml-list.txt"
 #endif
 #ifndef UP_FLAG_PREFIX
-#define UP_FLAG_PREFIX "/data/ps5-fg-xml-" /* + the entry's id: switched on (the menu writes it) */
+#define UP_FLAG_PREFIX "/data/ps5-fg/switches/xml-" /* + the entry's id: switched on (the menu writes it) */
 #endif
 #define UP_MAX_FILES 16
 #define UP_MAX_BYTES (1u << 20) /* one file */
@@ -114,9 +114,9 @@ static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
  * (every variant seen: the PS Patch System's 440-byte one and VI-Patch's 506-byte one at 0x0936a400, #131's moved
  * copy) hooks the game at 0x0191bf25; once frame generation stopped refusing it (TEST 2's code area), the game crashed
  * while loading on two consoles - the owner's Pro 13.00 and a base slim 13.60 - with the fault at the Weather fix's own
- * first instruction (klog rip 0x936a400). /data/ps5-fg-allow-weather-fix lets it run anyway (for testing it). */
+ * first instruction (klog rip 0x936a400). /data/ps5-fg/switches/allow-weather-fix lets it run anyway (for testing it). */
 #ifndef UP_ALLOW_WEATHER
-#define UP_ALLOW_WEATHER "/data/ps5-fg-allow-weather-fix"
+#define UP_ALLOW_WEATHER "/data/ps5-fg/switches/allow-weather-fix"
 #endif
 #define UP_WEATHER_HOOK 0x0191bf25u /* XML address of its hook site (a 7-byte cmp turned into a jmp) */
 #define UP_CRASH_WHY "crashes the game with frame generation" /* the menu: "Cannot be used: ..." fits one line */

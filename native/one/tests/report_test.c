@@ -1,5 +1,5 @@
 /* Host test of the report bundle (report.inc): bundles are built from temporary folders standing in for
- * /data/ps5-framegen-logs and /data/ps5-fg. This program checks what it can see itself (report.txt, the log lines,
+ * /data/ps5-fg/logs and /data/ps5-fg. This program checks what it can see itself (report.txt, the log lines,
  * the older copy) and leaves each case's folder with an expect.txt - the names the zip must hold, in order - for the
  * runner, which opens every zip with unzip and with Python's zipfile and compares names, sizes and contents.
  *   bash native/one/tests/run_report_test.sh */

@@ -11,8 +11,8 @@
  *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
- * Progress: stdout/klog ("ps5-fg:") and /data/ps5-framegen-logs/ps5-fg-loader.txt.
- * Before step 1, at every start: /data/ps5-fg/settings.txt is brought in step with the /data/ps5-fg-* switches
+ * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg/logs/ps5-fg-loader.txt.
+ * Before step 1, at every start: /data/ps5-fg/settings.txt is brought in step with the /data/ps5-fg/switches/<name> switches
  * (settings.inc: a person's edit of it is applied, then it is written again) and /data/ps5-fg/report.zip is written
  * (report.inc: the logs and the settings in one file to send with a problem report).
  */
@@ -56,14 +56,14 @@ int m3b3c_main(void);
 #define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u
 #define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
-#define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-loader.txt"
-#define LOG_PREV "/data/ps5-framegen-logs/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
+#define LOG_PATH "/data/ps5-fg/logs/ps5-fg-loader.txt"
+#define LOG_PREV "/data/ps5-fg/logs/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
                                                    * loaded leaves its code-area lines there) */
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
  * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
-#define AUTOARM_FLAG "/data/ps5-fg-autoarm"
-#define ARMED_LOCK "/data/ps5-fg-armed.pid"
+#define AUTOARM_FLAG "/data/ps5-fg/switches/autoarm"
+#define ARMED_LOCK "/data/ps5-fg/state/armed.pid"
 #ifndef ONE_60
 #define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
 #endif
@@ -167,10 +167,10 @@ static void notify(const char *msg) {
  * loaded (20-60 s after that), and nothing told the player: many reports of "not working" were a player who had not
  * waited. One notification says it is loading - nothing of ours can draw in the game before the module is in; from
  * then on the module's own banner says STARTING / ON and shows live changes (m3b3/menu.inc, menu_note). A failure
- * to start is said in words too. /data/ps5-fg-quiet: neither (the refusals above are still shown). */
+ * to start is said in words too. /data/ps5-fg/switches/quiet: neither (the refusals above are still shown). */
 static void step(const char *msg) {
     struct stat st;
-    if (stat("/data/ps5-fg-quiet", &st) == 0)
+    if (stat("/data/ps5-fg/switches/quiet", &st) == 0)
         return;
     notify(msg);
 }
@@ -304,6 +304,7 @@ static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our c
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
 #include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or on a clean console) */
 #if ONE_TESTER
+#include "layout.inc"  /* 2026-12-04: one folder, /data/ps5-fg; an earlier install moved into it */
 #include "cleanup.inc" /* v0.9 TEST 4: what earlier test rounds left in /data, removed at the start */
 #endif
 #include "settings.inc" /* /data/ps5-fg/settings.txt: every switch in one file a person can read and edit */
@@ -571,7 +572,7 @@ static void one_report(int model, int64_t dms_mib, uint32_t fw) {
     rp_bundle(head, on);
 }
 static void report_switches(void) {
-    DIR *d = opendir("/data");
+    DIR *d = opendir("/data/ps5-fg/switches");
     if (!d)
         return;
     char list[512];
@@ -579,9 +580,9 @@ static void report_switches(void) {
     list[0] = 0;
     for (struct dirent *e; (e = readdir(d)) != NULL;) {
         const char *name = e->d_name;
-        if (strncmp(name, "ps5-fg-", 7) != 0)
+        if (name[0] == '.')
             continue;
-        const char *sw = name + 7;
+        const char *sw = name;
         if (switch_is_normal(sw))
             continue;
         const int k = snprintf(list + n, sizeof(list) - n, " %s", sw);
@@ -590,16 +591,17 @@ static void report_switches(void) {
     }
     closedir(d);
     if (n)
-        out("NOTE: diagnostic switches are set in /data (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
+        out("NOTE: diagnostic switches are set in /data/ps5-fg/switches:%s - remove them with setup_console.py --flags clear "
             "<name> unless you mean to test them\n", list);
 }
 
 int main(void) {
-    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    fg_layout_migrate(); /* first: /data/ps5-fg and its folders, an earlier version's files moved in */
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
+    fg_layout_report();
     raise_rights();
 #if ONE_TESTER
     fg_cleanup(); /* first: a debug switch left by an earlier test is neither a setting nor worth reporting */
@@ -653,7 +655,7 @@ int main(void) {
             snprintf(msg, sizeof(msg), "Frame generation: the firmware version could not be read.\nNothing was changed.");
         } else {
             out("This build refuses untested firmware (%#x has no row in fw_profiles.h). Nothing was written into the "
-                "game. To help add it, run fwprobe.elf twice and post both /data/ps5-fwprobe-*.txt files (README, \"To "
+                "game. To help add it, run fwprobe.elf twice and post both /data/ps5-fg/logs/ps5-fwprobe-*.txt files (README, \"To "
                 "add one\").\nps5-fg: done\n", fw);
             snprintf(msg, sizeof(msg), "Frame generation: firmware %x.%02x is not supported by this build.\nNothing was "
                      "changed.", (fw >> 24) & 0xff, (fw >> 16) & 0xff);
@@ -724,7 +726,7 @@ int main(void) {
     else if (r != 0)
         out("The module was not started (see the module: lines above): frame generation is not running.\n");
     if (r != 0 && r != 5)
-        step("Frame generation did not start.\nClose the game and try again; the log in /data/ps5-framegen-logs says why.");
+        step("Frame generation did not start.\nClose the game and try again; the log in /data/ps5-fg/logs says why.");
 #if !ONE_60 /* the 30->60 module has no overlay */
     if (r == 0 || r == 5)
         sensors_start(pid);
