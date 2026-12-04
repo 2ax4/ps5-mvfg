@@ -402,7 +402,8 @@ int one_patch_game(int pid) {
     /* 120 Hz FORCED (the menu) with no frame-rate patch: as shipped the game moves its world on by a fixed step per
      * frame, timed for 30 fps, and frame generation's 40 -> 120 would run it a third too fast (Peynirli's report,
      * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the
-     * player's own XML is switched on (every one writes the game's frame step at GP_STEP_SITE). The module keeps the
+     * player's own XML is switched on (every one writes the game's frame step at GP_STEP_SITE; since V0.9 TEST 7 such
+     * entries run only with /data/ps5-fg-allow-res-patches, user_patches.inc up_res_entry). The module keeps the
      * game at the rate it is timed for either way (loop_label_inline.inc, game_fps_read). */
     if (!fps && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
         for (int i = 0; i < GP_COUNT; i++)

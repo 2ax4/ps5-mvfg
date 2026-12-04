@@ -115,6 +115,7 @@ static const struct {
     {ST_G_PATCH, "patch-ps5-preset-off", "leaves out the PS5 preset with PSSR (on by default on a Pro with PSSR)"},
     {ST_G_PATCH, "nopssr", "PSSR off on a Pro: the game's own upscaler at its own size"},
     {ST_G_PATCH, "allow-weather-fix", "lets the XML \"Weather fix\" run with frame generation (it crashed the game; for testing)"},
+    {ST_G_PATCH, "allow-res-patches", "lets XML entries that set the frame rate, output size or render share run (the mod sets these; for testing)"},
     /* m3b3/menu.inc + one/sensors.inc, one/ps5fg.c, native/auto */
     {ST_G_OVERLAY, "stats", "the stats overlay"},
     {ST_G_OVERLAY, "quiet", "no loading-step notifications on screen"},
