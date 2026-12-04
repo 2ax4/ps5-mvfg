@@ -126,7 +126,6 @@ static uint64_t g_gate_off_until = 0, g_gate_rearms = 0;
 /* the per-buffer guard */
 static uint64_t g_vo_flips = 0;                              /* flips we submitted (ok) while armed */
 static int64_t g_buf_last[4] = {-1000, -1000, -1000, -1000}; /* the flip number that last showed each buffer */
-static uint32_t g_rr = 0;
 static uint64_t g_gen_made[3] = {0, 0, 0}; /* frames by how many generated frames they showed */
 
 /* item 50: ONE COMMAND BUFFER PER BLOCK IN FLIGHT. ps5vk writes each dispatch's descriptor tables into the command
@@ -343,24 +342,39 @@ static int32_t flip_retry(int32_t handle, int32_t index, int32_t mode, int64_t a
     return rc;
 }
 
-/* the next of our 4 buffers, once VideoOut neither shows it nor holds a flip of it. With p flips still
- * queued the one on screen is flip number (g_vo_flips - p - 1); a buffer is free once its last flip is
- * older than that. A vblank at a time, up to 16 (~133 ms at 120 Hz). */
+/* one of our 4 buffers that VideoOut neither shows nor holds a flip of. With p flips still queued the one on screen
+ * is flip number (g_vo_flips - p - 1); a buffer is free once its last flip is older than that, and not reserved (the
+ * early copy of a real frame, until its flip). The free one shown longest ago: taking them in a fixed rotation, the
+ * early copy (taken before its job's generated frames, flipped after them) made the rotation hand a generated frame the
+ * buffer on screen with 2 generated frames - free only once that frame itself was shown, so every such job waited the
+ * full 16 vblanks (console, 40 -> 120: the game at 17 fps). A vblank at a time, up to 16 (~133 ms at 120 Hz). */
+static bool g_buf_res[4] = {};
+static int free_buffer(int64_t p)
+{
+    int best = -1;
+    for (int b = 0; b < 4; b++)
+        if (!g_buf_res[b] && p >= 0 && g_buf_last[b] < (int64_t)g_vo_flips - p - 1 &&
+            (best < 0 || g_buf_last[b] < g_buf_last[best]))
+            best = b;
+    return best;
+}
 static uint32_t take_buffer(int32_t handle)
 {
-    const uint32_t b = g_rr;
-    g_rr = (g_rr + 1) & 3;
     for (int i = 0; i < 16; i++)
     {
-        const int64_t p = vo_pending(handle);
-        if (p >= 0 && g_buf_last[b] < (int64_t)g_vo_flips - p - 1)
-            return b;
+        const int b = free_buffer(vo_pending(handle));
+        if (b >= 0)
+            return (uint32_t)b;
         if (i == 0)
             g_guard_waits++;
         (void)sceVideoOutWaitVblank(handle);
     }
     g_guard_timeouts++;
-    return b;
+    int b = 0; /* none came free: the one not reserved shown longest ago */
+    for (int k = 1; k < 4; k++)
+        if (!g_buf_res[k] && (g_buf_res[b] || g_buf_last[k] < g_buf_last[b]))
+            b = k;
+    return (uint32_t)b;
 }
 
 /* the next of our buffers if it is free right now (take_buffer's test, no waiting), else -1: the early copy of a real
@@ -369,15 +383,14 @@ static uint32_t take_buffer(int32_t handle)
 static uint64_t g_lat_no_buf = 0;
 static int take_buffer_now(int32_t handle)
 {
-    const uint32_t b = g_rr;
-    const int64_t p = vo_pending(handle);
-    if (p < 0 || g_buf_last[b] >= (int64_t)g_vo_flips - p - 1)
+    const int b = free_buffer(vo_pending(handle));
+    if (b < 0)
     {
         g_lat_no_buf++;
         return -1;
     }
-    g_rr = (g_rr + 1) & 3;
-    return (int)b;
+    g_buf_res[b] = true; /* until its flip (show_filled), or the job's end */
+    return b;
 }
 
 /* a 4K frame copied with non-temporal stores: they bypass the CPU cache, so the GPU and the display read the
@@ -805,6 +818,7 @@ static bool show_filled(int32_t handle, uint32_t b, int32_t mode, int64_t arg, i
     if (rc != 0)
         return false;
     g_buf_last[b] = (int64_t)g_vo_flips;
+    g_buf_res[b] = false;
     g_vo_flips++;
     g_pace_prev = tsc();
     return true;
@@ -2039,9 +2053,7 @@ static void present_frame_job(const frame_job &j)
              * only the generated frames are copied after the marker. Not when the block sharpens the real frame (the
              * picture shown is the block's) */
             const void *const game_src = (const void *)(uintptr_t)game_buf(j.f.buf);
-            /* with 2 generated frames a job takes 3 of our 4 buffers: the early copy's (taken first, flipped last) put
-             * the buffer rotation out of step with the flips, and it handed the next job's first generated frame the
-             * buffer on screen - every such job waited take_buffer's 16 vblanks (console, 40 -> 120: 17 fps) */
+            /* with 2 generated frames a job needs 3 of our 4 buffers besides the one on screen: none to claim early */
             const bool one_gen = s.gens <= 1u;
             if (g_early && one_gen && j.post_slot < 0 && game_src && g_lat_precopy_on)
             {
@@ -2156,6 +2168,8 @@ static void present_frame_job(const frame_job &j)
 #else
     present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu, pre_buf, t_ready});
 #endif
+    for (bool &r : g_buf_res)
+        r = false; /* a buffer claimed early and not flipped (the frame shown from elsewhere) is free again */
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
     mvview_after_chain(j.seq, chain_ran, j.chained,
