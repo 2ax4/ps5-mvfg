@@ -599,7 +599,7 @@ static void menu_ups_helps(int ups, bool greyed, const char **ups_help, const ch
                  st == 1 ? " Switching..." : "");
     const char *l1;
     if (greyed)
-        l1 = menu_ul_ready() ? "Needs Launch resolution QUALITY 1440P (Game patches)."
+        l1 = menu_ul_ready() ? "Needs the game's own 1440p launch: restart the game."
                              : "Not available yet: the game’s upscaler is not hooked.";
     else if (st == 2)
         l1 = ups == UPS_TAA ? "Applies at the game’s next reset, or a restart."
@@ -1039,9 +1039,11 @@ static void menu_write_switches(void)
     flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
     flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 1); /* TAA mode on a Pro (native/one/patches.inc) */
     /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
-    flag_set("profile-balanced", g_ival[IT_RES] == 1);
-    flag_set("profile-fast", g_ival[IT_RES] == 2);
-    flag_set("profile-perf", g_ival[IT_RES] == 3);
+    /* no Launch resolution row any more: the game launches at its own size, RENDER RESOLUTION picks the render live */
+    g_ival[IT_RES] = 0;
+    flag_set("profile-balanced", false);
+    flag_set("profile-fast", false);
+    flag_set("profile-perf", false);
     flag_set("noauto", g_ival[IT_AUTO] == 1);
     if (g_ival[IT_UPSCALER] != UPS_PSSR) /* live: upscale_live.inc puts its hook in / out */
         flag_set("upscaler-taa", g_ival[IT_UPSCALER] == UPS_TAA);

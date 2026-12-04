@@ -63,7 +63,7 @@ enum
     IT_BLUR,
     IT_SKIPINTRO,
     IT_WEATHER, /* "Dynamic weather" (HSgod's weather_fix, next launch) */
-    IT_RES,     /* the game's launch render resolution (next launch, native/one/patches.inc) */
+    IT_RES,     /* the game's launch render resolution: no row since 2026-12-04 (RENDER RESOLUTION, live) */
     IT_AUTO,    /* the auto-launcher arms the launches (native/auto, #124) */
     IT_XML,     /* -> the players' own XML patches */
     IT_OUTPUT,  /* upscaling: the output resolution (live, GAME TAA) */
@@ -148,9 +148,6 @@ static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEvery launch starts here (native 1440p).",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
-/* LAUNCH RES. while PSSR runs: it sets the game's own upscaler, which PSSR replaces (PSSR 35% keeps 1344x756) */
-static const char *const MD_RES_PSSR_HELP =
-    "For GAME TAA: PSSR 35% runs at its own 1344x756 and does\nnot use it. Applies at the next launch in GAME TAA.";
 /* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
 static const char *const MD_UPS_PRO_NEXT_HELP[2] = {
     "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
@@ -185,7 +182,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, Anti-Lag, scene changes, character guard, LSFG\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "Resolution, overlay, blur, intro, weather, auto-launch\nand your own XML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "Overlay, blur, intro, weather, auto-launch and your\nown XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
@@ -250,9 +247,9 @@ static const char *const MD_OUT_HELP[2][2] = {
 /* the Output row greyed: Upscaler OFF */
 static const char *const MD_OUT_OFF_HELP =
     "The game’s own 1440p, no upscaling.\nPick GAME TAA for 4K.";
-/* ... the game did not launch at its own 1440p (Launch resolution), or its upscaler is not hooked */
+/* ... the game did not launch at its own 1440p (a launch size set by hand), or its upscaler is not hooked */
 static const char *const MD_OUT_NOLIVE_HELP =
-    "4K output needs the game’s own 1440p launch: Launch\nresolution QUALITY 1440P (Game patches).";
+    "4K output needs the game’s own 1440p launch:\nrestart the game (the menu set it back to 1440p).";
 /* ... PSSR runs */
 static const char *const MD_OUT_PSSR_HELP = "PSSR upscales to the game’s own output.\nShown only.";
 
@@ -306,8 +303,6 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.help = MD_HUD_HELP[v >= 0 && v <= HUD_OTHER ? v : 0];
         else if (id == IT_SAVE)
             it.help = s.save_help ? s.save_help : "";
-        else if (id == IT_RES && s.v[IT_UPSCALER] == UPS_PSSR) /* changeable: it is for GAME TAA */
-            it.help = MD_RES_PSSR_HELP;
         else if (id == IT_OUTPUT)
         {
             const int o = v == OUT_4K ? OUT_4K : OUT_1440;
@@ -356,7 +351,11 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
 static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
-    static const int PATCHES[] = {IT_RES, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
+    /* no Launch resolution row (2026-12-04): the game launches at its own size and RENDER RESOLUTION (Upscaling)
+     * picks the render live - live changes only go down from the launch size, so a lower launch only took sizes
+     * away. /data/ps5-fg-profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
+     * when it writes the settings. */
+    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_AUTO, IT_XML};
     const int npatches = (int)(sizeof(PATCHES) / sizeof(PATCHES[0]));
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
