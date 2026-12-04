@@ -95,6 +95,19 @@ static void fg_profile_apply(const struct fg_profile *p, const char *why) {
     out("profile: \"%s\" (%s) applied - %s. On:%s.%s%s%s Change any of it in the in-game menu.\n", p->title, p->id, why, set,
         nc ? " Switched off:" : "", nc ? cleared : "", nc ? "." : "");
 }
+/* 2026-12-04: a person's settings.txt edit (settings.inc) is a choice: it cancels a pending AUTO request (the module
+ * would otherwise apply AUTO over it at its start), and right after one this start applies no automatic profile (an
+ * edit that switched every setting off would otherwise look like a clean console and be undone) */
+static int fg_edit_applied = 0;
+static void fg_auto_request_drop(const char *why) {
+    const char *const p = FG_PROFILE_ROOT "/ps5-fg-preset-auto";
+    struct stat st;
+    if (stat(p, &st) != 0)
+        return;
+    if (rmdir(p) != 0)
+        (void)unlink(p); /* made by hand as a file */
+    out("profile: the AUTO preset request is dropped - %s\n", why);
+}
 /* at the payload's start: a requested profile, else the console's built-in one on a console that has no settings */
 static void fg_profiles(int model, uint32_t fw) {
     char path[128];
@@ -122,6 +135,11 @@ static void fg_profiles(int model, uint32_t fw) {
             return;
         }
     /* no settings at all: the menu never wrote here - whatever the mark says (the logs folder outlives the switches) */
+    if (fg_edit_applied) {
+        out("profile: no settings on this console after the settings.txt edit just applied - left as the edit asks, no "
+            "profile and no AUTO request\n");
+        return;
+    }
     for (size_t i = 0; i < FG_PROFILE_N; i++) {
         const struct fg_profile *p = &FG_PROFILES[i];
         if ((p->model == GP_MODEL_UNKNOWN || p->model == model) && (!p->fw || (p->fw & 0xffff0000u) == (fw & 0xffff0000u))) {

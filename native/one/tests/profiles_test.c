@@ -132,6 +132,27 @@ int main(void) {
     fg_profiles(BASE_1300);
     CHECK(has("ps5-fg-patch-noblur"), "patch-noblur created");
 
+    fresh("a clean console asks for AUTO once; a settings.txt edit drops the request");
+    fg_profiles(PRO_1300);
+    CHECK(has("ps5-fg-preset-auto"), "the AUTO request made on a clean console");
+    g_out[0] = 0;
+    fg_auto_request_drop("settings.txt was edited");
+    CHECK(!has("ps5-fg-preset-auto"), "the request removed");
+    CHECK(strstr(g_out, "AUTO preset request is dropped") != NULL, "the log says so");
+    g_out[0] = 0;
+    fg_auto_request_drop("again");
+    CHECK(g_out[0] == 0, "nothing to drop: quiet");
+    mkfile("ps5-fg-preset-auto", ""); /* made by hand as a file */
+    fg_auto_request_drop("a file");
+    CHECK(!has("ps5-fg-preset-auto"), "a file request removed too");
+
+    fresh("an edit that switched every setting off: no profile, no AUTO (the edit is not undone)");
+    fg_edit_applied = 1;
+    fg_profiles(PRO_1300);
+    fg_edit_applied = 0;
+    CHECK(!has("ps5-fg-patch-noblur") && !has("ps5-fg-preset-auto"), "nothing applied, nothing asked");
+    CHECK(strstr(g_out, "left as the edit asks") != NULL, "the log says so");
+
     fresh("an 11.60 Pro with no settings: its working profile, as before");
     fg_profiles(GP_MODEL_PRO, 0x11600000u);
     CHECK(has("ps5-fg-patch-fps-40") && has("ps5-fg-patch-120hz") && has("ps5-fg-patch-noblur") &&

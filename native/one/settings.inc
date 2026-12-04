@@ -397,10 +397,12 @@ static int st_apply_edit(const char *when) {
         else if (r < 0)
             failed++;
     }
-    if (on[0] || off[0])
+    if (on[0] || off[0]) {
         out("settings: settings.txt was edited (%s) - turned on:%s; turned off:%s%s\n", when, on[0] ? on : " none",
             off[0] ? off : " none", failed ? "; some could not be changed (above)" : "");
-    else
+        fg_edit_applied = 1; /* profiles.inc: a choice - no AUTO over it, no automatic profile after it */
+        fg_auto_request_drop("settings.txt was edited");
+    } else
         out("settings: settings.txt was edited (%s), but every switch it names is already as it asks%s\n", when,
             failed ? " or could not be changed (above)" : "");
     if (bad)
