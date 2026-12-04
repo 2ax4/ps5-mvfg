@@ -53,7 +53,7 @@ extern "C" FILE *ps5fg_log_fopen(const char *path, const char *how)
     return fopen(ps5fg_log_path(path, buf, sizeof(buf)), how);
 }
 
-#define LSFG_FOLDER "/data/ps5-fg/lossless"
+#define LSFG_FOLDER "/data/ps5-lsfg"
 #define LSFG_W 3840u
 #define LSFG_H 2160u
 #define LSFG_FORMAT VK_FORMAT_R8G8B8A8_UNORM
@@ -1567,6 +1567,7 @@ static int replica_phase(VkDevice device, VmaAllocator allocator, uint32_t qf)
 extern "C" __attribute__((visibility("default"))) int module_start(long argc, const void *argp)
 {
     (void)argp;
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir(PS5FG_LOG_DIR, 0777); /* the payload made it already; this is for a module loaded by another loader */
 
     /* The threadblob calls the entry as `entry(s)` (one arg), so the shared struct

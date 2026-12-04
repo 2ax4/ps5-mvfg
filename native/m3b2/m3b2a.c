@@ -163,6 +163,7 @@ static uintptr_t lib_sym(pid_t pid, const char *const *libs, int nlibs, const ch
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     out("m3b2a: allocate fresh executable memory in the game and run code from it\n");
     raise_rights();

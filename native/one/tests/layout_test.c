@@ -83,7 +83,7 @@ static void reset(void) {
         exit(2);
     mk("");
     g_out[0] = 0;
-    g_lay_moved = g_lay_dropped = g_lay_left = 0;
+    g_lay_moved = g_lay_dropped = g_lay_left = g_lay_caps = 0;
     g_lay_note_n = 0;
     g_lay_note[0] = 0;
 }
@@ -95,8 +95,8 @@ int main(void) {
     put("ps5upload.txt", "theirs\n");
     fg_layout_migrate();
     fg_layout_report();
-    static const char *const DIRS[] = {"ps5-fg", "ps5-fg/logs", "ps5-fg/switches", "ps5-fg/state", "ps5-fg/patches",
-                                       "ps5-fg/presets", "ps5-fg/lossless", "ps5-fg/cache", "ps5-fg/captures"};
+    static const char *const DIRS[] = {"ps5-fg", "ps5-fg/logs", "ps5-fg/logs/old", "ps5-fg/switches", "ps5-fg/state",
+                                       "ps5-fg/patches", "ps5-fg/presets", "ps5-fg/cache", "ps5-fg/captures"};
     for (size_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++)
         CHECK(is_dir(DIRS[i]), "new console: %s made", DIRS[i]);
     CHECK(is_dir("homebrew") && text_is("ps5upload.txt", "theirs\n"), "new console: other homebrew untouched");
@@ -108,6 +108,8 @@ int main(void) {
     mk("ps5-fg-patch-noblur");
     mk("ps5-fg-xml-0c65f701");
     put("ps5-fg-uidesc.txt", "layer\n"); /* a switch that is a file */
+    put("ps5-fg-noguard", "");            /* a switch made as an empty file over FTP */
+    mk("ps5-fg-preset-auto");             /* an AUTO request an older payload left */
     mk("ps5-fg-patches");
     put("ps5-fg-patches/mine.xml", "<x/>\n");
     mk("ps5-fg-presets");
@@ -118,6 +120,8 @@ int main(void) {
     mk("ps5-framegen-logs");
     put("ps5-framegen-logs/ps5-fg-loader.txt", "loader\n");
     put("ps5-framegen-logs/ps5-worker.txt", "worker\n");
+    put("ps5-framegen-logs/ps5-cap-01-12-gen.raw", "raw\n");
+    put("ps5-framegen-logs/ps5-cap-index.txt", "idx\n");
     mk("ps5-lsfg");
     put("ps5-lsfg/Lossless.dll", "dll\n");
     put("ps5-lsfg/module.img", "img\n");
@@ -135,19 +139,27 @@ int main(void) {
               is_dir("ps5-fg/switches/xml-0c65f701"),
           "switches moved");
     CHECK(text_is("ps5-fg/switches/uidesc.txt", "layer\n"), "a switch that is a file moved with its text");
+    CHECK(has("ps5-fg/switches/noguard") && !has("ps5-fg-noguard") && !has("ps5-fg/logs/ps5-fg-noguard"),
+          "a switch made as an empty file is a switch, not a log");
+    CHECK(!has("ps5-fg-preset-auto") && !has("ps5-fg/switches/preset-auto"), "an old AUTO request dropped");
     CHECK(!has("ps5-fg-mvfg") && !has("ps5-fg-patch-noblur") && !has("ps5-fg-uidesc.txt"), "old switches gone");
     CHECK(text_is("ps5-fg/patches/mine.xml", "<x/>\n") && !has("ps5-fg-patches"), "XML patches moved, old folder gone");
     CHECK(text_is("ps5-fg/presets/night.txt", "fsr3\n") && !has("ps5-fg-presets"), "presets moved");
-    CHECK(text_is("ps5-fg/state/armed.pid", "123\n") && text_is("ps5-fg/state/preset-list.txt", "AUTO\n"),
-          "locks and lists in state");
+    CHECK(!has("ps5-fg/state/armed.pid") && !has("ps5-fg-armed.pid") && !has("ps5-fg-preset-list.txt") &&
+              !has("ps5-fg/state/preset-list.txt"),
+          "a stale lock and an old menu list removed (the list is written again at every launch, in logs/)");
     CHECK(text_is("ps5-fg/logs/ps5-fg-loader.txt", "loader\n") && text_is("ps5-fg/logs/ps5-worker.txt", "worker\n") &&
               !has("ps5-framegen-logs"),
           "the logs folder moved");
-    CHECK(text_is("ps5-fg/lossless/Lossless.dll", "dll\n") && !has("ps5-fg/cache/module.img") && !has("ps5-lsfg"),
-          "Lossless.dll moved, the old module image dropped, the old folder gone");
+    CHECK(text_is("ps5-fg/logs/old/ps5-fg-loader.txt", "old loose loader log\n"),
+          "a much older loose loader log kept in logs/old, not over the newer one");
+    CHECK(text_is("ps5-lsfg/Lossless.dll", "dll\n") && !has("ps5-lsfg/module.img"),
+          "Lossless.dll stays in /data/ps5-lsfg (the pinned 30 -> 60 module reads it there), the old module image dropped");
     CHECK(text_is("ps5-fg/logs/ps5-lsfg-run.txt", "flips=1\n") && text_is("ps5-fg/logs/ps5-isa-all.txt", "isa\n"),
           "loose logs moved");
-    CHECK(text_is("ps5-fg/captures/ps5-cap-00-12-real.raw", "raw\n"), "loose captures moved");
+    CHECK(!has("ps5-cap-00-12-real.raw") && !has("ps5-fg/captures/ps5-cap-00-12-real.raw"), "old loose captures removed");
+    CHECK(!has("ps5-fg/logs/ps5-cap-01-12-gen.raw") && !has("ps5-fg/logs/ps5-cap-index.txt"),
+          "old captures in the old logs folder removed, not moved");
     CHECK(!has("ps5-mv-capture"), "an old capture request removed");
     CHECK(text_is("ps5-fg/settings.txt", "mvfg\n"), "settings.txt where it was");
     CHECK(is_dir("homebrew") && text_is("ps5upload.txt", "theirs\n"), "other homebrew untouched");
@@ -156,7 +168,7 @@ int main(void) {
 
     /* 3. again: nothing to do, nothing said */
     g_out[0] = 0;
-    g_lay_moved = g_lay_dropped = g_lay_left = 0;
+    g_lay_moved = g_lay_dropped = g_lay_left = g_lay_caps = 0;
     g_lay_note_n = 0;
     g_lay_note[0] = 0;
     fg_layout_migrate();
@@ -181,7 +193,8 @@ int main(void) {
           "both: the new XML kept, the other one moved");
     CHECK(text_is("ps5-fg-patches/mine.xml", "<older/>\n"), "both: the clashing old XML left where it was");
     CHECK(strstr(g_out, "left where it was") != NULL, "both: the leftover is reported: %s", g_out);
-    CHECK(text_is("ps5-fg/logs/ps5-worker.txt", "worker 2\n"), "both: the newer log kept");
+    CHECK(text_is("ps5-fg/logs/ps5-worker.txt", "worker\n") && text_is("ps5-fg/logs/old/ps5-worker.txt", "worker 2\n"),
+          "both: the new layout's log kept, the old one in logs/old");
 
     if (system("rm -rf t-data") != 0)
         return 2;

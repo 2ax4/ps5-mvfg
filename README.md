@@ -172,7 +172,6 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
     switches/           the settings themselves: one empty folder per setting that is on
     patches/            your own XML patches
     presets/            your saved menu presets
-    lossless/           your Lossless.dll
     logs/               every log
     state/              lock files and lists the menu reads
     cache/              module.img, rewritten at each launch
@@ -181,8 +180,8 @@ MIXED and leaves them alone until it is changed. Four pages, each showing only t
 
 Versions before December 2026 kept these loose in `/data` (`/data/ps5-fg-<name>`, `/data/ps5-framegen-logs`,
 `/data/ps5-lsfg`, ...). The payload moves an older install into this folder by itself at its first start and says so in
-the loader log (`layout: ... moved`). Your settings, XML patches, presets and `Lossless.dll` come along; nothing outside
-these names is touched. `setup_console.py --uninstall` removes the folder and anything an older version left.
+the loader log (`layout: ... moved`). Your settings, XML patches and presets come along (your `Lossless.dll` stays in `/data/ps5-lsfg`, where the 30 -> 60 build reads it); nothing outside
+these names is touched. `setup_console.py --uninstall` removes the folder, `/data/ps5-lsfg` and anything an older version of this project left.
 
 **All settings in one file: `/data/ps5-fg/settings.txt`.** Every setting is a switch: an empty folder
 `/data/ps5-fg/switches/<name>`, on while it is there. The menu writes them, and so can you over FTP - but there are about a

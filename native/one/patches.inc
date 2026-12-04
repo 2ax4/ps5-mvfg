@@ -132,7 +132,7 @@ static int gp_is_fps(const char *id) {
 }
 
 /* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
- * /data/ps5-fg/presets/ (the first 10 by name) go to /data/ps5-fg/state/preset-list.txt here, a name a line, at launch */
+ * /data/ps5-fg/presets/ (the first 10 by name) go to /data/ps5-fg/logs/ps5-fg-preset-list.txt here, a name a line, at launch */
 #define GP_PRESET_DIR "/data/ps5-fg/presets"
 #define GP_PRESET_LIST "/data/ps5-fg/logs/ps5-fg-preset-list.txt"
 #define GP_PRESET_MAX 10

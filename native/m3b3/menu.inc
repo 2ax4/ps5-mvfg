@@ -14,7 +14,7 @@
  * Presets: the Preset row sets the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion
  * blur, HUD, Scene changes, Character guard, LSFG flow scale) - never the overlay, skip intro or the XML patches. Four
  * are built in and worked out for this console and screen (AUTO, SHARP, CLEAN UI, LIGHT); the players' own are .txt
- * files of key=value lines in /data/ps5-fg/presets/ (listed by the payload at launch in /data/ps5-fg/state/preset-list.txt -
+ * files of key=value lines in /data/ps5-fg/presets/ (listed by the payload at launch in /data/ps5-fg/logs/ps5-fg-preset-list.txt -
  * the module cannot list a folder), and "Save as preset" writes one. The row shows the preset the rows match: CUSTOM
  * when they match none, STOCK at the shipped defaults.
  * Drawing: a low-priority thread renders the menu when something on it changes (md_render, ~20-40 ms) and converts it
@@ -148,7 +148,7 @@ static bool menu_screen_120(void)
 }
 
 /* ---- page 3, the players' own XML patches. The payload lists every entry it found at launch in
- * /data/ps5-fg/state/xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, tab-separated); an entry
+ * /data/ps5-fg/logs/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, tab-separated); an entry
  * is switched on by /data/ps5-fg/switches/xml-<id> and applied at the next launch. The worker reads the list once
  * (menu_read_switches); the pad hook only moves pointers (mx_build_rows, mx_pad). ---- */
 #define MX_LIST "/data/ps5-fg/logs/ps5-fg-xml-list.txt"

@@ -132,6 +132,7 @@ static int hexbytes(const char *s, uint8_t *out, int max) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir("/data/ps5-fg/logs", 0777);
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);

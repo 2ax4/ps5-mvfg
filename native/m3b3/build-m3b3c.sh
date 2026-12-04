@@ -33,7 +33,7 @@ bash "$HERE/build-lsfg.sh" > /dev/null
 cp /tmp/g6mod/lsfg/mod-native.elf "$HERE/vk.bin"
 (cd "$HERE" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
 
-# 2b. embed the player's Lossless.dll (written to /data/ps5-fg/lossless/ by the payload before loading the module)
+# 2b. embed the player's Lossless.dll (written to /data/ps5-lsfg/ by the payload before loading the module)
 cp "${LOSSLESS_DLL:-$HERE/../../Lossless.dll}" "$HERE/lossless.bin"  # your copy: the repo root, or LOSSLESS_DLL
 (cd "$HERE" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o lossless_blob.o lossless.bin)
 

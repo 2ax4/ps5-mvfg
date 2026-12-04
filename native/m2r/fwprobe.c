@@ -385,6 +385,7 @@ static int attached(pid_t pid) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);

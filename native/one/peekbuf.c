@@ -64,6 +64,7 @@ static pid_t find_game(void) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
                                      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};

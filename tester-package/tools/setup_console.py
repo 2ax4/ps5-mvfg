@@ -1,5 +1,5 @@
 """One-time console setup for the ps5-fg tester builds, over the console's FTP server:
-  - copies YOUR Lossless.dll (Lossless Scaling 3.2.2.0, from your Steam copy) to /data/ps5-fg/lossless/Lossless.dll
+  - copies YOUR Lossless.dll (Lossless Scaling 3.2.2.0, from your Steam copy) to /data/ps5-lsfg/Lossless.dll
     (checked here first: other versions are refused - the payload checks it again),
   - sets the settings the 40->120 build expects (folders in /data/ps5-fg/switches): mvfg (its own motion-vector frame
     generation; without it the 120 build runs Lossless Scaling), nosuspend (a driver speed switch), flow75 (Lossless
@@ -7,10 +7,10 @@
 
 usage: python setup_console.py <console-ip> <path to Lossless.dll> [--port 2121]
        python setup_console.py <console-ip> --flags list | set NAME | clear NAME
-       python setup_console.py <console-ip> --uninstall     (removes /data/ps5-fg and what older versions left
-                                                             in /data/ps5-*: the DLL, settings and logs)
+       python setup_console.py <console-ip> --uninstall     (removes /data/ps5-fg, /data/ps5-lsfg and what older
+                                                             versions of this project left in /data)
 """
-import ftplib, io, sys
+import ftplib, io, re, sys
 
 DLL_SIZE, DLL_FNV = 7521280, 0xF472BFAC9B8E3813
 FLAGS = ["mvfg", "nosuspend", "flow75"]
@@ -90,8 +90,11 @@ if args[1] == "--flags":
 
 if args[1] == "--uninstall":
     f = connect()
+    # only names this project makes (other homebrew in /data may use ps5- names too)
+    ours = re.compile(r"^(ps5-fg|ps5-fg-.+|ps5-framegen-logs|ps5-lsfg|ps5-lsfg-[a-z]+\.txt|ps5-worker\.txt|ps5-isa.*\.txt|"
+                      r"ps5-heap\.txt|ps5-hang.*|ps5-devmem\.txt|ps5-fwprobe.*|ps5-(cap|mv|ui|uimo|up)-.+)$")
     for t, n in entries(f, "/data"):
-        if n != "ps5-fg" and not n.startswith("ps5-"):
+        if not ours.match(n):
             continue
         path = "/data/" + n
         if t == "d":
@@ -111,10 +114,10 @@ if len(dll) != DLL_SIZE or fnv(dll) != DLL_FNV:
              "Only that version is supported." % (len(dll), fnv(dll), DLL_SIZE, DLL_FNV))
 print("Lossless.dll: Lossless Scaling 3.2.2.0 - OK")
 f = connect()
-make_dirs(f, "/data/ps5-fg", "/data/ps5-fg/lossless", SW)
+make_dirs(f, "/data/ps5-fg", "/data/ps5-lsfg", SW)
 names = [n for t, n in entries(f, SW)]
-f.storbinary("STOR /data/ps5-fg/lossless/Lossless.dll", io.BytesIO(dll))
-print("copied to /data/ps5-fg/lossless/Lossless.dll")
+f.storbinary("STOR /data/ps5-lsfg/Lossless.dll", io.BytesIO(dll))
+print("copied to /data/ps5-lsfg/Lossless.dll")
 for n in FLAGS:
     print(n + ": already set" if n in names else (f.sendcmd("MKD " + SW + "/" + n), n + ": set")[1])
 f.quit()

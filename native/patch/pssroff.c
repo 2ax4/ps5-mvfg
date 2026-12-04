@@ -228,6 +228,7 @@ static int patch_once(pid_t pid, uintptr_t base) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     signal(SIGPIPE, SIG_IGN);
     struct sockaddr_in sa;

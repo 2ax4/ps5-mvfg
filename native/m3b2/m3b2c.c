@@ -270,6 +270,7 @@ static int decode_id(const char *s) {
 }
 
 int main(void) {
+    (void)mkdir("/data/ps5-fg", 0777);
     (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     out("m3b2c: load a real SCE module (with imports) into the game and resolve its imports\n");
     raise_rights();

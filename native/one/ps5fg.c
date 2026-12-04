@@ -303,8 +303,8 @@ static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our c
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
 #include "profiles.inc" /* settings profiles: a named set of switches, applied at the start (on request, or on a clean console) */
+#include "layout.inc"  /* 2026-12-04: one folder, /data/ps5-fg; an earlier install moved into it (every build) */
 #if ONE_TESTER
-#include "layout.inc"  /* 2026-12-04: one folder, /data/ps5-fg; an earlier install moved into it */
 #include "cleanup.inc" /* v0.9 TEST 4: what earlier test rounds left in /data, removed at the start */
 #endif
 #include "settings.inc" /* /data/ps5-fg/settings.txt: every switch in one file a person can read and edit */
