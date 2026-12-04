@@ -1766,7 +1766,11 @@ static void present_frame_job(const frame_job &j)
              * only the generated frames are copied after the marker. Not when the block sharpens the real frame (the
              * picture shown is the block's) */
             const void *const game_src = (const void *)(uintptr_t)game_buf(j.f.buf);
-            if (g_early && j.post_slot < 0 && game_src && g_lat_precopy_on)
+            /* with 2 generated frames a job takes 3 of our 4 buffers: the early copy's (taken first, flipped last) put
+             * the buffer rotation out of step with the flips, and it handed the next job's first generated frame the
+             * buffer on screen - every such job waited take_buffer's 16 vblanks (console, 40 -> 120: 17 fps) */
+            const bool one_gen = s.gens <= 1u;
+            if (g_early && one_gen && j.post_slot < 0 && game_src && g_lat_precopy_on)
             {
                 pre_buf = (int)take_buffer((int32_t)j.f.handle);
                 menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], game_src, (size_t)g_buf_bytes, true);
@@ -1775,7 +1779,7 @@ static void present_frame_job(const frame_job &j)
 #if G6_MVFG
             /* sharpened: the picture shown is the block's, done once its first dispatches are (the sharpening comes
              * first) - wait for that fence value, then copy it while the generator runs */
-            else if (g_early && j.post_slot >= 0 && j.post_slot < 3 && j.post_fence && g_lat_fence &&
+            else if (g_early && one_gen && j.post_slot >= 0 && j.post_slot < 3 && j.post_fence && g_lat_fence &&
                      g_post_mapped[j.post_slot] && g_lat_precopy_on)
             {
                 const uint64_t w0 = tsc();
