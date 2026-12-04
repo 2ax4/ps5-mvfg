@@ -188,6 +188,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         es_fallback_insert();
     dcbp_apply_after();
     ul_apply_after(a, b);
+    ul_haze_after_reset(); /* upscale_live.inc: the heat-haze input zeroed once after every reset */
     return r;
 }
 
