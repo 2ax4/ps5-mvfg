@@ -142,6 +142,7 @@ static const struct {
     {ST_G_DIAG, "off-copy", "Mode OFF / UNLOCKED: frames copied as before, not the game's own flip (live)"},
     {ST_G_DIAG, "noevenpace", "flip pacing: no even spreading when the game is slower than the display (live)"},
     {ST_G_DIAG, "noflipspace", "flip pacing off: a block's frames go out back to back as in v0.9 (live)"},
+    {ST_G_DIAG, "fliptimes", "test: logs when each frame reached the screen (run file line \"flip times\", live)"},
     {ST_G_DIAG, "sharp1-hdr-off", "10-bit (HDR): sharpening per generated frame as before (live)"},
     {ST_G_DIAG, "lsfg-rawcheck", "self-test of the raw-view words: LSFG must look exactly as without them (live)"},
     {ST_G_DIAG, "test-copy", "copy mode: the generated frames are copies of the real one (the generation's GPU cost)"},

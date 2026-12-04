@@ -427,6 +427,72 @@ static volatile bool g_even_off = false;       /* the opt-out switch (poll_live_
 /* test aid (2026-12-05): /data/ps5-fg-noflipspace (live) turns ALL spacing off - a block's flips go out back to back
  * as before this change - for an A/B on one build, and a way back if a fixed-refresh TV ever shows repeated frames */
 static volatile bool g_space_off = false;
+
+/* test aid (2026-12-05): when each frame reached the screen. /data/ps5-fg-fliptimes (live) starts a sampler thread that
+ * reads VideoOut's flip status every 0.5 ms: word 0 counts the flips shown, word 2 is the TSC of the latest one. Two
+ * consecutive ones (count + 1) give the time between two frames on screen, in 0.5 ms bins (the last: 40 ms and over).
+ * A fixed-refresh output puts them on vblank multiples (8.33 / 16.67 ms at 120 Hz); a VRR output follows the flips. */
+#define FT_BINS 81
+static volatile bool g_ft_on = false;
+static bool g_ft_started = false;
+static volatile uint64_t g_ft_hist[FT_BINS];
+static volatile uint64_t g_ft_polls = 0, g_ft_n = 0, g_ft_skipped = 0, g_ft_sum_us = 0, g_ft_sumsq_us = 0;
+alignas(0x4000) static uint8_t g_ft_stack[64u * 1024u];
+static void *ft_thread(void *)
+{
+    uint64_t last_count = 0, last_tsc = 0;
+    for (;;)
+    {
+        if (!g_ft_on || g_handle < 0 || g_tsc_hz == 0)
+        {
+            last_count = 0;
+            usleep(100000);
+            continue;
+        }
+        uint64_t st[16] = {0};
+        if (sceVideoOutGetFlipStatus((int32_t)g_handle, st) == 0)
+        {
+            g_ft_polls++;
+            const uint64_t c = st[0], t = st[2];
+            if (last_count != 0 && c == last_count + 1 && t > last_tsc)
+            {
+                const uint64_t us = (t - last_tsc) * 1000000ull / g_tsc_hz;
+                uint64_t b = us / 500u;
+                if (b >= FT_BINS)
+                    b = FT_BINS - 1;
+                g_ft_hist[b]++;
+                g_ft_n++;
+                g_ft_sum_us += us;
+                g_ft_sumsq_us += us * us;
+            }
+            else if (last_count != 0 && c > last_count + 1)
+                g_ft_skipped += c - last_count - 1;
+            if (c != last_count)
+            {
+                last_count = c;
+                last_tsc = t;
+            }
+        }
+        usleep(500);
+    }
+    return nullptr;
+}
+static void ft_start(void)
+{
+    if (g_ft_started)
+        return;
+    g_ft_started = true;
+    pthread_attr_t attr;
+    pthread_t th = {};
+    int rc = -99;
+    if (pthread_attr_init(&attr) == 0)
+    {
+        if (pthread_attr_setstack(&attr, g_ft_stack, sizeof(g_ft_stack)) == 0)
+            rc = pthread_create(&th, &attr, ft_thread, nullptr);
+        pthread_attr_destroy(&attr);
+    }
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "flip times: sampler thread create %d\n", rc);
+}
 static volatile uint64_t g_real_ivl_ticks = 0; /* the game's real-frame interval, smoothed (flip_hook writes it) */
 static uint64_t g_vrr_grid = 0;                /* tsc() the previous block's first flip was due or sent (present thread) */
 static uint64_t g_vrr_blocks = 0, g_vrr_grid_waits = 0, g_vrr_grid_wait_ns = 0, g_vrr_resyncs = 0;
@@ -877,6 +943,16 @@ static void poll_live_switches(void)
                  off ? "OFF (/data/ps5-fg-noflipspace: a block's flips back to back, as before)" : "on");
         }
     }
+    {
+        const bool on = sw_on("/data/ps5-fg-fliptimes");
+        if (on != g_ft_on)
+        {
+            if (on)
+                ft_start();
+            g_ft_on = on;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: flip times %s\n", on ? "on (sampler, run file line \"flip times\")" : "off");
+        }
+    }
     /* Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
     /* (review) a 119.88 / 120 Hz output only: at 100 Hz, 4 vblanks are 25 fps and a stock game runs at 83 % speed */
     const double out_hz = g_vblank_ticks ? (double)g_tsc_hz / (double)g_vblank_ticks : 0.0;
@@ -1033,6 +1109,18 @@ static void label_counters_append(void)
              (unsigned long long)(g_pace_wait_ns / 1000000ull),
              (unsigned long long)(pace_gap_ticks() * 1000000ull / (g_tsc_hz ? g_tsc_hz : 1)), (unsigned long long)st[0],
              (unsigned long long)st[2], (unsigned long long)tsc(), (int)src);
+    }
+    {
+        char h[800];
+        size_t k = 0;
+        h[0] = 0;
+        for (int i = 0; i < FT_BINS && k + 24 < sizeof(h); i++)
+            if (g_ft_hist[i])
+                k += (size_t)snprintf(h + k, sizeof(h) - k, " %d:%llu", i, (unsigned long long)g_ft_hist[i]);
+        flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+             "flip times: %s polls %llu n %llu skipped %llu sum_us %llu sumsq_us %llu | bins(0.5ms):%s\n",
+             g_ft_on ? "on" : "off", (unsigned long long)g_ft_polls, (unsigned long long)g_ft_n,
+             (unsigned long long)g_ft_skipped, (unsigned long long)g_ft_sum_us, (unsigned long long)g_ft_sumsq_us, h);
     }
     flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
