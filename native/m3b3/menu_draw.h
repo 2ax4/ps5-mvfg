@@ -997,14 +997,14 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_stext(cv, x0, y, "APU", LABEL);
     md_num(s, sizeof(s), v.power_w, " W");
     md_stext(cv, c1, y, s, v.power_w < 0 ? LABEL : VAL);
-    /* LAG 8 MS   SHOWN 20 MS: our part of the delay - a real frame done -> its flip queued, and -> it on screen */
+    /* LAG 8 MS   DISP 20 MS: our part of the delay - a real frame done -> its flip queued, and -> it on screen */
     y += line;
     if (y + line <= (float)MS_H)
     {
         md_stext(cv, x0, y, "LAG", LABEL);
         md_num(s, sizeof(s), v.lag_ms, " MS");
         md_stext(cv, c1, y, s, v.lag_ms < 0 ? LABEL : VAL);
-        const float xs = md_stext(cv, c2, y, "SHOWN", LABEL) + gap;
+        const float xs = md_stext(cv, c2, y, "DISP", LABEL) + gap;
         md_num(s, sizeof(s), v.shown_ms, " MS");
         md_stext(cv, xs, y, s, v.shown_ms < 0 ? LABEL : VAL);
     }
