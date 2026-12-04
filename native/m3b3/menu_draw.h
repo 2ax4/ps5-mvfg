@@ -198,7 +198,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "LSFG in HDR", 2, {"OFF", "ON"}, "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
     {"✚", "Save as preset", 0, {}, ""}, /* help from md_state */
     {"▤", "Overlay", 4, {"OFF", "STATS", "GAME FPS", "BOTH"},
-     "STATS: real & total fps, temperatures, clocks (at once).\nGAME FPS: the game’s own counter (next launch)."},
+     "STATS: fps, temperatures, clocks, fan, APU watts (at once).\nGAME FPS: the game’s own counter (next launch)."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
@@ -862,8 +862,8 @@ static void md_render(uint16_t *cv, const md_view &v)
 }
 
 /* ---- the stats overlay (top left): small text only - real and total fps, CPU temperature and use, GPU temperature
- * and clock, fan. The sensors are read the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them (menu.inc); the fps are
- * our own counts: real = the game's frames shown, total = everything shown (real + generated). ---- */
+ * and clock, fan, APU power. The sensors are read the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them (menu.inc);
+ * the fps are our own counts: real = the game's frames shown, total = everything shown (real + generated). ---- */
 #define MS_W 384
 #define MS_H 256
 #define MS_TX0 0u /* the region's first tile: the top-left corner */
@@ -879,7 +879,7 @@ struct md_stats_view
     int cpu_pct;             /* CPU use over all 8 cores; < 0: not available */
     int gpu_mhz;             /* GPU clock; < 0: not available */
     int fan_pct;             /* fan duty; < 0: not available */
-    int power_w;             /* SoC power; < 0: not available (not shown) */
+    int power_w;             /* APU (SoC) power, watts; < 0: not available */
     /* the status banner (2026-12-03): one or two lines above the readings, in capitals (MF_STAT has no small
      * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
     const char *note1 = nullptr, *note2 = nullptr;
@@ -957,6 +957,12 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_stext(cv, x0, y, "FAN", LABEL);
     md_num(s, sizeof(s), v.fan_pct, "%");
     md_stext(cv, c1, y, s, v.fan_pct < 0 ? LABEL : md_level_col(v.fan_pct, 70, 90));
+    /* APU 212 W (sceKernelGetSocPowerConsumption: its 8 lanes in mW, summed as PrefBar does, which calls it the SoC /
+     * APU power) */
+    y += line;
+    md_stext(cv, x0, y, "APU", LABEL);
+    md_num(s, sizeof(s), v.power_w, " W");
+    md_stext(cv, c1, y, s, v.power_w < 0 ? LABEL : VAL);
 }
 
 /* ---- the display layout ---- */

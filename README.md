@@ -255,7 +255,7 @@ is wide (`mvfg: motion vectors ...`, `fsr3: ...`). LSFG uses no motion vectors.
 
 **Stats overlay** (the menu's **Game patches** > **Overlay**): small text in the top-left corner - real and total fps (our
 own counts: the game's frames shown, and everything shown), CPU temperature and use, GPU temperature and clock, fan
-duty. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
+duty, APU power in watts. The sensors are read by the auto-launcher's process, the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them: the
 game process may not call them. No GPU-usage reading is exposed, so the GPU clock is shown.
 
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
@@ -353,6 +353,6 @@ This project is built on its contributors' work. Thank you:
 - **[@HSgod](https://github.com/HSgod)** ([ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6),
   GPL-3.0): the "Dynamic weather" patch sites (its `weather_fix` and 181-cycle fix; no code included).
 - **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
-  overlay reads the temperatures, CPU use, GPU clock and fan (no code included).
+  overlay reads the temperatures, CPU use, GPU clock, fan and APU power (no code included).
 - **[@illusionyy](https://github.com/illusionyy)** ([PS Patch System](https://github.com/illusionyy/ps-patch-system)):
   the 120 Hz output call that "120 Hz forced" makes, which the payload now makes itself.
