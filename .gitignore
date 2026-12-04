@@ -15,6 +15,7 @@ runs/
 *.raw
 *.png
 !/docs/social-preview.png
+!/docs/readme/*.png
 # generated during the one-payload builds
 native/one/tester-obj-*/
 native/one/v60/
