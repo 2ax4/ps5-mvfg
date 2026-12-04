@@ -369,8 +369,162 @@ static uint32_t take_buffer(int32_t handle)
 #include <immintrin.h>
 extern "C" void ps5vk_flush_cpu_cache_nofence(const void *address, size_t bytes); /* the driver's, no fence */
 static uint64_t g_flush_ns = 0, g_ntcopy_ns = 0, g_copies = 0;
+/* ---- the copy pool: a frame's copy split by 64 KB tiles over the calling thread and CP_HELPERS more (a 4K frame on
+ * one core is ~4.5 ms, and the present thread's copies sit between a frame being done and its flip). Each part
+ * flushes and copies its own tiles. The helpers spin a few ms after a copy (copies come in pairs: the real frame, then
+ * the generated one), then sleep. One copy at a time: a second caller meanwhile copies alone. ---- */
+#include <pthread.h>
+#define CP_HELPERS 2u
+typedef void (*cp_fn)(void *ctx, size_t t0, size_t t1); /* tiles [t0, t1) */
+static struct
+{
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    volatile uint32_t gen;  /* a new copy */
+    volatile uint32_t left; /* helpers still copying */
+    cp_fn fn;
+    void *ctx;
+    size_t tiles;
+    volatile int busy;
+    bool ready;
+} g_cp = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, nullptr, nullptr, 0, 0, false};
+static uint64_t g_cp_parallel = 0, g_cp_alone = 0;
+static volatile bool g_cp_on = true; /* /data/ps5-fg-onecopy (live): one core */
+static void cp_part(uint32_t part, size_t *t0, size_t *t1)
+{
+    const size_t per = (g_cp.tiles + CP_HELPERS) / (CP_HELPERS + 1u);
+    *t0 = per * part;
+    *t1 = part == CP_HELPERS ? g_cp.tiles : per * (part + 1u);
+    if (*t0 > g_cp.tiles)
+        *t0 = g_cp.tiles;
+    if (*t1 > g_cp.tiles)
+        *t1 = g_cp.tiles;
+}
+static void *cp_helper(void *arg)
+{
+    const uint32_t part = (uint32_t)(uintptr_t)arg;
+    uint32_t seen = 0;
+    for (;;)
+    {
+        /* a few ms of spinning, then sleep until the next copy */
+        const uint64_t s0 = tsc();
+        while (__atomic_load_n(&g_cp.gen, __ATOMIC_ACQUIRE) == seen && TSC_NS(s0, tsc()) < 4000000ull)
+            __asm__ volatile("pause");
+        if (__atomic_load_n(&g_cp.gen, __ATOMIC_ACQUIRE) == seen)
+        {
+            pthread_mutex_lock(&g_cp.mu);
+            while (__atomic_load_n(&g_cp.gen, __ATOMIC_ACQUIRE) == seen)
+                pthread_cond_wait(&g_cp.cv, &g_cp.mu);
+            pthread_mutex_unlock(&g_cp.mu);
+        }
+        seen = __atomic_load_n(&g_cp.gen, __ATOMIC_ACQUIRE);
+        size_t t0, t1;
+        cp_part(part, &t0, &t1);
+        if (t1 > t0)
+            g_cp.fn(g_cp.ctx, t0, t1);
+        __atomic_sub_fetch(&g_cp.left, 1u, __ATOMIC_RELEASE);
+    }
+    return nullptr;
+}
+static void cp_start(void)
+{
+    static uint8_t stacks[CP_HELPERS][64 * 1024] __attribute__((aligned(16)));
+    uint32_t ok = 0;
+    for (uint32_t i = 0; i < CP_HELPERS; i++)
+    {
+        pthread_attr_t a;
+        pthread_t th = {};
+        if (pthread_attr_init(&a) != 0)
+            continue;
+        if (pthread_attr_setstack(&a, stacks[i], sizeof(stacks[i])) == 0 &&
+            pthread_create(&th, &a, cp_helper, (void *)(uintptr_t)i) == 0)
+            ok++;
+        pthread_attr_destroy(&a);
+    }
+    g_cp.ready = ok == CP_HELPERS;
+}
+/* fn over tiles [0, tiles), split over the pool when it is free; false: done alone */
+static bool cp_run(cp_fn fn, void *ctx, size_t tiles)
+{
+    int idle = 0;
+    if (!g_cp.ready || !g_cp_on || tiles < 64u || !__atomic_compare_exchange_n(&g_cp.busy, &idle, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    {
+        fn(ctx, 0, tiles);
+        g_cp_alone++;
+        return false;
+    }
+    g_cp.fn = fn;
+    g_cp.ctx = ctx;
+    g_cp.tiles = tiles;
+    __atomic_store_n(&g_cp.left, CP_HELPERS, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&g_cp.mu);
+    __atomic_add_fetch(&g_cp.gen, 1u, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&g_cp.cv);
+    pthread_mutex_unlock(&g_cp.mu);
+    size_t t0, t1;
+    cp_part(CP_HELPERS, &t0, &t1);
+    if (t1 > t0)
+        fn(ctx, t0, t1);
+    while (__atomic_load_n(&g_cp.left, __ATOMIC_ACQUIRE) != 0)
+        __asm__ volatile("pause");
+    __atomic_store_n(&g_cp.busy, 0, __ATOMIC_RELEASE);
+    g_cp_parallel++;
+    return true;
+}
+/* the CPU-cached lines of src's [a, b) dropped (a GPU-written source: a line kept from an earlier read is stale) */
+__attribute__((target("clflushopt"))) static void cp_flush(const void *src, size_t a, size_t b)
+{
+    const char *p = (const char *)(((uintptr_t)src + a) & ~(uintptr_t)63);
+    const char *const end = (const char *)src + b;
+    for (; p < end; p += 64)
+        _mm_clflushopt(p);
+    _mm_mfence();
+}
+struct cp_plain
+{
+    void *dst;
+    const void *src;
+    size_t bytes;
+    bool gpu_src;
+};
+__attribute__((target("avx2,clflushopt"))) static void cp_plain_tiles(void *ctx, size_t t0, size_t t1)
+{
+    const cp_plain &c = *(const cp_plain *)ctx;
+    const size_t a = t0 * 65536u, b = t1 >= c.bytes / 65536u ? c.bytes : t1 * 65536u; /* the last part: any tail */
+    if (c.gpu_src)
+        cp_flush(c.src, a, b);
+    uint8_t *d = (uint8_t *)c.dst + a;
+    const uint8_t *s = (const uint8_t *)c.src + a;
+    const size_t n = (b - a) / 128;
+    for (size_t i = 0; i < n; i++, s += 128, d += 128)
+    {
+        _mm_prefetch((const char *)(s + 512), _MM_HINT_NTA);
+        _mm_prefetch((const char *)(s + 576), _MM_HINT_NTA);
+        const __m256i v0 = _mm256_load_si256((const __m256i *)(s));
+        const __m256i v1 = _mm256_load_si256((const __m256i *)(s + 32));
+        const __m256i v2 = _mm256_load_si256((const __m256i *)(s + 64));
+        const __m256i v3 = _mm256_load_si256((const __m256i *)(s + 96));
+        _mm256_stream_si256((__m256i *)(d), v0);
+        _mm256_stream_si256((__m256i *)(d + 32), v1);
+        _mm256_stream_si256((__m256i *)(d + 64), v2);
+        _mm256_stream_si256((__m256i *)(d + 96), v3);
+    }
+    if (n * 128 < b - a)
+        memcpy(d, s, (b - a) - n * 128);
+    _mm_sfence();
+}
+
 __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, const void *src, size_t bytes, bool gpu_src)
 {
+    if (bytes >= (64u << 20) / 64u && (bytes % 65536u) == 0u)
+    {
+        const uint64_t t0 = tsc();
+        cp_plain c = {dst, src, bytes, gpu_src};
+        cp_run(cp_plain_tiles, &c, bytes / 65536u);
+        g_ntcopy_ns += TSC_NS(t0, tsc());
+        g_copies++;
+        return;
+    }
     const uint64_t t0 = tsc();
     if (gpu_src)
     {
@@ -1922,6 +2076,7 @@ static void start_present_thread(void)
         pthread_attr_destroy(&attr);
     }
     g_present_thread_ok = rc_create == 0;
+    cp_start(); /* the copy pool's helpers (frame_copy) */
     {
         /* item 50: the command buffer ring */
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};

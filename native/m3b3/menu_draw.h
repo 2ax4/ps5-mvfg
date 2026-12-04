@@ -1166,10 +1166,11 @@ __attribute__((target("avx2"))) static void md_copy_tile(uint8_t *dst, const uin
 }
 /* a whole frame (bytes: whole tiles, 30 to a row) into a display buffer, each layer blended into its tiles on the way
  * (layers do not overlap) */
-static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly)
+/* tiles [t0, t1) of md_copy_frame (the copy pool's parts); the tail past the last whole tile with the last part */
+static void md_copy_tiles(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly, size_t t0, size_t t1)
 {
     const size_t tiles = bytes / 65536u;
-    for (size_t t = 0; t < tiles; t++)
+    for (size_t t = t0; t < t1; t++)
     {
         uint8_t *d = (uint8_t *)dst + t * 65536u;
         const uint8_t *s = (const uint8_t *)src + t * 65536u;
@@ -1190,7 +1191,11 @@ static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_lay
         else
             md_copy_tile(d, s);
     }
-    if (tiles * 65536u < bytes)
+    if (t1 >= tiles && tiles * 65536u < bytes)
         memcpy((uint8_t *)dst + tiles * 65536u, (const uint8_t *)src + tiles * 65536u, bytes - tiles * 65536u);
     _mm_sfence();
+}
+static void md_copy_frame(void *dst, const void *src, size_t bytes, const md_layer *ly, int nly)
+{
+    md_copy_tiles(dst, src, bytes, ly, nly, 0, bytes / 65536u);
 }

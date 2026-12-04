@@ -1818,17 +1818,26 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         frame_copy(dst, src, bytes, gpu_src); /* nothing to blend (yet): the next frame has it */
     else
     {
-        const uint64_t t0 = tsc();
-        if (gpu_src) /* as frame_copy: drop the source's CPU-cached lines first */
+        /* split over the copy pool by tiles; each part drops its own source lines first (as frame_copy) */
+        struct mc
         {
-            ps5vk_flush_cpu_cache_nofence(src, bytes);
-            _mm_mfence();
-        }
-        const uint64_t t1 = tsc();
-        md_copy_frame(dst, src, bytes, ly, n);
-        const uint64_t t2 = tsc();
-        g_flush_ns += TSC_NS(t0, t1);
-        g_ntcopy_ns += TSC_NS(t1, t2);
+            void *dst;
+            const void *src;
+            size_t bytes;
+            bool gpu_src;
+            const md_layer *ly;
+            int n;
+        } c = {dst, src, bytes, gpu_src, ly, n};
+        const uint64_t t0 = tsc();
+        cp_run(
+            [](void *ctx, size_t a, size_t b) {
+                const mc &m = *(const mc *)ctx;
+                if (m.gpu_src)
+                    cp_flush(m.src, a * 65536u, b >= m.bytes / 65536u ? m.bytes : b * 65536u);
+                md_copy_tiles(m.dst, m.src, m.bytes, m.ly, m.n, a, b);
+            },
+            &c, bytes / 65536u);
+        g_ntcopy_ns += TSC_NS(t0, tsc());
         g_copies++;
         g_mblends++;
     }
