@@ -1820,6 +1820,11 @@ static void menu_status(uint64_t real_flips, uint64_t gen_shown)
         return;
     }
     const uint64_t ns = TSC_NS(g_mstat_t, now);
+    if (ns > 3000000000ull) /* not called for a while (Mode OFF's direct flips, #186; a pause): start a new second */
+    {
+        g_mstat_t = now, g_mstat_real0 = real_flips, g_mstat_gen0 = gen_shown;
+        return;
+    }
     if (ns < 1000000000ull)
         return;
     const double s = (double)ns / 1e9;
