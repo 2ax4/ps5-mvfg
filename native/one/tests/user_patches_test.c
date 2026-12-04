@@ -442,11 +442,15 @@ static void test_apply(const char *repo_xml) {
     CHECK(u->state == UP_APPLIED && g_mem[FP_CAVE_VA + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
     { /* and its line is among the ranges frame generation keeps clear of (up_written_ranges, cave.inc) */
         uint32_t va[64], len[64];
-        const int n = up_written_ranges(va, len, 64);
-        int seen = 0;
-        for (int i = 0; i < n; i++)
+        const int n = up_written_ranges(va, len, 64, 0x8f69300u, 0x8f6c000u); /* cave_layout.h's CL_LO / CL_HI */
+        int seen = 0, outside = 0;
+        for (int i = 0; i < n; i++) {
             seen |= va[i] == FP_CAVE_VA + 0x10 && len[i] == 1;
+            outside += va[i] + len[i] <= 0x8f69300u || va[i] >= 0x8f6c000u;
+        }
         CHECK(seen, "the written ranges hold the Cave entry's line (%d ranges)", n);
+        CHECK(outside == 0, "only lines in the padding are listed (%d outside)", outside);
+        CHECK(up_written_ranges(va, len, 64, 0, 0xffffffffu) > n, "lines elsewhere (Good at 0x100000) are left out");
     }
     u = find("Blur clash");
     CHECK(u->state == UP_SKIPPED && strstr(u->why, "built-in"), "Blur clash: %d %s", u->state, u->why);

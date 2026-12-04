@@ -328,9 +328,10 @@ static int up_wants_site(uint32_t addr, uint32_t len) {
     return 0;
 }
 
-/* the lines of the entries written at this launch (applied, or already in place), as VA ranges: frame generation's
- * code keeps clear of them, zeros in their data included (cave.inc, v0.6). Returns how many were filled. */
-static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
+/* the lines in [lo, hi) (VA) of the entries written at this launch (applied, or already in place): frame generation's
+ * code keeps clear of them, zeros in their data included (cave.inc, v0.6). Lines elsewhere in the eboot are left out,
+ * so a long entry cannot fill cave.inc's table. Returns how many were filled. */
+static int up_written_ranges(uint32_t *va, uint32_t *len, int cap, uint32_t lo, uint32_t hi) {
     static struct xp_line l;
     int m = 0;
     for (int k = 0; k < up_n && m < cap; k++) {
@@ -340,7 +341,7 @@ static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
         size_t pos = u->e.body;
         char lwhy[XP_WHY_MAX];
         while (m < cap && xp_entry_line(&u->e, up_files[u->file].buf, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
-            if (l.addr >= GP_BASE) {
+            if (l.addr >= GP_BASE && l.addr - GP_BASE < hi && l.addr - GP_BASE + l.len > lo) {
                 va[m] = l.addr - GP_BASE;
                 len[m] = l.len;
                 m++;

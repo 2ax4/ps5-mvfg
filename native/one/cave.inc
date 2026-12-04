@@ -32,7 +32,7 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
     int ne = nk;
     {
         static uint32_t va[CL_MAX_EXTRA], len[CL_MAX_EXTRA];
-        const int nx = up_written_ranges(va, len, CL_MAX_EXTRA - ne);
+        const int nx = up_written_ranges(va, len, CL_MAX_EXTRA - ne, CL_LO, CL_HI);
         for (int i = 0; i < nx; i++)
             extra[ne].va = va[i], extra[ne].len = len[i], ne++;
     }
@@ -67,12 +67,20 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
         for (int i = 0; i < np; i++)
             extra[ne + i].va = va[i], extra[ne + i].len = len[i];
     }
+    if (ne + np >= CL_MAX_EXTRA)
+        out("code area: the list of ranges to keep clear is full (%d) - any more are not "
+            "(only bytes already there count)\n",
+            CL_MAX_EXTRA);
     int bad = cl_place(area, pad, extra, ne + np, g_cl, 3);
+    int psp_clear = np > 0;
     if (bad >= 0 && np) {
-        out("code area: no room around the %d code line(s) of the PS Patch System's file in the padding - placed "
-            "without keeping clear of them (an entry of it switched on there can crash the game)\n", np);
         bad = cl_place(area, pad, extra, ne, g_cl, 3);
-    } else if (np)
+        psp_clear = 0;
+        if (bad < 0)
+            out("code area: no room around the %d code line(s) of the PS Patch System's file in the padding - placed "
+                "without keeping clear of them (an entry of it switched on there can crash the game)\n", np);
+    }
+    if (bad < 0 && psp_clear)
         for (int i = 0; i < np; i++)
             out("code area: kept clear for the PS Patch System's file: %#x..%#x\n", extra[ne + i].va,
                 extra[ne + i].va + extra[ne + i].len);
