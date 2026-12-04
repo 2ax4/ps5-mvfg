@@ -354,7 +354,7 @@ static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
  * has placed our code (base PS5 at 11.40: its "PSSR off" was not written yet at the game check), so they are not in
  * the padding yet when cave.inc looks and up_written_ranges does not know them. The VI-Patch file has had the Weather
  * fix at 0x8f6a400..0x8f6a5b8 (on the launch hook's usual place); its newer one puts the Weather fix, First person, No
- * clothing and Mandy replaces Lucia in 0x8f692e0..0x8f69fe7, up against it. Written over our code, the game crashes.
+ * clothing and a character swap in 0x8f692e0..0x8f69fe7, up against it. Written over our code, the game crashes.
  * cave.inc keeps clear of these when there is room. Returns how many were filled. */
 __attribute__((unused)) /* the host tests include this file without cave.inc */
 static int up_psp_padding_ranges(uint32_t *va, uint32_t *len, int cap, uint32_t lo, uint32_t hi) {
