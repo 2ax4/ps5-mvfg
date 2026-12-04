@@ -1844,7 +1844,15 @@ static void menu_install(void)
      * One change from the launch size, which is the clean one. The Render resolution row changes it from there. */
     g_taa_launched = g_menu_model == 2 && flag_on("patch-ps5-preset-taa");
 #if G6_MVVIEW
-    if (g_taa_launched)
+    if (g_taa_launched && sw_on(UL_FLAG_KEEP))
+    {
+        /* Keep after restart: the render (and output) picked last time stay - only GAME TAA is the mode's own */
+        sw_set(UL_FLAG_TAA, true);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: the Pro's TAA mode - GAME TAA switched on; render %s kept (Keep "
+                                                       "after restart)\n",
+             sw_on(UL_FLAG_720) ? "720p" : sw_on(UL_FLAG_1080) ? "1080p" : "as launched");
+    }
+    else if (g_taa_launched)
     {
         sw_set(UL_FLAG_TAA, true);
         sw_set(UL_FLAG_720, true);
