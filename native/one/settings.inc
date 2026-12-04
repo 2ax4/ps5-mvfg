@@ -135,7 +135,7 @@ static const struct {
     {ST_G_DIAG, "pool", "the device-memory pool, as on a Pro (when the console reading is wrong)"},
     {ST_G_DIAG, "noearlysnap", "the early motion snapshot off (live)"},
     {ST_G_DIAG, "earlysnap-taa", "the early snapshot with the game's own upscaler (read once at start)"},
-    {ST_G_DIAG, "patch-fx-lifetime-off", "L3+R3 effect: its images' lifetimes left as shipped (TAA mode)"},
+    {ST_G_DIAG, "patch-fx-lifetime-off", "L3+R3 effect: its images' lifetimes left as shipped (TAA mode, base PS5)"},
     {ST_G_DIAG, "nofxown", "L3+R3 effect at a lower render: no memory of its own (V0.9 TEST 6 fix off)"},
     {ST_G_DIAG, "nohazefix", "heat-haze input not zeroed after a live render change (#194 off, live)"},
     {ST_G_DIAG, "off-copy", "Mode OFF / UNLOCKED: frames copied as before, not the game's own flip (live)"},

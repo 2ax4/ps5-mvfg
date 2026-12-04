@@ -354,15 +354,17 @@ int one_patch_game(int pid) {
                         GP_PATCHES[i].name, id);
             }
         }
-        /* the L3+R3 effect's image lifetimes (make_xml.py fx_lifetime): on with the Pro's TAA mode, whose render goes
-         * below its output; /data/ps5-fg-patch-fx-lifetime-off leaves it out */
-        if (strcmp(id, "fx-lifetime") == 0 && !want[i] && gp_taa_mode() && model == GP_MODEL_PRO && !pssr_live &&
-            !gp_on("fx-lifetime-off"))
+        /* the L3+R3 effect's image lifetimes (make_xml.py fx_lifetime): on where the render can go below the output -
+         * the Pro's TAA mode, and a base PS5 (no PSSR; GAME TAA's render size is picked live, so at launch it is not
+         * known yet - Tombons' notes; Arctco's base PS5 13.60 at 1080 -> 4K: the 4K artifacts gone). /data/ps5-fg-
+         * patch-fx-lifetime-off leaves it out */
+        if (strcmp(id, "fx-lifetime") == 0 && !want[i] && !pssr_live &&
+            (model == GP_MODEL_BASE || (model == GP_MODEL_PRO && gp_taa_mode())) && !gp_on("fx-lifetime-off"))
         {
             want[i] = 1;
             if (!said)
-                out("game patches: \"%s\" on with TAA mode (/data/ps5-fg-patch-fx-lifetime-off turns it off)\n",
-                    GP_PATCHES[i].name);
+                out("game patches: \"%s\" on %s (/data/ps5-fg-patch-fx-lifetime-off turns it off)\n",
+                    GP_PATCHES[i].name, model == GP_MODEL_BASE ? "on a base PS5" : "with TAA mode");
         }
         /* the TAA preset: a Pro only, and only with PSSR off (its switch turns PSSR off; on a copy where PSSR could
          * not be switched off it must not go on - its first 22 places are the PSSR preset's) */
