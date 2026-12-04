@@ -1122,7 +1122,12 @@ static void menu_hz_bringup(int32_t handle)
 
 /* ---- the game's scePadReadState, through us ---- */
 typedef int32_t (*pad_read_fn)(int32_t, void *);
-static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
+/* each button's state as the menu sees it: down from the first read it is down at; up again once it has read up at two
+ * reads in a row over at least 40 ms (MBTN_UP_NS) */
+#define MBTN_UP_NS 40000000ull
+static bool g_mbtn_down[31];
+static uint64_t g_mbtn_up_t[31]; /* the first read it was up at, since it was down (0: none) */
+static uint8_t g_mbtn_up_n[31];  /* up reads in a row since it was down */
 /* a pick that goes through the game's reset (Render, Output, Upscaler OFF) takes our loop off the screen for 0.5 to
  * 1.1 s, and the menu closed itself on every one (2026-12-03, TEST 3 on the Pro: 7 of 7). It stays open through such
  * a gap: within 4 s of the last frame it was on, while a pick of the last 4 s or an Upscaling change still waits for
@@ -1138,24 +1143,33 @@ static bool menu_gap_kept(uint64_t last, uint64_t now)
 }
 static void menu_input(uint32_t b, uint64_t now)
 {
-    /* a press: down now and not down at any read in the last 150 ms (an empty read in between is not a release).
-     * The game reads the pad once a game frame, and in the city it delivers its frames ~50 ms apart every other
-     * frame (2026-12-02, base PS5, 2,932 gaps of 46..58 ms in one session): with a 50 ms window a button held
-     * across one such gap counted as a second press and the menu moved two rows. */
+    /* a press: down now while the button was up. The game reads the pad once a game frame, and in the city it delivers
+     * its frames ~50 ms apart every other frame (2026-12-02, base PS5, 2,932 gaps of 46..58 ms in one session): a
+     * button held across such a gap was down at the read before it, so it stays one press however long the gap. An
+     * empty read in between is not a release either: up needs two up reads in a row, 40 ms apart or more. (Until V0.9
+     * TEST 10 a press needed 150 ms with no down read before it: quick taps in a row were lost and the menu looked
+     * hung - owner, 2026-12-04.) */
     uint32_t pressed = 0, recent = 0;
     for (int i = 0; i < 31; i++)
     {
         const uint32_t bit = 1u << i;
-        const uint64_t seen = g_mbtn_seen[i];
-        const bool was = seen && seen <= now && TSC_NS(seen, now) < 150000000ull;
         if (b & bit)
         {
-            if (!was)
+            if (!g_mbtn_down[i])
                 pressed |= bit;
-            g_mbtn_seen[i] = now;
-            recent |= bit;
+            g_mbtn_down[i] = true;
+            g_mbtn_up_t[i] = 0, g_mbtn_up_n[i] = 0;
         }
-        else if (was)
+        else if (g_mbtn_down[i])
+        {
+            if (!g_mbtn_up_t[i] || now < g_mbtn_up_t[i])
+                g_mbtn_up_t[i] = now;
+            if (g_mbtn_up_n[i] < 255)
+                g_mbtn_up_n[i]++;
+            if (g_mbtn_up_n[i] >= 2 && TSC_NS(g_mbtn_up_t[i], now) >= MBTN_UP_NS)
+                g_mbtn_down[i] = false;
+        }
+        if (g_mbtn_down[i])
             recent |= bit;
     }
     g_mpad_prev = b;
@@ -1186,14 +1200,14 @@ static void menu_input(uint32_t b, uint64_t now)
     if (!g_menu_open || g_mpad_hold)
         return;
     uint32_t nav = pressed;
-    if (b & (MB_UP | MB_DOWN)) /* held up / down repeats */
+    if (recent & (MB_UP | MB_DOWN)) /* held up / down repeats: after 250 ms, then every 70 ms (was 350 / 120) */
     {
         if (pressed & (MB_UP | MB_DOWN))
-            g_mpad_repeat_t = now + NS_TO_TSC(350000000ull);
-        else if (now >= g_mpad_repeat_t)
+            g_mpad_repeat_t = now + NS_TO_TSC(250000000ull);
+        else if ((b & (MB_UP | MB_DOWN)) && now >= g_mpad_repeat_t)
         {
             nav |= b & (MB_UP | MB_DOWN);
-            g_mpad_repeat_t = now + NS_TO_TSC(120000000ull);
+            g_mpad_repeat_t = now + NS_TO_TSC(70000000ull);
         }
     }
     const int page = g_menu_page >= 0 && g_menu_page < MD_PAGES ? g_menu_page : 0;

@@ -39,7 +39,8 @@ enum
     FSR3_P_MV_DOWN4 = 14,
     FSR3_P_FI_RESOLVE_HW = 15,
     FSR3_P_FI_RESOLVE_SW = 16,
-    FSR3_PASSES = 17
+    FSR3_P_MV_PREP_SNAP = 17, /* pass 11 reading MOTION's early snapshot (PSSR): fi_mv_prep.comp -DFROM_SNAP=1 */
+    FSR3_PASSES = 18
 };
 
 struct fsr3_push
@@ -114,6 +115,12 @@ static VkDescriptorSet g_fsr3_set_of_clear = VK_NULL_HANDLE;
 static VkDescriptorSet g_fsr3_set_of_scatter[2] = {};
 static VkDescriptorSet g_fsr3_set_of_resolve = VK_NULL_HANDLE;
 static VkDescriptorSet g_fsr3_set_mv_prep[3] = {};
+/* with PSSR the game's motion + depth images are reused by PSSR and the frames after it long before this block runs:
+ * pass 17 reads them from MOTION's early snapshot (mvfg.inc es_record, in the game's stream before PSSR) instead.
+ * g_fsr3_snap_ok = its pipeline + sets exist; without them pass 11 reads the live images as before */
+static VkDescriptorSet g_fsr3_set_mv_prep_snap[3] = {};
+static bool g_fsr3_snap_ok = false;
+static uint64_t g_fsr3_snap_blocks = 0, g_fsr3_live_blocks = 0;
 static VkDescriptorSet g_fsr3_set_mv_skeys[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_swrite[3] = {};
 /* UI motion's tile passes on this ring's vectors (mvfg.comp PASS 12, mvfg's layout): [s] reads dm[s] */
@@ -247,6 +254,7 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
     const VkDescriptorType t_of_scatter[] = {SI, SI, SI, SB, ST};
     const VkDescriptorType t_of_resolve[] = {SI, SB, ST, ST};
     const VkDescriptorType t_mv_prep[] = {SI, SI, ST, ST, ST, SB, SB};
+    const VkDescriptorType t_mv_prep_snap[] = {SB, SI, ST, ST, ST, SB, SB}; /* 0: MOTION's snapshot buffer; 1: unread */
     const VkDescriptorType t_mv_skeys[] = {SI, SB};
     const VkDescriptorType t_mv_swrite[] = {SI, SB, ST, ST};
     const VkDescriptorType t_mv_down4[] = {SI, ST, ST, ST, ST};
@@ -272,6 +280,8 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
         fsr3_pass(device, FSR3_P_MV_DOWN4, t_mv_down4, 5) &&
         fsr3_pass(device, FSR3_P_FI_RESOLVE_HW, t_fi_resolve, 9) &&
         fsr3_pass(device, FSR3_P_FI_RESOLVE_SW, t_fi_resolve, 9);
+    /* not part of ok_fi: without it FSR3 reads the live images, as before */
+    g_fsr3_snap_ok = ok_fi && fsr3_pass(device, FSR3_P_MV_PREP_SNAP, t_mv_prep_snap, 7);
     flog(L, "fsr3: %d FSR 3.1 (OF + Fast Tiled FI HW/SW) pipelines -> OF %s, FI %s (%llu ms)\n",
          FSR3_PASSES, ok_of ? "ok" : "FAILED", ok_fi ? "ok" : "FAILED",
          (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
@@ -343,9 +353,10 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
         return;
 
     {
-        VkDescriptorPoolSize ps[4] = {{SI, 387}, {SB, 262}, {ST, 256}, {CS, 256}}; /* + UI motion's 3 sets */
+        /* + UI motion's 3 sets, + the 3 early-snapshot vector sets (1 SI, 2 SB, 3 ST each) */
+        VkDescriptorPoolSize ps[4] = {{SI, 390}, {SB, 268}, {ST, 265}, {CS, 256}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 259;
+        ci.maxSets = 262;
         ci.poolSizeCount = 4;
         ci.pPoolSizes = ps;
         if (vkCreateDescriptorPool(device, &ci, nullptr, &g_fsr3_pool) != VK_SUCCESS)
@@ -554,6 +565,27 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
             w.buffer(g_fg_keys, keys720_bytes);
             w.buffer(g_fg_tags, FG_TAGS_BYTES);
             w.commit(device);
+
+            if (g_fsr3_snap_ok && g_fg_snap)
+            {
+                g_fsr3_set_mv_prep_snap[s] = alloc_set(FSR3_P_MV_PREP_SNAP);
+                if (g_fsr3_set_mv_prep_snap[s])
+                {
+                    w.begin(g_fsr3_set_mv_prep_snap[s]);
+                    w.buffer(g_fg_snap, (VkDeviceSize)FG_RW * FG_RH * 8u * 3u); /* mvfg.inc: 3 slots of uvec2 */
+                    w.image(SI, g_mv_views[1]);
+                    w.image(ST, g_fsr3_dm[s]);
+                    w.image(ST, g_fg_lvl[0][1]);
+                    w.image(ST, g_fg_lvl[1][1]);
+                    w.buffer(g_fg_keys, keys720_bytes);
+                    w.buffer(g_fg_tags, FG_TAGS_BYTES);
+                    w.commit(device);
+                }
+                else
+                    g_fsr3_snap_ok = false;
+            }
+            else
+                g_fsr3_snap_ok = false;
 
             w.begin(g_fsr3_set_mv_skeys[s]);
             w.image(SI, g_fsr3_dm[s]);
@@ -926,6 +958,36 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         const uint32_t curr_slot = (uint32_t)(seq % 3ull);
         const uint32_t mv_gx = (FSR3_MW + 7u) / 8u, mv_gy = (FSR3_MH + 7u) / 8u;
 
+        /* frame seq+1's motion + depth (owner's Pro, PSSR on, 2026-12-04: FSR3 ghosted around the character and did not
+         * feel like 120; TAA mode was fine). With PSSR the live images this block would read have long been reused by
+         * PSSR and the frames after it, so pass 17 reads MOTION's early snapshot of frame seq+1 instead - copied in the
+         * game's own stream before PSSR (mvfg.inc es_record), the same copy MOTION reads - at the size kept with it.
+         * Without an early snapshot for that frame (TAA mode, base PS5, /data/ps5-fg-noearlysnap) pass 11 reads the live
+         * images as before. */
+        const bool from_snap = g_fsr3_snap_ok && g_fsr3_set_mv_prep_snap[next_slot] != VK_NULL_HANDLE && es_early(seq) &&
+                               g_fg_slot_seq[next_slot] == seq + 1ull && g_fg_slot_w[next_slot] != 0u &&
+                               g_fg_slot_h[next_slot] != 0u;
+        const int mv_pass = from_snap ? FSR3_P_MV_PREP_SNAP : FSR3_P_MV_PREP;
+        const VkDescriptorSet mv_set = from_snap ? g_fsr3_set_mv_prep_snap[next_slot] : g_fsr3_set_mv_prep[next_slot];
+        if (from_snap)
+        {
+            pc.rw = g_fg_slot_w[next_slot];
+            pc.rh = g_fg_slot_h[next_slot];
+            g_fsr3_snap_blocks++;
+        }
+        else
+            g_fsr3_live_blocks++;
+        static int said_src = -1, said_n = 0;
+        if (said_src != (int)from_snap && said_n < 16)
+        {
+            said_src = (int)from_snap;
+            said_n++;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: frame %llu: motion + depth %s\n",
+                 (unsigned long long)seq,
+                 from_snap ? "from the early snapshot (before PSSR; the same copy MOTION reads)"
+                           : "from the game's live images (no early snapshot for this frame)");
+        }
+
         /* First block after startup / generator switch / missed frame: prime dm[next_slot] + cur luma pyramid
          * and return false so only the real frame is presented (no stale frameA flash or extra VideoOut flips!). */
         if (first)
@@ -933,7 +995,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.dir = gens;
             pc.w = FSR3_MW;
             pc.h = FSR3_MH;
-            fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !run_of);
+            fsr3_dispatch_ex(cmd, mv_pass, mv_set, pc, mv_gx, mv_gy, 1u, !run_of);
             if (run_of)
             {
                 pc.level = 0u;
@@ -960,7 +1022,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.dir = gens;
             pc.w = FSR3_MW;
             pc.h = FSR3_MH;
-            fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !prime_luma);
+            fsr3_dispatch_ex(cmd, mv_pass, mv_set, pc, mv_gx, mv_gy, 1u, !prime_luma);
             if (prime_luma)
             {
                 pc.level = 0u;
@@ -1004,7 +1066,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.dir = gens;
         pc.w = FSR3_MW;
         pc.h = FSR3_MH;
-        fsr3_dispatch_ex(cmd, FSR3_P_MV_PREP, g_fsr3_set_mv_prep[next_slot], pc, mv_gx, mv_gy, 1u, !run_of && !has_hud);
+        fsr3_dispatch_ex(cmd, mv_pass, mv_set, pc, mv_gx, mv_gy, 1u, !run_of && !has_hud);
         if (run_of)
         {
             pc.level = 0u;

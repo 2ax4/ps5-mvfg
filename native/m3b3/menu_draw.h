@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.9 TEST 9"
+#define MD_VERSION "V0.9 TEST 10"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -714,19 +714,17 @@ static void md_render(uint16_t *cv, const md_view &v)
         uint16_t in[4] = {0, 0, 0, 0};
         md_over(in, body, 0.88f);
         md_over(in, MD_WHITE, sheen);
-        uint16_t *c = md_px(cv, 0, y);
-        for (int x = 0; x < MD_W; x++, c += 4)
-        {
+        uint16_t *const row = md_px(cv, 0, y);
+        /* the pixel at x, unless it is well inside the border (d < -3.5): then false and nothing written */
+        auto edge = [&](int x) {
             const float px = (float)x + 0.5f;
             const float d = md_sd_rrect(px, py, cx, cy, hw, hh, MD_RAD);
             if (d < -3.5f)
-            {
-                memcpy(c, in, 8);
-                continue;
-            }
+                return false;
+            uint16_t *c = row + 4 * x;
             c[0] = c[1] = c[2] = c[3] = 0;
             if (d > 100.f)
-                continue;
+                return true;
             const md_rgb gr = md_grad(px, py);
             if (d > 0.f)
                 md_over(c, gr, 0.55f * md_exp(-d / 11.f));
@@ -737,7 +735,21 @@ static void md_render(uint16_t *cv, const md_view &v)
                 md_over(c, MD_WHITE, inside * sheen);
             }
             md_over(c, gr, md_clip01(1.f - md_abs(d + 1.5f) / 1.5f));
-        }
+            return true;
+        };
+        /* the panel is convex, so a row's inside is one run: the edge pixels from the left and from the right up to it,
+         * then the run in one colour (V0.9 TEST 10: the distance was worked out for all 1.2 M pixels on every redraw,
+         * about half of the menu's drawing time - the picture is the same) */
+        int x0 = 0;
+        while (x0 < MD_W && edge(x0))
+            x0++;
+        if (x0 == MD_W)
+            continue;
+        int x1 = MD_W - 1;
+        while (x1 > x0 && edge(x1))
+            x1--;
+        for (int x = x0; x <= x1; x++)
+            memcpy(row + 4 * x, in, 8);
     }
 
     /* header: title, subtitle, sparkle */

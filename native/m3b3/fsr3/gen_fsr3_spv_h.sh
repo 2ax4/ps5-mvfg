@@ -10,6 +10,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Pass 15 = fi_resolve.comp (-DHW_HDR=1: lean HW 2_10_10_10 / SDR), Pass 16 = fi_resolve.comp (-DHW_HDR=0: SW HDR fallback)
+# Pass 17 = fi_mv_prep.comp (-DFROM_SNAP=1: motion + depth from MOTION's early snapshot, with PSSR)
 PASSES=(
   of_luma.comp
   of_downsample.comp
@@ -28,6 +29,7 @@ PASSES=(
   fi_mv_down4.comp
   fi_resolve.comp
   fi_resolve.comp
+  fi_mv_prep.comp
 )
 
 for i in "${!PASSES[@]}"; do
@@ -37,6 +39,7 @@ for i in "${!PASSES[@]}"; do
   extra=()
   if [ "$i" = 15 ]; then extra=(-DHW_HDR=1); fi
   if [ "$i" = 16 ]; then extra=(-DHW_HDR=0); fi
+  if [ "$i" = 17 ]; then extra=(-DFROM_SNAP=1); fi
   glslangValidator -V --target-env vulkan1.1 "${extra[@]}" -o "$out.raw" "$src" > "$log" || { cat "$log"; exit 1; }
   spirv-opt -Os --strip-debug --target-env=vulkan1.1 "$out.raw" -o "$out"
   spirv-val --target-env vulkan1.1 "$out"
