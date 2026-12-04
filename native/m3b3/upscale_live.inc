@@ -879,6 +879,15 @@ static bool ul_fxo_swap(uint32_t how)
 static uint64_t g_ul_fx_seen[2] = {};
 static uint32_t g_ul_fx_tries = 0;
 static uint64_t g_ul_fx_epoch = 0; /* the reset epoch (ul_fxo_epoch) the last check ran in */
+/* the game's images as they stand: our render on, no reset pending or running (the game's own two bytes). Unlike
+ * ul_fxo_layout_ok it does not wait for the poll to close our request (g_ul_req_open): the frames right after a reset
+ * already read the remade images, and the poll's own check came up to a second later (g17b). The own memory
+ * (ul_fxo_*) keeps the stricter gate */
+static bool ul_fx_frame_ok(void)
+{
+    return __atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE) && g_ul_applied != UL_KEEP &&
+           *(volatile uint8_t *)(uintptr_t)UL_RESET_PENDING == 0 && *(volatile uint8_t *)(uintptr_t)UL_IN_RESET == 0;
+}
 static void ul_fx_frame(void)
 {
     const uint64_t c = ul_q(UL_FX_GLOBAL), m = ul_q(UL_FX_GLOBAL + 0x18), ep = ul_fxo_epoch();
@@ -894,7 +903,7 @@ static void ul_fx_frame(void)
         g_ul_fx_tries = 16; /* a reset ran (or runs) with the effect on: checked again once the layout is settled */
     if (!g_ul_fx_tries)
         return;
-    if (!ul_fxo_layout_ok())
+    if (!ul_fx_frame_ok())
     {
         g_ul_fx_tries = 0; /* a reset is on its way or running: re-armed by its epoch once it is over */
         return;
