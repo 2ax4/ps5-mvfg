@@ -152,6 +152,7 @@ static volatile bool g_lat_precopy_on = true, g_lat_drop_on = true;
 /* the stats overlay's LAG row: the last second's average, real frame done on the GPU -> its flip into VideoOut (ms,
  * rounded; -1 none yet) - present_now updates it, the menu thread reads it */
 static volatile int g_lat_recent_ms = -1;
+static volatile int g_lat_screen_ms = -1; /* the same to the frame shown (VideoOut's flip status), -1: not known */
 /* the device's fence (every dispatch's barrier writes it a rising value when the dispatch is over), when the CPU can
  * read it: the present thread waits on it for the block's sharpened real frame (early.inc) */
 static volatile uint32_t *g_lat_fence = nullptr;
@@ -1649,6 +1650,57 @@ struct present_job
  * flips VideoOut held then; the early timing's one-off drops of a queued pair (present_now) */
 static uint64_t g_lat_ns[2] = {}, g_lat_max[2] = {}, g_lat_n[2] = {}, g_lat_extra[2] = {}; /* [0] late, [1] early */
 static uint64_t g_lat_precopied = 0, g_lat_precopied_post = 0, g_early_drops = 0;
+/* to the screen: the last real flip waiting to be shown (VideoOut's flip count it becomes, its frame done), and the sums */
+static uint64_t g_ls_target = 0, g_ls_ready = 0;
+static bool g_ls_early = false;
+static uint64_t g_ls_ns[2] = {}, g_ls_max[2] = {}, g_ls_n[2] = {}, g_ls_bad = 0;
+static uint32_t g_ls_logged = 0;
+/* VideoOut has shown the real flip noted in g_ls_target: when (its flip status: [0] flips shown, [2] the last one's
+ * time on the TSC, [6] >> 32 flips pending - as vo_pending reads it); a reading that is not 0..300 ms after the frame
+ * was done is not counted (the first few are logged) */
+static void lat_screen_poll(int32_t handle)
+{
+    if (!g_ls_target)
+        return;
+    uint64_t st[16] = {0};
+    if (sceVideoOutGetFlipStatus(handle, st) != 0 || st[0] < g_ls_target)
+        return;
+    const uint64_t target = g_ls_target;
+    g_ls_target = 0;
+    const int64_t d = (int64_t)(st[2] - g_ls_ready);
+    const bool ok = st[0] == target && d > 0 && (uint64_t)d < g_tsc_hz * 3u / 10u;
+    if (g_ls_logged < 4 || (!ok && g_ls_logged < 8))
+    {
+        g_ls_logged++;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "latency: flip status shown %llu (waited for %llu) [1] %llu [2] %llu | frame done at %llu, now %llu -> %s\n",
+             (unsigned long long)st[0], (unsigned long long)target, (unsigned long long)st[1], (unsigned long long)st[2],
+             (unsigned long long)g_ls_ready, (unsigned long long)tsc(), ok ? "counted" : "not counted");
+    }
+    if (!ok)
+    {
+        g_ls_bad++;
+        return;
+    }
+    const int e = g_ls_early ? 1 : 0;
+    const uint64_t ns = TSC_NS(g_ls_ready, st[2]);
+    g_ls_ns[e] += ns;
+    g_ls_n[e]++;
+    if (ns > g_ls_max[e])
+        g_ls_max[e] = ns;
+    static uint64_t win_ns = 0, win_n = 0, win_t0 = 0;
+    win_ns += ns;
+    win_n++;
+    const uint64_t now = tsc();
+    if (win_t0 == 0)
+        win_t0 = now;
+    else if (TSC_NS(win_t0, now) >= 1000000000ull)
+    {
+        g_lat_screen_ms = (int)((double)win_ns / 1e6 / (double)win_n + 0.5);
+        win_ns = win_n = 0;
+        win_t0 = now;
+    }
+}
 static volatile uint64_t g_present_done = 0;    /* the last seq fully shown */
 static volatile uint64_t g_present_started = 0; /* the last seq whose chain is over (it ran, or was missed) */
 
@@ -1689,6 +1741,7 @@ static void present_now(const present_job &j)
     const uint64_t t0 = tsc();
     g_pace_prev = 0; /* the first flip of a block is not held */
     const int32_t h = (int32_t)j.f.handle;
+    lat_screen_poll(h); /* the last real flip: shown by now (nothing of ours flipped since) */
     uint32_t shown = 0;
     const bool capture = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
     /* the early timing: a job arrives as its frame is done, so VideoOut should be about through the last one's flips.
@@ -1737,6 +1790,17 @@ static void present_now(const present_job &j)
             (void)show(h, take_buffer(h), j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         if (rc == 0 && j.t_ready)
         {
+            {
+                /* to the screen: it is shown once VideoOut's count reaches today's plus the flips pending (this one
+                 * included) */
+                uint64_t st[16] = {0};
+                if (sceVideoOutGetFlipStatus(h, st) == 0)
+                {
+                    g_ls_target = st[0] + (uint64_t)(int64_t)(int32_t)(st[6] >> 32);
+                    g_ls_ready = j.t_ready;
+                    g_ls_early = g_early;
+                }
+            }
             const int e = g_early ? 1 : 0;
             const uint64_t ns = TSC_NS(j.t_ready, tsc());
             g_lat_ns[e] += ns;
@@ -1863,6 +1927,7 @@ static volatile uint64_t g_fjobs_pushed = 0, g_fjobs_taken = 0;
  * due (the last label plus the frames' interval), then spinning, so the frame is taken the moment it lands. Returns
  * when it was seen. */
 static uint64_t g_lat_label_t = 0, g_lat_label_dt = 0, g_lat_nap_ns = 0, g_lat_naps = 0;
+static int32_t g_lat_handle = -1; /* the display handle (present_frame_job), for lat_screen_poll while waiting */
 static uint64_t lat_wait_label(uint32_t seq)
 {
     const uint64_t t0 = tsc(), lead = g_tsc_hz / 500u; /* 2 ms */
@@ -1879,6 +1944,8 @@ static uint64_t lat_wait_label(uint32_t seq)
         }
         if (TSC_NS(t0, now) > 500000000ull)
             return now;
+        if (g_ls_target && g_lat_handle >= 0)
+            lat_screen_poll(g_lat_handle);
         if (g_lat_label_t && g_lat_label_dt && now + lead < g_lat_label_t + g_lat_label_dt)
         {
             const uint64_t n0 = tsc();
@@ -1903,6 +1970,7 @@ static void present_frame_job(const frame_job &j)
     bool chain_ran = false; /* its marker was reached: everything in the block ran */
     int pre_buf = -1;       /* our buffer the real frame was copied into while the block ran */
     /* the early timing's jobs come before their frame is done (early_frame): the frame's label, waited for here */
+    g_lat_handle = (int32_t)j.f.handle;
     const uint64_t t_ready = g_early && j.f.label ? lat_wait_label(j.f.label) : j.t_ready;
     bool pre_post = false;  /* ... the sharpened picture (not the game's frame) */
     if (j.chained)
