@@ -979,6 +979,7 @@ static void menu_read_switches(void)
     g_ival[IT_UPSCALER] = flag_on("upscaler-taa") ? UPS_TAA : UPS_OFF; /* OFF unless picked */
     g_out_pick = flag_on("output-4k") ? OUT_4K : OUT_1440;
     g_render_size = flag_on("render-720") ? 2 : flag_on("render-1080") ? 1 : 0; /* MD_RENDER_VALS */
+    g_ival[IT_LODBIAS] = flag_on("lodbias-auto") ? 1 : 0; /* lod_bias.inc reads it live */
     mp_load_user();
 }
 /* the worker: the switches from the rows' values (a row showing OTHER / MIXED leaves its switches alone) */
@@ -1050,6 +1051,7 @@ static void menu_write_switches(void)
     if (g_ival[IT_UPSCALER] != UPS_PSSR) /* live: upscale_live.inc puts its hook in / out */
         flag_set("upscaler-taa", g_ival[IT_UPSCALER] == UPS_TAA);
     menu_render_write(); /* live: upscale_live.inc asks for the game's reset */
+    flag_set("lodbias-auto", g_ival[IT_LODBIAS] == 1); /* live: lod_bias.inc */
     /* the players' own XML patches (page 3): applied at the next launch (native/one/user_patches.inc) */
     for (int k = 0; k < g_mx_n; k++)
         if (g_mx[k].usable)

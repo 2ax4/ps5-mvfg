@@ -73,6 +73,7 @@ enum
     IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
     IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % or the game's TAA (/data/ps5-fg-patch-ps5-preset-taa, next launch) */
     IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg-upscale-keep, upscale_live.inc) */
+    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg-lodbias-auto) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -219,6 +220,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
     {"↻", "Keep after restart", 2, {"OFF", "ON"},
      "ON: these picks come back each launch (one short hitch\nonce loaded). Hazy distance after a change? Restart."},
+    {"◈", "Texture detail", 2, {"OFF", "AUTO"},
+     "The game’s own texture LOD bias. AUTO: textures as\nsharp as the render size allows. Applies at once."},
 };
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
@@ -382,11 +385,11 @@ static void md_build_pages(const md_state &s)
     /* the Upscaling page: one Upscaler row. A Pro running PSSR 35% or the TAA mode: PSSR 35% / GAME TAA, next launch
      * (IT_TAAMODE); otherwise the main's OFF / GAME TAA, live. Every row is shown; one that cannot change now is
      * greyed with the reason (md_page_set) */
-    int up[5], m = 0;
+    int up[6], m = 0;
     up[m++] = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR) ? IT_TAAMODE : IT_UPSCALER;
     up[m++] = IT_OUTPUT;
     if (s.render_top >= 0)
-        up[m++] = IT_RENDER;
+        up[m++] = IT_RENDER, up[m++] = IT_LODBIAS; /* #195: texture detail, with the live render only */
     up[m++] = IT_ULKEEP;
     md_page_set(4, up, m, s);
 }
