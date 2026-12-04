@@ -1859,6 +1859,38 @@ struct frame_job
 static frame_job g_fjobs[FJOB_RING];
 static volatile uint64_t g_fjobs_pushed = 0, g_fjobs_taken = 0;
 
+/* the early timing: the present thread's own wait for a frame's label - asleep until ~2 ms before the next label is
+ * due (the last label plus the frames' interval), then spinning, so the frame is taken the moment it lands. Returns
+ * when it was seen. */
+static uint64_t g_lat_label_t = 0, g_lat_label_dt = 0, g_lat_nap_ns = 0, g_lat_naps = 0;
+static uint64_t lat_wait_label(uint32_t seq)
+{
+    const uint64_t t0 = tsc(), lead = g_tsc_hz / 500u; /* 2 ms */
+    for (;;)
+    {
+        ps5vk_flush_cpu_cache((const void *)g_label, 4);
+        const uint64_t now = tsc();
+        if ((int32_t)(*g_label - seq) >= 0)
+        {
+            if (g_lat_label_t && now - g_lat_label_t < g_tsc_hz / 5u) /* the interval, smoothed (a pause: not counted) */
+                g_lat_label_dt = g_lat_label_dt ? (g_lat_label_dt * 7u + (now - g_lat_label_t)) / 8u : now - g_lat_label_t;
+            g_lat_label_t = now;
+            return now;
+        }
+        if (TSC_NS(t0, now) > 500000000ull)
+            return now;
+        if (g_lat_label_t && g_lat_label_dt && now + lead < g_lat_label_t + g_lat_label_dt)
+        {
+            const uint64_t n0 = tsc();
+            usleep(500);
+            g_lat_nap_ns += TSC_NS(n0, tsc());
+            g_lat_naps++;
+        }
+        else
+            __asm__ volatile("pause");
+    }
+}
+
 static bool marker_reached(uint64_t seq)
 {
     ps5vk_flush_cpu_cache((const void *)g_chain_marker, 4);
@@ -1870,6 +1902,8 @@ static void present_frame_job(const frame_job &j)
     uint32_t gens = 0;
     bool chain_ran = false; /* its marker was reached: everything in the block ran */
     int pre_buf = -1;       /* our buffer the real frame was copied into while the block ran */
+    /* the early timing's jobs come before their frame is done (early_frame): the frame's label, waited for here */
+    const uint64_t t_ready = g_early && j.f.label ? lat_wait_label(j.f.label) : j.t_ready;
     bool pre_post = false;  /* ... the sharpened picture (not the game's frame) */
     if (j.chained)
     {
@@ -1944,7 +1978,7 @@ static void present_frame_job(const frame_job &j)
                         break;
                     if (TSC_NS(w0, tsc()) > 100000000ull)
                         break;
-                    usleep(50);
+                    __asm__ volatile("pause"); /* the sharpening: well under a millisecond */
                 }
                 ps5vk_flush_cpu_cache((const void *)g_lat_fence, 4);
                 if ((int32_t)(*g_lat_fence - j.post_fence) >= 0 || marker_reached(j.seq))
@@ -1965,7 +1999,10 @@ static void present_frame_job(const frame_job &j)
             {
                 if (TSC_NS(m0, tsc()) > 300000000ull)
                     break;
-                usleep(100);
+                if (g_early)
+                    __asm__ volatile("pause"); /* the rest of our block: a few ms at most, taken the moment it ends */
+                else
+                    usleep(100);
             }
             g_marker_wait_ns += TSC_NS(m0, tsc());
             if (TSC_NS(m0, tsc()) > 30000000ull)
@@ -2024,9 +2061,9 @@ static void present_frame_job(const frame_job &j)
     }
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
     present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame,
-                            use_post || frame_gpu, use_post == pre_post ? pre_buf : -1, j.t_ready});
+                            use_post || frame_gpu, use_post == pre_post ? pre_buf : -1, t_ready});
 #else
-    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu, pre_buf, j.t_ready});
+    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu, pre_buf, t_ready});
 #endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */

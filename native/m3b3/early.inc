@@ -355,14 +355,16 @@ static void early_frame(const label_slot &f, uint64_t k, bool first, uint32_t ge
         request_counters();
         return;
     }
+    /* queued before its frame is done: the present thread waits for the label itself (present_frame_job), so the
+     * real frame's early copy starts the moment it lands, not after a hand-off from here */
+    frame_job job{f, k, s.target, s.frame, true, s.post_slot, true};
+    job.post_fence = s.post_fence;
+    queue_frame_job(job);
     if (f.label)
         (void)wait_label(f.label);
 #if G6_MVFG
     lsfg_hdr_check(g_flips, k, s.target, src);
 #endif
-    frame_job job{f, k, s.target, s.frame, true, s.post_slot, true};
-    job.post_fence = s.post_fence;
-    queue_frame_job(job);
     worker_frame_tail(gens, true, 0, 0);
 }
 
@@ -407,11 +409,12 @@ static void early_counters_append(void)
          "latency: a real frame's flip into VideoOut after its frame was done - early %.2f ms avg, %.2f max (%llu "
          "frames), late %.2f ms avg, %.2f max (%llu frames) | flips queued beyond the job's own: early %.2f, late %.2f "
          "| real frame copied while the block ran %llu, sharpened %llu (%s) | queued pairs dropped %llu (%s) | "
-         "frame copies on %u cores %llu, alone %llu (%s)\n",
+         "frame copies on %u cores %llu, alone %llu (%s) | usleep(500) slept %.0f us avg\n",
          avg[1], (double)g_lat_max[1] / 1e6, (unsigned long long)g_lat_n[1], avg[0], (double)g_lat_max[0] / 1e6,
          (unsigned long long)g_lat_n[0], held[1], held[0], (unsigned long long)g_lat_precopied,
          (unsigned long long)g_lat_precopied_post,
          g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy", (unsigned long long)g_early_drops,
          g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop", CP_HELPERS + 1u, (unsigned long long)g_cp_parallel,
-         (unsigned long long)g_cp_alone, !g_cp.ready ? "helpers did not start" : g_cp_on ? "on" : "OFF: /data/ps5-fg-onecopy");
+         (unsigned long long)g_cp_alone, !g_cp.ready ? "helpers did not start" : g_cp_on ? "on" : "OFF: /data/ps5-fg-onecopy",
+         g_lat_naps ? (double)g_lat_nap_ns / 1e3 / (double)g_lat_naps : 0.0);
 }
