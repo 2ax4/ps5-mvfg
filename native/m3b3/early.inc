@@ -25,6 +25,8 @@
  * blocks or none): a change of either pauses frame generation, and the
  * worker re-arms in the new timing a moment later. */
 
+extern "C" void ps5vk_debug_gpu_barrier(VkDevice device, uint64_t *fence, uint32_t *last_value, uint32_t *rescues,
+                                        bool *enabled);
 static VkCommandBuffer g_early_wcmd = VK_NULL_HANDLE;  /* the label wait (no dispatches, no tables) */
 static VkCommandBuffer g_early_ccmd[CMD_RING][2] = {}; /* the copy-ins, kept like the chain's */
 static bool g_early_ok = false;
@@ -51,6 +53,21 @@ static void early_init(void)
     /* the label's page: label 0, copy flag 64, chain marker 128, the early snapshot's marker 192 */
     g_early_dummy = (volatile uint32_t *)((volatile uint8_t *)g_label + 256);
     g_early_ok = r == VK_SUCCESS && g_ci_ready && g_label != nullptr;
+    /* the device's fence, if the CPU can read it (the sharpened real frame's early copy) */
+    {
+        uint64_t f = 0;
+        uint32_t lv = 0, rs = 0;
+        bool en = false;
+        if (g_vkdevice)
+            ps5vk_debug_gpu_barrier(g_vkdevice, &f, &lv, &rs, &en);
+        void *s0 = nullptr, *e0 = nullptr;
+        uint32_t prot = 0;
+        if (f && sceKernelQueryMemoryProtection && sceKernelQueryMemoryProtection((void *)(uintptr_t)f, &s0, &e0, &prot) == 0 &&
+            (prot & 1u))
+            g_lat_fence = (volatile uint32_t *)(uintptr_t)f;
+        flog(EARLY_LOG, "early: the device's fence %#llx %s\n", (unsigned long long)f,
+             g_lat_fence ? "readable: a sharpened real frame is copied as soon as it is sharpened" : "not readable");
+    }
     flog(EARLY_LOG, "early: %s (%d)\n",
          g_early_ok ? "ready - with MOTION or FSR3, frame k's block runs right after frame k" : "UNAVAILABLE - the late timing",
          (int)r);
@@ -150,6 +167,7 @@ static bool early_build(uint64_t k, uint32_t gens)
     const int ring_idx = post_rcas_ring_slot(frame);
 #endif
     int post_slot = -1;
+    uint32_t post_disp = 0; /* the sharpening's dispatches at the chain's start */
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[k % CMD_RING] : g_cmd;
     if (vkResetCommandBuffer(cmd, 0) != VK_SUCCESS || vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS)
@@ -165,7 +183,9 @@ static bool early_build(uint64_t k, uint32_t gens)
 #else
         const bool gen_fsr3 = false;
 #endif
+        post_disp = g_post_dispatches;
         post_slot = post_rcas_once(cmd, k, ring_idx, gen_fsr3, !gen_fsr3 && g_fg_on && g_fg_ready && !g_fg_copy, prev_ran);
+        post_disp = post_slot >= 0 ? g_post_dispatches - post_disp : 0u;
     }
 #if G6_FSR3
     const bool has_gens = (g_fsr3_on && g_fsr3_ready)
@@ -196,6 +216,17 @@ static bool early_build(uint64_t k, uint32_t gens)
         g_build_fails++;
         return false;
     }
+    /* the sharpening's dispatches are the chain's first: the fence value after the last of them (present_frame_job
+     * copies the sharpened real frame from then on). me_barrier.h's RELEASE_MEM of a dispatch's barrier. */
+    s.post_fence = 0;
+    for (uint32_t i = 0, seen = 0; post_disp && g_lat_fence && i + 6 <= n; i++)
+        if (s.buf[i] == 0xc0064900u && s.buf[i + 1] == 0x0000c52du && s.buf[i + 2] == 0x20000000u &&
+            s.buf[i + 3] == (uint32_t)(uintptr_t)g_lat_fence && s.buf[i + 4] == (uint32_t)((uint64_t)(uintptr_t)g_lat_fence >> 32) &&
+            ++seen == post_disp)
+        {
+            s.post_fence = s.buf[i + 5];
+            break;
+        }
     s.seq = k;
     s.words = n;
     s.gens = has_gens ? gens : 0;
@@ -329,7 +360,9 @@ static void early_frame(const label_slot &f, uint64_t k, bool first, uint32_t ge
 #if G6_MVFG
     lsfg_hdr_check(g_flips, k, s.target, src);
 #endif
-    queue_frame_job(frame_job{f, k, s.target, s.frame, true, s.post_slot, true});
+    frame_job job{f, k, s.target, s.frame, true, s.post_slot, true};
+    job.post_fence = s.post_fence;
+    queue_frame_job(job);
     worker_frame_tail(gens, true, 0, 0);
 }
 
@@ -372,10 +405,10 @@ static void early_counters_append(void)
     flog(PS5FG_LOG_DIR "/ps5-lsfg-run.txt",
          "latency: a real frame's flip into VideoOut after its frame was done - early %.2f ms avg, %.2f max (%llu "
          "frames), late %.2f ms avg, %.2f max (%llu frames) | flips queued beyond the job's own: early %.2f, late %.2f "
-         "| real frame copied while the block ran %llu (%s; not with the sharpening's picture) | queued pairs dropped "
-         "%llu (%s)\n",
+         "| real frame copied while the block ran %llu, sharpened %llu (%s) | queued pairs dropped %llu (%s)\n",
          avg[1], (double)g_lat_max[1] / 1e6, (unsigned long long)g_lat_n[1], avg[0], (double)g_lat_max[0] / 1e6,
          (unsigned long long)g_lat_n[0], held[1], held[0], (unsigned long long)g_lat_precopied,
+         (unsigned long long)g_lat_precopied_post,
          g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy", (unsigned long long)g_early_drops,
          g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop");
 }

@@ -149,6 +149,12 @@ static volatile bool g_early_want = true;
 /* the early timing's present: the real frame copied while our block runs (/data/ps5-fg-noprecopy: after it), and a pair
  * queued behind the screen dropped once (/data/ps5-fg-nodrop: kept) - both live */
 static volatile bool g_lat_precopy_on = true, g_lat_drop_on = true;
+/* the stats overlay's LAG row: the last second's average, real frame done on the GPU -> its flip into VideoOut (ms,
+ * rounded; -1 none yet) - present_now updates it, the menu thread reads it */
+static volatile int g_lat_recent_ms = -1;
+/* the device's fence (every dispatch's barrier writes it a rising value when the dispatch is over), when the CPU can
+ * read it: the present thread waits on it for the block's sharpened real frame (early.inc) */
+static volatile uint32_t *g_lat_fence = nullptr;
 
 /* ---- the /data switches, cached (2026-11-30, base PS5 4.51: a stat on /data now and then takes 100-200 ms, and the
  * worker did ~20 of them every 0.5 s plus the counters file every 120 frames - each stall held up every frame behind
@@ -1362,6 +1368,7 @@ struct chain_slot
     uint32_t cp_words[2], cp[2][EARLY_CP_MAX]; /* the copy-in, one per game display buffer */
     uintptr_t cp_src[2];                       /* the game buffer each copy-in reads */
     uint32_t mv[2][8];                         /* the game's motion and depth descriptors the chain was recorded with */
+    uint32_t post_fence;                       /* the fence value once the sharpening is over (0: none) */
     void *frame;                               /* the ring image the block fills */
     uint32_t target;                           /* its output set */
     int post_slot;                             /* post_rcas.inc's picture it sharpened into (-1: none) */
@@ -1487,7 +1494,7 @@ struct present_job
 /* the latency counter (ps5-lsfg-run.txt): a real frame's flip reaching VideoOut, from its job being queued, and the
  * flips VideoOut held then; the early timing's one-off drops of a queued pair (present_now) */
 static uint64_t g_lat_ns[2] = {}, g_lat_max[2] = {}, g_lat_n[2] = {}, g_lat_extra[2] = {}; /* [0] late, [1] early */
-static uint64_t g_lat_precopied = 0, g_early_drops = 0;
+static uint64_t g_lat_precopied = 0, g_lat_precopied_post = 0, g_early_drops = 0;
 static volatile uint64_t g_present_done = 0;    /* the last seq fully shown */
 static volatile uint64_t g_present_started = 0; /* the last seq whose chain is over (it ran, or was missed) */
 
@@ -1582,6 +1589,20 @@ static void present_now(const present_job &j)
             g_lat_n[e]++;
             if (ns > g_lat_max[e])
                 g_lat_max[e] = ns;
+            {
+                static uint64_t win_ns = 0, win_n = 0, win_t0 = 0;
+                const uint64_t now = tsc();
+                win_ns += ns;
+                win_n++;
+                if (win_t0 == 0)
+                    win_t0 = now;
+                else if (TSC_NS(win_t0, now) >= 1000000000ull)
+                {
+                    g_lat_recent_ms = (int)((double)win_ns / 1e6 / (double)win_n + 0.5);
+                    win_ns = win_n = 0;
+                    win_t0 = now;
+                }
+            }
             /* the flips VideoOut holds beyond this job's own (its generated frames and its real one) */
             const int64_t extra = vo_pending(h) - (int64_t)(shown + 1u);
             g_lat_extra[e] += extra > 0 ? (uint64_t)extra : 0u;
@@ -1678,6 +1699,7 @@ struct frame_job
     int post_slot;      /* the block sharpened the real frame into this picture of post_rcas.inc's (-1: it did not) */
     bool gpu_copy;      /* its block copies the frame into the ring image (copyin.inc), not the worker */
     uint64_t t_ready = 0; /* set by queue_frame_job: the frame is done on the GPU */
+    uint32_t post_fence = 0; /* early timing: the fence value once its block's sharpening is over (0: none) */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -1694,6 +1716,7 @@ static void present_frame_job(const frame_job &j)
     uint32_t gens = 0;
     bool chain_ran = false; /* its marker was reached: everything in the block ran */
     int pre_buf = -1;       /* our buffer the real frame was copied into while the block ran */
+    bool pre_post = false;  /* ... the sharpened picture (not the game's frame) */
     if (j.chained)
     {
         chain_slot &s = g_slots[j.seq % 3];
@@ -1749,6 +1772,33 @@ static void present_frame_job(const frame_job &j)
                 menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], game_src, (size_t)g_buf_bytes, true);
                 g_lat_precopied++;
             }
+#if G6_MVFG
+            /* sharpened: the picture shown is the block's, done once its first dispatches are (the sharpening comes
+             * first) - wait for that fence value, then copy it while the generator runs */
+            else if (g_early && j.post_slot >= 0 && j.post_slot < 3 && j.post_fence && g_lat_fence &&
+                     g_post_mapped[j.post_slot] && g_lat_precopy_on)
+            {
+                const uint64_t w0 = tsc();
+                for (;;)
+                {
+                    ps5vk_flush_cpu_cache((const void *)g_lat_fence, 4);
+                    if ((int32_t)(*g_lat_fence - j.post_fence) >= 0 || marker_reached(j.seq))
+                        break;
+                    if (TSC_NS(w0, tsc()) > 100000000ull)
+                        break;
+                    usleep(50);
+                }
+                ps5vk_flush_cpu_cache((const void *)g_lat_fence, 4);
+                if ((int32_t)(*g_lat_fence - j.post_fence) >= 0 || marker_reached(j.seq))
+                {
+                    pre_buf = (int)take_buffer((int32_t)j.f.handle);
+                    menu_frame_copy((void *)(uintptr_t)g_our_bufs[pre_buf], g_post_mapped[j.post_slot],
+                                    (size_t)g_buf_bytes, true);
+                    pre_post = true;
+                    g_lat_precopied_post++;
+                }
+            }
+#endif
             /* the chain runs after the game's next frame (early timing: after its own): wait for its marker (up to
              * 300 ms) */
             const uint64_t m0 = tsc();
@@ -1816,7 +1866,7 @@ static void present_frame_job(const frame_job &j)
     }
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
     present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame,
-                            use_post || frame_gpu, use_post ? -1 : pre_buf, j.t_ready});
+                            use_post || frame_gpu, use_post == pre_post ? pre_buf : -1, j.t_ready});
 #else
     present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu, pre_buf, j.t_ready});
 #endif

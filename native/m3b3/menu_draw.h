@@ -912,6 +912,8 @@ struct md_stats_view
     int gpu_mhz;             /* GPU clock; < 0: not available */
     int fan_pct;             /* fan duty; < 0: not available */
     int power_w;             /* APU (SoC) power, watts; < 0: not available */
+    int lag_ms = -1;         /* a real frame done on the GPU -> its flip into VideoOut, the last second's average */
+    const char *lag_mode = nullptr; /* "EARLY" / "LATE": the frame timing in use */
     /* the status banner (2026-12-03): one or two lines above the readings, in capitals (MF_STAT has no small
      * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
     const char *note1 = nullptr, *note2 = nullptr;
@@ -995,6 +997,17 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_stext(cv, x0, y, "APU", LABEL);
     md_num(s, sizeof(s), v.power_w, " W");
     md_stext(cv, c1, y, s, v.power_w < 0 ? LABEL : VAL);
+    /* LAG 21 MS EARLY: our part of the delay (the frame done -> its flip queued), while there is room under the
+     * banner */
+    y += line;
+    if (y + line <= (float)MS_H)
+    {
+        md_stext(cv, x0, y, "LAG", LABEL);
+        md_num(s, sizeof(s), v.lag_ms, " MS");
+        md_stext(cv, c1, y, s, v.lag_ms < 0 ? LABEL : VAL);
+        if (v.lag_mode)
+            md_stext(cv, c2, y, v.lag_mode, LABEL);
+    }
 }
 
 /* ---- the display layout ---- */

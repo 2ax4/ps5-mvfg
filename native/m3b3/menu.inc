@@ -1630,6 +1630,8 @@ static void stats_sample(md_stats_view &v)
 {
     v.real_fps = g_mstat_real;
     v.total_fps = g_mstat_real >= 0 && g_mstat_gen >= 0 ? g_mstat_real + g_mstat_gen : -1;
+    v.lag_ms = g_lat_recent_ms;
+    v.lag_mode = g_early ? "EARLY" : "LATE";
     v.cpu_c = v.gpu_c = v.cpu_pct = v.gpu_mhz = v.fan_pct = v.power_w = -1;
     char why[256] = "from the auto-launcher's readings";
     if (!stats_from_file(v))
