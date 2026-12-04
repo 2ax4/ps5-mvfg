@@ -363,12 +363,19 @@ static void early_counters_append(void)
          (unsigned long long)g_early_fails, (unsigned long long)g_early_ring_busy, (unsigned long long)g_early_skip_menu,
          (unsigned long long)g_early_skip_cut, (unsigned long long)g_early_skip_desc,
          (unsigned long long)g_early_skip_rereg, (unsigned long long)g_early_restarts);
+    double avg[2], held[2];
+    for (int e = 0; e < 2; e++)
+    {
+        avg[e] = g_lat_n[e] ? (double)g_lat_ns[e] / 1e6 / (double)g_lat_n[e] : 0.0;
+        held[e] = g_lat_n[e] ? (double)g_lat_extra[e] / (double)g_lat_n[e] : 0.0;
+    }
     flog(PS5FG_LOG_DIR "/ps5-lsfg-run.txt",
-         "latency: a real frame's flip into VideoOut %.2f ms avg, %.2f max after its frame was done (%llu frames) | "
-         "flips VideoOut held then %.2f avg | real frame copied while the block ran %llu (%s) | queued pairs "
-         "dropped %llu (%s)\n",
-         g_lat_n ? (double)g_lat_ns / 1e6 / (double)g_lat_n : 0.0, (double)g_lat_max / 1e6,
-         (unsigned long long)g_lat_n, g_lat_n ? (double)g_lat_pending / (double)g_lat_n : 0.0,
-         (unsigned long long)g_lat_precopied, g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy",
-         (unsigned long long)g_early_drops, g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop");
+         "latency: a real frame's flip into VideoOut after its frame was done - early %.2f ms avg, %.2f max (%llu "
+         "frames), late %.2f ms avg, %.2f max (%llu frames) | flips queued beyond the job's own: early %.2f, late %.2f "
+         "| real frame copied while the block ran %llu (%s; not with the sharpening's picture) | queued pairs dropped "
+         "%llu (%s)\n",
+         avg[1], (double)g_lat_max[1] / 1e6, (unsigned long long)g_lat_n[1], avg[0], (double)g_lat_max[0] / 1e6,
+         (unsigned long long)g_lat_n[0], held[1], held[0], (unsigned long long)g_lat_precopied,
+         g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy", (unsigned long long)g_early_drops,
+         g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop");
 }

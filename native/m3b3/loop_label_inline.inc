@@ -1486,7 +1486,8 @@ struct present_job
 };
 /* the latency counter (ps5-lsfg-run.txt): a real frame's flip reaching VideoOut, from its job being queued, and the
  * flips VideoOut held then; the early timing's one-off drops of a queued pair (present_now) */
-static uint64_t g_lat_ns = 0, g_lat_max = 0, g_lat_n = 0, g_lat_pending = 0, g_lat_precopied = 0, g_early_drops = 0;
+static uint64_t g_lat_ns[2] = {}, g_lat_max[2] = {}, g_lat_n[2] = {}, g_lat_extra[2] = {}; /* [0] late, [1] early */
+static uint64_t g_lat_precopied = 0, g_early_drops = 0;
 static volatile uint64_t g_present_done = 0;    /* the last seq fully shown */
 static volatile uint64_t g_present_started = 0; /* the last seq whose chain is over (it ran, or was missed) */
 
@@ -1575,13 +1576,15 @@ static void present_now(const present_job &j)
             (void)show(h, take_buffer(h), j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         if (rc == 0 && j.t_ready)
         {
+            const int e = g_early ? 1 : 0;
             const uint64_t ns = TSC_NS(j.t_ready, tsc());
-            g_lat_ns += ns;
-            g_lat_n++;
-            if (ns > g_lat_max)
-                g_lat_max = ns;
-            const int64_t p = vo_pending(h);
-            g_lat_pending += p > 0 ? (uint64_t)p : 0u;
+            g_lat_ns[e] += ns;
+            g_lat_n[e]++;
+            if (ns > g_lat_max[e])
+                g_lat_max[e] = ns;
+            /* the flips VideoOut holds beyond this job's own (its generated frames and its real one) */
+            const int64_t extra = vo_pending(h) - (int64_t)(shown + 1u);
+            g_lat_extra[e] += extra > 0 ? (uint64_t)extra : 0u;
         }
         if (capture)
         {
