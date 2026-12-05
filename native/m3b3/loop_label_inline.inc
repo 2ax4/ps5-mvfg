@@ -17,6 +17,9 @@
  *  - presentation: our 4 registered buffers in rotation; before writing one, wait until VideoOut shows
  *    neither it nor a queued flip of it (the per-buffer guard: its last flip must be older than the one on
  *    screen). 3 flips per frame need that; the paced loop's two fixed pairs only fit 2.
+ *  - even pacing (2026-12-04, automatic): when the game runs slower than the display needs, each block's frames are
+ *    spread evenly over its real-frame interval (30 -> 90 shows 90 Hz on a VRR TV, 33 -> 99 shows 99); see "even
+ *    pacing" at pace_gap_ticks. A game that fills the display (40 -> 120) keeps the vblank spacing.
  *  - pause/stop restore the game's own flip rate (the period's vblanks - 1: 1 = 30 at 60 Hz, 2 = 40 at 120 Hz). */
 
 #include <sys/stat.h>
@@ -393,11 +396,225 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
 #include "antilag.inc" /* Anti-Lag 2 / Reflex-style pre-input pacer (/data/ps5-fg/switches/antilag) */
 #include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
 
+/* ---- spacing of the flips inside one block (VRR-safe, no switch) ----
+ * A block is the generated flip(s) and then the real one. They used to be submitted back to back and left to
+ * VideoOut's queue to space - which a fixed-refresh output does (one flip per vblank, or per 2 with the flip rate
+ * at 1), and a VRR output does not: with no fixed vblank the queue drains as fast as the display's top refresh
+ * allows, so the block's frames came out in a burst, then nothing until the next block.
+ * Now each flip after the first in a block waits until one slot after the previous one was submitted, a slot being
+ * one vblank (two while the 30 -> 60 hold is on) minus a small margin (1/16, at least 200 us). On a fixed-refresh
+ * output this changes nothing on screen: the queue shows one flip per slot anyway, the gap is shorter than a slot,
+ * so a flip is always queued before the vblank that shows it. On VRR the flip is shown when it is submitted, so
+ * the frames of a block land a slot apart. Unmeasured refresh (g_vblank_ticks 0), a stopped loop: no wait. */
+static uint64_t g_pace_prev = 0; /* tsc() of the block's previous flip; 0 = none yet (the present thread's) */
+static uint64_t g_pace_waits = 0, g_pace_wait_ns = 0;
+
+/* ---- even pacing (2026-12-04), automatic ----
+ * A block's frames must be shown evenly over the real-frame interval, or the picture stutters. On a variable-refresh
+ * output a flip is shown when it is submitted, so the flip spacing IS the picture: with the fixed-refresh spacing
+ * above (one vblank per flip, the real frame held until the next block) a 30 -> 90 block is 8.3 / 8.3 / 17.7 ms and
+ * the TV's readout swings between ~120 and ~56 Hz. A game at 33 fps with 2 generated frames should be 99 Hz.
+ * So when the game's real-frame interval ivl (measured, never under the limiter's period) is longer than the
+ * display needs - ivl / (gens + 1) at least 10 % over a vblank - the block's frames are spread evenly, gap =
+ * ivl / (gens + 1), and the first flip of each block is held to a grid ivl apart (a block up to gap / 2 early waits,
+ * one a little late keeps the grid, anything else restarts it), so the real frame's hold is as even as the others.
+ * When the game fills the display (40 -> 120 at 120 Hz: the gap would be one vblank) nothing changes: the spacing
+ * above, shorter than a vblank, which a fixed-refresh queue needs and a VRR panel caps at its top rate anyway.
+ * No VRR switch: VideoOut has no query for it that this build knows, and the rule is the same for both outputs - a
+ * fixed-refresh output shows one flip per vblank whatever the spacing, so a rate its refresh does not divide (90 on
+ * 120 Hz) is 3 frames in 4 vblanks either way. /data/ps5-fg/switches/noevenpace turns the even spacing off (live). */
+static volatile bool g_even_off = false;       /* the opt-out switch (poll_live_switches) */
+/* test aid (2026-12-05): /data/ps5-fg/switches/noflipspace (live) turns ALL spacing off - a block's flips go out back to back
+ * as before this change - for an A/B on one build, and a way back if a fixed-refresh TV ever shows repeated frames */
+static volatile bool g_space_off = false;
+
+/* test aid (2026-12-05): when each frame reached the screen. /data/ps5-fg/switches/fliptimes (live) starts a sampler thread that
+ * reads VideoOut's flip status every 0.5 ms: word 0 counts the flips shown, word 2 is the TSC of the latest one. Two
+ * consecutive ones (count + 1) give the time between two frames on screen, in 0.5 ms bins (the last: 40 ms and over).
+ * A fixed-refresh output puts them on vblank multiples (8.33 / 16.67 ms at 120 Hz); a VRR output follows the flips. */
+#define FT_BINS 81
+static volatile bool g_ft_on = false;
+static bool g_ft_started = false;
+static volatile uint64_t g_ft_hist[FT_BINS];
+static volatile uint64_t g_ft_polls = 0, g_ft_n = 0, g_ft_skipped = 0, g_ft_sum_us = 0, g_ft_sumsq_us = 0;
+alignas(0x4000) static uint8_t g_ft_stack[64u * 1024u];
+static void *ft_thread(void *)
+{
+    uint64_t last_count = 0, last_tsc = 0;
+    for (;;)
+    {
+        if (!g_ft_on || g_handle < 0 || g_tsc_hz == 0)
+        {
+            last_count = 0;
+            usleep(100000);
+            continue;
+        }
+        uint64_t st[16] = {0};
+        if (sceVideoOutGetFlipStatus((int32_t)g_handle, st) == 0)
+        {
+            g_ft_polls++;
+            const uint64_t c = st[0], t = st[2];
+            if (last_count != 0 && c == last_count + 1 && t > last_tsc)
+            {
+                const uint64_t us = (t - last_tsc) * 1000000ull / g_tsc_hz;
+                uint64_t b = us / 500u;
+                if (b >= FT_BINS)
+                    b = FT_BINS - 1;
+                g_ft_hist[b]++;
+                g_ft_n++;
+                g_ft_sum_us += us;
+                g_ft_sumsq_us += us * us;
+            }
+            else if (last_count != 0 && c > last_count + 1)
+                g_ft_skipped += c - last_count - 1;
+            if (c != last_count)
+            {
+                last_count = c;
+                last_tsc = t;
+            }
+        }
+        usleep(500);
+    }
+    return nullptr;
+}
+static void ft_start(void)
+{
+    if (g_ft_started)
+        return;
+    g_ft_started = true;
+    pthread_attr_t attr;
+    pthread_t th = {};
+    int rc = -99;
+    if (pthread_attr_init(&attr) == 0)
+    {
+        if (pthread_attr_setstack(&attr, g_ft_stack, sizeof(g_ft_stack)) == 0)
+            rc = pthread_create(&th, &attr, ft_thread, nullptr);
+        pthread_attr_destroy(&attr);
+    }
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "flip times: sampler thread create %d\n", rc);
+}
+static volatile uint64_t g_real_ivl_ticks = 0; /* the game's real-frame interval, smoothed (flip_hook writes it) */
+static uint64_t g_vrr_grid = 0;                /* tsc() the previous block's first flip was due or sent (present thread) */
+static uint64_t g_vrr_blocks = 0, g_vrr_grid_waits = 0, g_vrr_grid_wait_ns = 0, g_vrr_resyncs = 0;
+
+/* the interval a block is spread over: the game's measured one, but never under the limiter's period (a game that
+ * runs faster is held to it) and not more than 3 periods (a stall is no cadence) */
+static uint64_t vrr_ivl_ticks(void)
+{
+    const uint64_t p = g_period_ticks;
+    uint64_t ivl = g_real_ivl_ticks;
+    if (ivl < p)
+        ivl = p;
+    if (p != 0 && ivl > p * 3)
+        ivl = p * 3;
+    return ivl;
+}
+
+/* true, with the gap, when this block is spread evenly (see above) */
+static bool even_gap(uint64_t *gap_out)
+{
+    const uint64_t vb = g_vblank_ticks;
+    if (g_even_off || g_hold2 || g_gens < 1 || vb == 0)
+        return false;
+    const uint64_t gap = vrr_ivl_ticks() / ((uint64_t)g_gens + 1u);
+    if (gap < vb + vb / 10) /* the game fills the display: the vblank-short spacing below */
+        return false;
+    *gap_out = gap;
+    return true;
+}
+
+static uint64_t pace_gap_ticks(void)
+{
+    const uint64_t vb = g_vblank_ticks;
+    if (vb == 0 || g_tsc_hz == 0 || g_space_off)
+        return 0;
+    uint64_t even = 0;
+    if (even_gap(&even))
+        return even;
+    const uint64_t slot = vb * (g_hold2 ? 2u : 1u);
+    uint64_t margin = slot / 16;
+    const uint64_t floor_margin = g_tsc_hz / 5000; /* 200 us */
+    if (margin < floor_margin)
+        margin = floor_margin;
+    return slot > margin ? slot - margin : 0;
+}
+
+/* the first flip of a block, even spacing on: held to the grid one real-frame interval after the last block's first */
+static void vrr_block_start(void)
+{
+    uint64_t gap = 0;
+    if (!even_gap(&gap))
+    {
+        g_vrr_grid = 0;
+        return;
+    }
+    const uint64_t ivl = vrr_ivl_ticks();
+    const uint64_t t0 = tsc();
+    const uint64_t due = g_vrr_grid ? g_vrr_grid + ivl : 0;
+    g_vrr_blocks++;
+    if (due && (int64_t)(due - t0) > 0 && due - t0 <= gap / 2)
+    {
+        for (;;)
+        {
+            const uint64_t t = tsc();
+            if ((int64_t)(due - t) <= 0)
+                break;
+            const uint64_t left_ns = TSC_NS(t, due);
+            if (left_ns > 1500000ull)
+                usleep((unsigned)((left_ns - 1000000ull) / 1000ull));
+            else
+                __asm__ volatile("pause");
+        }
+        g_vrr_grid = due;
+        g_vrr_grid_waits++;
+        g_vrr_grid_wait_ns += TSC_NS(t0, tsc());
+    }
+    else if (due && (int64_t)(t0 - due) >= 0 && t0 - due < ivl / 8)
+        g_vrr_grid = due; /* a little late: the grid stays, the average holds */
+    else
+    {
+        if (due)
+            g_vrr_resyncs++;
+        g_vrr_grid = t0;
+    }
+}
+
+static void pace_before_flip(void)
+{
+    const uint64_t prev = g_pace_prev;
+    const uint64_t gap = pace_gap_ticks();
+    if (gap == 0 || g_stopped)
+        return;
+    if (prev == 0)
+    {
+        vrr_block_start(); /* the first flip of a block: not held by the previous one, but by the grid (even spacing) */
+        return;
+    }
+    const uint64_t due = prev + gap;
+    const uint64_t w0 = tsc();
+    if ((int64_t)(due - w0) <= 0 || due - w0 > gap) /* already late, or a clock step: never hold longer than a gap */
+        return;
+    for (;;)
+    {
+        const uint64_t t = tsc();
+        if ((int64_t)(due - t) <= 0)
+            break;
+        const uint64_t left_ns = TSC_NS(t, due);
+        if (left_ns > 1500000ull)
+            usleep((unsigned)((left_ns - 1000000ull) / 1000ull));
+        else
+            __asm__ volatile("pause");
+    }
+    g_pace_waits++;
+    g_pace_wait_ns += TSC_NS(w0, tsc());
+}
+
 /* our buffer b, filled from src, flipped; true when VideoOut took it */
 static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int32_t mode, int64_t arg, int tries,
                  int32_t *rc_out)
 {
     menu_frame_copy((void *)(uintptr_t)g_our_bufs[b], src, (size_t)g_buf_bytes, gpu_src); /* frame_copy (+ the menu) */
+    pace_before_flip(); /* after the copy: a flip after the first of its block goes out one slot after the last */
     const int32_t rc = flip_retry(handle, (int32_t)(g_our_start + b), mode, arg, tries);
     if (rc_out)
         *rc_out = rc;
@@ -405,6 +622,7 @@ static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int3
         return false;
     g_buf_last[b] = (int64_t)g_vo_flips;
     g_vo_flips++;
+    g_pace_prev = tsc();
     return true;
 }
 
@@ -707,6 +925,34 @@ static void poll_live_switches(void)
                  g_game_fps, g_game_step, g_game_fps_why, g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
         }
     }
+    /* even pacing is automatic (see pace_gap_ticks); the folder /data/ps5-fg/switches/noevenpace turns it off, live */
+    {
+        const bool off = sw_on("/data/ps5-fg/switches/noevenpace");
+        if (off != g_even_off)
+        {
+            g_even_off = off;
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "live: even pacing %s\n", off ? "OFF (the vblank spacing)" : "on (automatic)");
+        }
+    }
+    {
+        const bool off = sw_on("/data/ps5-fg/switches/noflipspace");
+        if (off != g_space_off)
+        {
+            g_space_off = off;
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "live: flip spacing %s\n",
+                 off ? "OFF (/data/ps5-fg/switches/noflipspace: a block's flips back to back, as before)" : "on");
+        }
+    }
+    {
+        const bool on = sw_on("/data/ps5-fg/switches/fliptimes");
+        if (on != g_ft_on)
+        {
+            if (on)
+                ft_start();
+            g_ft_on = on;
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "live: flip times %s\n", on ? "on (sampler, run file line \"flip times\")" : "off");
+        }
+    }
     /* Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
     /* (review) a 119.88 / 120 Hz output only: at 100 Hz, 4 vblanks are 25 fps and a stock game runs at 83 % speed */
     const double out_hz = g_vblank_ticks ? (double)g_tsc_hz / (double)g_vblank_ticks : 0.0;
@@ -852,6 +1098,30 @@ static void label_counters_append(void)
 {
     inline_counters_append();
     antilag_counters_append();
+    {
+        /* VideoOut's own count of flips it has shown (status word 0) and the TSC now: two samples give the shown rate,
+         * which on a fixed-refresh output at its full rate is one new frame per vblank (fewer = repeated frames) */
+        uint64_t st[16] = {0};
+        const int32_t src = g_handle >= 0 ? sceVideoOutGetFlipStatus((int32_t)g_handle, st) : -9;
+        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
+             "flip spacing: %s waits %llu wait_ms %llu gap_us %llu | vo_count %llu vo_tsc %llu now_tsc %llu status_rc %d\n",
+             g_space_off ? "OFF (noflipspace)" : "on", (unsigned long long)g_pace_waits,
+             (unsigned long long)(g_pace_wait_ns / 1000000ull),
+             (unsigned long long)(pace_gap_ticks() * 1000000ull / (g_tsc_hz ? g_tsc_hz : 1)), (unsigned long long)st[0],
+             (unsigned long long)st[2], (unsigned long long)tsc(), (int)src);
+    }
+    {
+        char h[800];
+        size_t k = 0;
+        h[0] = 0;
+        for (int i = 0; i < FT_BINS && k + 24 < sizeof(h); i++)
+            if (g_ft_hist[i])
+                k += (size_t)snprintf(h + k, sizeof(h) - k, " %d:%llu", i, (unsigned long long)g_ft_hist[i]);
+        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
+             "flip times: %s polls %llu n %llu skipped %llu sum_us %llu sumsq_us %llu | bins(0.5ms):%s\n",
+             g_ft_on ? "on" : "off", (unsigned long long)g_ft_polls, (unsigned long long)g_ft_n,
+             (unsigned long long)g_ft_skipped, (unsigned long long)g_ft_sum_us, (unsigned long long)g_ft_sumsq_us, h);
+    }
     flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
@@ -889,6 +1159,19 @@ static void label_counters_append(void)
          (unsigned long long)g_worker_done, (unsigned long long)g_real_flips, (int)g_last_real_rc,
          (unsigned long long)g_real_only, (unsigned long long)(g_label_wait_ns / 1000000ull),
          (unsigned long long)g_label_timeouts, (unsigned long long)g_label_fallbacks, g_label ? (unsigned)*g_label : 0u);
+    {
+        uint64_t even = 0;
+        const bool is_even = even_gap(&even);
+        flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
+             "even pacing: %s%s | measured real interval %.2f ms (%.2f fps) flip gap %.2f ms | blocks %llu grid_waits %llu "
+             "grid_wait_ms %llu resyncs %llu\n",
+             g_even_off ? "OFF (switch)" : "automatic", is_even ? ", spreading blocks now" : ", vblank spacing now",
+             g_real_ivl_ticks && g_tsc_hz ? (double)g_real_ivl_ticks * 1000.0 / (double)g_tsc_hz : 0.0,
+             g_real_ivl_ticks ? (double)g_tsc_hz / (double)g_real_ivl_ticks : 0.0,
+             g_tsc_hz ? (double)pace_gap_ticks() * 1000.0 / (double)g_tsc_hz : 0.0, (unsigned long long)g_vrr_blocks,
+             (unsigned long long)g_vrr_grid_waits, (unsigned long long)(g_vrr_grid_wait_ns / 1000000ull),
+             (unsigned long long)g_vrr_resyncs);
+    }
 }
 
 extern "C" uint32_t *sceAgcCbReleaseMem(void *buffer, uint8_t event, int16_t control, uint64_t a, int8_t b,
@@ -1206,6 +1489,7 @@ static void capture_image(const void *image, uint64_t seq, const char *kind, uin
 static void present_now(const present_job &j)
 {
     const uint64_t t0 = tsc();
+    g_pace_prev = 0; /* the first flip of a block is not held */
     const int32_t h = (int32_t)j.f.handle;
     uint32_t shown = 0;
     const bool capture = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
@@ -1299,6 +1583,7 @@ static void present_now(const present_job &j)
         g_cap_have = 0;
         flog("/data/ps5-fg/logs/ps5-worker.txt", "live: capture gave up (no complete real / generated / real set in %d blocks)\n", CAPTURE_TRIES);
     }
+    g_pace_prev = 0;
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
 }
 
@@ -1805,6 +2090,16 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 EV("%llu ms: game gap %llu ms before flip %llu (worker done %llu)\n", (unsigned long long)ev_ms(),
                    (unsigned long long)(TSC_NS(prev_entry, now) / 1000000ull), (unsigned long long)(g_flip_seq + 1),
                    (unsigned long long)g_worker_done);
+            if (prev_entry != 0)
+            {
+                /* the game's real-frame interval (entry to entry), smoothed 1/8; a stall or a double call is no sample */
+                const uint64_t d = now - prev_entry;
+                if (g_period_ticks != 0 && d >= g_period_ticks / 2 && d <= g_period_ticks * 3)
+                {
+                    const uint64_t cur = g_real_ivl_ticks;
+                    g_real_ivl_ticks = cur ? (uint64_t)((int64_t)cur + ((int64_t)d - (int64_t)cur) / 8) : d;
+                }
+            }
             prev_entry = now;
         }
         if (g_last_flip_tsc != 0)
