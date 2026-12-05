@@ -196,6 +196,16 @@ int main(void) {
     CHECK(text_is("ps5-fg/logs/ps5-worker.txt", "worker\n") && text_is("ps5-fg/logs/old/ps5-worker.txt", "worker 2\n"),
           "both: the new layout's log kept, the old one in logs/old");
 
+    /* 5. a console a test build of this layout moved the DLL on: it goes back to ps5-lsfg */
+    reset();
+    mk("ps5-fg");
+    mk("ps5-fg/lossless");
+    put("ps5-fg/lossless/Lossless.dll", "dll\n");
+    fg_layout_migrate();
+    fg_layout_report();
+    CHECK(text_is("ps5-lsfg/Lossless.dll", "dll\n") && !has("ps5-fg/lossless"),
+          "a DLL a test build moved is put back in /data/ps5-lsfg: %s", g_out);
+
     if (system("rm -rf t-data") != 0)
         return 2;
     printf("layout_test: %d checks, %d failed\n", g_n, g_fail);

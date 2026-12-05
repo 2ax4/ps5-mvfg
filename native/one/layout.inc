@@ -252,6 +252,21 @@ static void fg_layout_migrate(void) {
         snprintf(p, sizeof(p), FG_HOME "%s", FG_LAYOUT_DIRS[i]);
         (void)mkdir(p, 0777);
     }
+    /* test builds of this layout (December 2026) moved the player's Lossless.dll into FG_HOME/lossless: put back in
+     * /data/ps5-lsfg, where every build reads it (the pinned 30 -> 60 module too) */
+    {
+        char from[160], to[160];
+        snprintf(from, sizeof(from), FG_HOME "/lossless/Lossless.dll");
+        snprintf(to, sizeof(to), FG_OLD_ROOT "/ps5-lsfg/Lossless.dll");
+        if (lay_exists(from) && !lay_exists(to)) {
+            snprintf(p, sizeof(p), FG_OLD_ROOT "/ps5-lsfg");
+            (void)mkdir(p, 0777);
+            lay_move(from, to, LAY_REPLACE);
+            lay_note("Lossless.dll back to /data/ps5-lsfg");
+        }
+        snprintf(p, sizeof(p), FG_HOME "/lossless");
+        (void)rmdir(p); /* empty now (or never there) */
+    }
     /* the names first, then the moves: renaming while reading a folder can skip or repeat entries */
     enum { LAY_MAX = 256 };
     static char names[LAY_MAX][64];
