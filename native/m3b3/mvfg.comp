@@ -85,10 +85,12 @@ const uint CUT = 0x40000000u;
  * 10 FSR3 NaN/Inf, 11 too-long MVs, 12..14 FSR3 frame tags / 13 Guard dref, 15 HUD hold counters); 16.. ours:
  *   16..18 UI mask slot frame tags, 19 PASS 11 size diag, 20 PASS 11 last frame diag, 21 self-check stamp,
  *   24..26 3-slot MV-corruption counters (PASS 0 / fi_mv_prep -> PASS 6 / fi_resolve / CPU telemetry),
- *   32..63 self-check counts (32 invocations), 64..223 self-check brightness sums (5 floats x 32). */
+ *   32..63 self-check counts (32 invocations), 64..223 self-check brightness sums (5 floats x 32),
+ *   240..243 the block the resolves and hole checks last ran for. */
 #define TAGS 256
 const uint OW = 3840u, OH = 2160u, MW = OW / 32u, MN = MW * OH;
 const uint UIM_TAG = 16u, UIS_STAMP = 21u, MVC_TAG = 224u, UIS_TAG = 32u;
+const uint TAG_SEEN = 240u; /* 240..243: the block the resolves (240, 241) and hole checks (242, 243) last ran for */
 const uint SAMP_OFF = 6u * MN, UIS_STAT = 64u;
 /* the self-check's grid point i (0..4095): 64 columns 60 px apart from x 30, 64 rows 33 px apart from y 16 */
 ivec2 grid_pt(uint i) { return ivec2(int(i % 64u) * 60 + 30, int(i / 64u) * 33 + 16); }
@@ -376,7 +378,7 @@ void main()
 layout(set = 0, binding = 0, rgba16f) uniform image2D lvl0;
 layout(std430, set = 0, binding = 1) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 2) readonly buffer Snap { uvec2 px[]; } snap;
-layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[TAGS]; } tags;
+layout(std430, set = 0, binding = 3) buffer Tags { uint tag[TAGS]; } tags;
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
 bool a_shows(ivec2 o, vec4 v, uint base)
 {
@@ -389,6 +391,11 @@ void main()
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
     if (o.x >= int(pc.rw) || o.y >= int(pc.rh))
         return;
+    /* a store to the tags, so the compiler reads them through the vector cache: from a buffer the shader never writes
+     * it may use the scalar cache, which can still hold the tags from before this block's snapshot wrote them (the
+     * sharpening pass reads the same buffer first) */
+    if (o.x == 0 && o.y == 0)
+        tags.tag[TAG_SEEN + 2u + (pc.half_ & 1u)] = pc.seq;
     if (keys.k[pc.half_ * RN + uint(o.y) * RW + uint(o.x)] != 0u)
         return; /* not a hole */
     const uint prev = pc.seq - 1u;
@@ -421,11 +428,7 @@ layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j   (t = 1)
 layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // motion at time t, holes filled
 layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
-#if PASS == 7
 layout(std430, set = 0, binding = 5) buffer Tags { uint tag[TAGS]; } tags;
-#else
-layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[TAGS]; } tags;
-#endif
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
 layout(std430, set = 0, binding = 7) readonly buffer Masks { uint w[]; } masks; // the UI masks (PASS 11)
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
@@ -1006,6 +1009,11 @@ void main()
     const ivec2 osz = imageSize(outImg);
     if (p.x >= osz.x || p.y >= osz.y)
         return;
+    /* a store to the tags, so the compiler reads them through the vector cache: from a buffer the shader never writes
+     * it may use the scalar cache, which can still hold the tags from before this block's snapshot wrote them (the
+     * sharpening pass reads the same buffer first) */
+    if (p.x == 0 && p.y == 0)
+        tags.tag[TAG_SEEN + (pc.half_ & 1u)] = pc.seq;
     /* copy mode (bit 3): generation is off, but our display buffers are still presented - keep them valid by writing
      * the real frame through. Never leave one holding an old generated frame. */
     if ((pc.hud_mask & 8u) != 0u)
