@@ -434,7 +434,7 @@ static void early_counters_append(void)
          "dropped %llu (%s), late timing %llu (%s) | "
          "frame copies on %u cores %llu, alone %llu (%s) | usleep(500) slept %.0f us avg\n"
          "latency to the screen (VideoOut's flip status): early %.2f ms avg, %.2f max (%llu), late %.2f ms avg, %.2f max "
-         "(%llu) | readings not counted %llu\n",
+         "(%llu) | readings not counted %llu, flips shown before a look %llu\n",
          avg[1], (double)g_lat_max[1] / 1e6, (unsigned long long)g_lat_n[1], avg[0], (double)g_lat_max[0] / 1e6,
          (unsigned long long)g_lat_n[0], held[1], held[0], (unsigned long long)g_lat_precopied,
          (unsigned long long)g_lat_precopied_post, g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy",
@@ -446,5 +446,6 @@ static void early_counters_append(void)
          g_lat_naps ? (double)g_lat_nap_ns / 1e3 / (double)g_lat_naps : 0.0,
          g_ls_n[1] ? (double)g_ls_ns[1] / 1e6 / (double)g_ls_n[1] : 0.0, (double)g_ls_max[1] / 1e6,
          (unsigned long long)g_ls_n[1], g_ls_n[0] ? (double)g_ls_ns[0] / 1e6 / (double)g_ls_n[0] : 0.0,
-         (double)g_ls_max[0] / 1e6, (unsigned long long)g_ls_n[0], (unsigned long long)g_ls_bad);
+         (double)g_ls_max[0] / 1e6, (unsigned long long)g_ls_n[0], (unsigned long long)g_ls_bad,
+         (unsigned long long)g_ls_missed);
 }

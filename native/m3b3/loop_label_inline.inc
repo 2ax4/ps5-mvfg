@@ -630,6 +630,39 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
 static uint64_t g_pace_prev = 0; /* tsc() of the block's previous flip; 0 = none yet (the present thread's) */
 static uint64_t g_pace_waits = 0, g_pace_wait_ns = 0;
 
+/* DISP, to the screen (the stats overlay, ps5-lsfg-run.txt): the real flips waiting to be shown - VideoOut's flip
+ * count each becomes and its frame done - oldest first. VideoOut's flip status gives the time of the LAST flip shown
+ * only, so a real flip is timed by a look while it is the last one: until the next flip (one vblank). With one
+ * waiting flip, looked at only before the next job's flips, that window was almost never seen at 40 -> 120 (the real
+ * flip shows during the next job's flips: 2 readings in 2000 frames, the overlay's DISP stayed "--"). Now they queue,
+ * and the present thread also looks while it holds a flip (pace_nap) and while it waits for a frame (lat_wait_label).
+ * The present thread's only (present_now, the holds, lat_wait_label) - no lock (V0.10 TEST 3b) */
+struct ls_wait
+{
+    uint64_t count, ready;
+    bool early;
+};
+#define LS_QUEUE 8u
+static ls_wait g_ls_q[LS_QUEUE];
+static uint32_t g_ls_head = 0, g_ls_tail = 0; /* the oldest, the next free; equal: none waiting */
+static uint64_t g_ls_ns[2] = {}, g_ls_max[2] = {}, g_ls_n[2] = {}, g_ls_bad = 0, g_ls_missed = 0;
+static uint32_t g_ls_logged = 0;
+static int32_t g_lat_handle = -1; /* the display handle (present_frame_job), for lat_screen_poll while waiting */
+static void lat_screen_poll(int32_t handle);
+/* a hold's sleep (left_ns over 1.5 ms): while a real flip waits to be shown, in naps of at most 1 ms with a look at
+ * VideoOut after each */
+static void pace_nap(uint64_t left_ns)
+{
+    uint64_t us = (left_ns - 1000000ull) / 1000ull;
+    if (g_ls_head != g_ls_tail && g_lat_handle >= 0)
+    {
+        usleep((unsigned)(us > 1000ull ? 1000ull : us));
+        lat_screen_poll(g_lat_handle);
+    }
+    else
+        usleep((unsigned)us);
+}
+
 /* ---- even pacing (2026-12-04), automatic ----
  * A block's frames must be shown evenly over the real-frame interval, or the picture stutters. On a variable-refresh
  * output a flip is shown when it is submitted, so the flip spacing IS the picture: with the fixed-refresh spacing
@@ -782,7 +815,7 @@ static void vrr_block_start(void)
                 break;
             const uint64_t left_ns = TSC_NS(t, due);
             if (left_ns > 1500000ull)
-                usleep((unsigned)((left_ns - 1000000ull) / 1000ull));
+                pace_nap(left_ns);
             else
                 __asm__ volatile("pause");
         }
@@ -822,7 +855,7 @@ static void pace_before_flip(void)
             break;
         const uint64_t left_ns = TSC_NS(t, due);
         if (left_ns > 1500000ull)
-            usleep((unsigned)((left_ns - 1000000ull) / 1000ull));
+            pace_nap(left_ns);
         else
             __asm__ volatile("pause");
     }
@@ -1717,45 +1750,61 @@ static inline bool late_hook_drains(void)
     return false;
 #endif
 }
-/* to the screen: the last real flip waiting to be shown (VideoOut's flip count it becomes, its frame done), and the sums */
-static uint64_t g_ls_target = 0, g_ls_ready = 0;
-static bool g_ls_early = false;
-static uint64_t g_ls_ns[2] = {}, g_ls_max[2] = {}, g_ls_n[2] = {}, g_ls_bad = 0;
-static uint32_t g_ls_logged = 0;
-/* VideoOut has shown the real flip noted in g_ls_target: when (its flip status: [0] flips shown, [2] the last one's
- * time on the TSC, [6] >> 32 flips pending - as vo_pending reads it); a reading that is not 0..300 ms after the frame
- * was done is not counted (the first few are logged) */
+/* a real flip VideoOut took: shown once its count reaches today's plus the flips pending (this one included) */
+static void lat_screen_push(int32_t handle, uint64_t ready, bool early)
+{
+    uint64_t st[16] = {0};
+    if (sceVideoOutGetFlipStatus(handle, st) != 0)
+        return;
+    if (g_ls_tail - g_ls_head >= LS_QUEUE) /* full (no look for a while): the oldest goes */
+    {
+        g_ls_head++;
+        g_ls_missed++;
+    }
+    g_ls_q[g_ls_tail % LS_QUEUE] = ls_wait{st[0] + (uint64_t)(int64_t)(int32_t)(st[6] >> 32), ready, early};
+    g_ls_tail++;
+}
+/* a look at VideoOut (its flip status: [0] flips shown, [2] the last one's time on the TSC, [6] >> 32 flips pending -
+ * as vo_pending reads it): waiting flips already passed are missed; the oldest one shown last right now is timed. A
+ * reading that is not 0..300 ms after the frame was done is not counted (the first few are logged) */
 static void lat_screen_poll(int32_t handle)
 {
     if (!g_lat_disp_on)
     {
-        g_ls_target = 0;
+        g_ls_head = g_ls_tail;
         return;
     }
-    if (!g_ls_target)
+    if (g_ls_head == g_ls_tail)
         return;
     uint64_t st[16] = {0};
-    if (sceVideoOutGetFlipStatus(handle, st) != 0 || st[0] < g_ls_target)
+    if (sceVideoOutGetFlipStatus(handle, st) != 0)
         return;
-    const uint64_t target = g_ls_target;
-    g_ls_target = 0;
-    const int64_t d = (int64_t)(st[2] - g_ls_ready);
-    const bool ok = st[0] == target && d > 0 && (uint64_t)d < g_tsc_hz * 3u / 10u;
+    while (g_ls_head != g_ls_tail && g_ls_q[g_ls_head % LS_QUEUE].count < st[0])
+    {
+        g_ls_head++;
+        g_ls_missed++;
+    }
+    if (g_ls_head == g_ls_tail || g_ls_q[g_ls_head % LS_QUEUE].count != st[0])
+        return;
+    const ls_wait w = g_ls_q[g_ls_head % LS_QUEUE];
+    g_ls_head++;
+    const int64_t d = (int64_t)(st[2] - w.ready);
+    const bool ok = d > 0 && (uint64_t)d < g_tsc_hz * 3u / 10u;
     if (g_ls_logged < 4 || (!ok && g_ls_logged < 8))
     {
         g_ls_logged++;
         flog("/data/ps5-framegen-logs/ps5-worker.txt",
              "latency: flip status shown %llu (waited for %llu) [1] %llu [2] %llu | frame done at %llu, now %llu -> %s\n",
-             (unsigned long long)st[0], (unsigned long long)target, (unsigned long long)st[1], (unsigned long long)st[2],
-             (unsigned long long)g_ls_ready, (unsigned long long)tsc(), ok ? "counted" : "not counted");
+             (unsigned long long)st[0], (unsigned long long)w.count, (unsigned long long)st[1], (unsigned long long)st[2],
+             (unsigned long long)w.ready, (unsigned long long)tsc(), ok ? "counted" : "not counted");
     }
     if (!ok)
     {
         g_ls_bad++;
         return;
     }
-    const int e = g_ls_early ? 1 : 0;
-    const uint64_t ns = TSC_NS(g_ls_ready, st[2]);
+    const int e = w.early ? 1 : 0;
+    const uint64_t ns = TSC_NS(w.ready, st[2]);
     g_ls_ns[e] += ns;
     g_ls_n[e]++;
     if (ns > g_ls_max[e])
@@ -1813,7 +1862,7 @@ static void present_now(const present_job &j)
     const uint64_t t0 = tsc();
     g_pace_prev = 0; /* the first flip of a block is not held */
     const int32_t h = (int32_t)j.f.handle;
-    lat_screen_poll(h); /* the last real flip: shown by now (nothing of ours flipped since) */
+    lat_screen_poll(h); /* a real flip waiting to be shown: perhaps the last one shown now */
     uint32_t shown = 0;
     const bool capture = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
     /* the early timing: a job arrives as its frame is done, so VideoOut should be about through the last one's flips.
@@ -1882,17 +1931,7 @@ static void present_now(const present_job &j)
         if (rc == 0 && j.t_ready)
         {
             if (g_lat_disp_on)
-            {
-                /* to the screen: it is shown once VideoOut's count reaches today's plus the flips pending (this one
-                 * included) */
-                uint64_t st[16] = {0};
-                if (sceVideoOutGetFlipStatus(h, st) == 0)
-                {
-                    g_ls_target = st[0] + (uint64_t)(int64_t)(int32_t)(st[6] >> 32);
-                    g_ls_ready = j.t_ready;
-                    g_ls_early = g_early;
-                }
-            }
+                lat_screen_push(h, j.t_ready, g_early); /* to the screen: timed when it is shown (lat_screen_poll) */
             const int e = g_early ? 1 : 0;
             const uint64_t ns = TSC_NS(j.t_ready, tsc());
             g_lat_ns[e] += ns;
@@ -2020,7 +2059,6 @@ static volatile uint64_t g_fjobs_pushed = 0, g_fjobs_taken = 0;
  * due (the last label plus the frames' interval), then spinning, so the frame is taken the moment it lands. Returns
  * when it was seen. */
 static uint64_t g_lat_label_t = 0, g_lat_label_dt = 0, g_lat_nap_ns = 0, g_lat_naps = 0;
-static int32_t g_lat_handle = -1; /* the display handle (present_frame_job), for lat_screen_poll while waiting */
 static uint64_t lat_wait_label(uint32_t seq)
 {
     const uint64_t t0 = tsc(), lead = g_tsc_hz / 500u; /* 2 ms */
@@ -2037,7 +2075,7 @@ static uint64_t lat_wait_label(uint32_t seq)
         }
         if (TSC_NS(t0, now) > 500000000ull)
             return now;
-        if (g_ls_target && g_lat_handle >= 0)
+        if (g_ls_head != g_ls_tail && g_lat_handle >= 0)
             lat_screen_poll(g_lat_handle);
         if (!g_lat_spin_on || (g_lat_label_t && g_lat_label_dt && now + lead < g_lat_label_t + g_lat_label_dt))
         {

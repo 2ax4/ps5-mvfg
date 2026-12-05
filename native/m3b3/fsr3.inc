@@ -979,9 +979,13 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
          * game's own stream before PSSR (mvfg.inc es_record), the same copy MOTION reads - at the size kept with it.
          * The Pro's TAA mode has an early snapshot too (es_fallback_insert, after the upscaler's apply), so FSR3 reads it
          * there as well. Without one for that frame (base PS5, a Pro with PSSR off and no TAA mode, /data/ps5-fg-
-         * noearlysnap) pass 11 reads the live images as before. */
+         * noearlysnap) pass 11 reads the live images as before.
+         * The early timing (#181): the block's motion is frame seq's own, and its snapshot is in slot seq - it asked for
+         * seq + 1 there too, so FSR3 never read the snapshot and took the live vectors PSSR had reused (Pro, V0.10 TEST 3:
+         * snapshot 0 of 2838 blocks, 33 % of the vectors too long; late timing: the snapshot again) */
+        const uint64_t snap_frame = g_gen_early ? seq : seq + 1ull;
         const bool from_snap = g_fsr3_snap_ok && g_fsr3_set_mv_prep_snap[next_slot] != VK_NULL_HANDLE && es_early(seq) &&
-                               g_fg_slot_seq[next_slot] == seq + 1ull && g_fg_slot_w[next_slot] != 0u &&
+                               g_fg_slot_seq[next_slot] == snap_frame && g_fg_slot_w[next_slot] != 0u &&
                                g_fg_slot_h[next_slot] != 0u;
         const int mv_pass = from_snap ? FSR3_P_MV_PREP_SNAP : FSR3_P_MV_PREP;
         const VkDescriptorSet mv_set = from_snap ? g_fsr3_set_mv_prep_snap[next_slot] : g_fsr3_set_mv_prep[next_slot];
