@@ -697,7 +697,9 @@ static void *ft_thread(void *)
     uint64_t last_count = 0, last_tsc = 0;
     for (;;)
     {
-        if (!g_ft_on || g_handle < 0 || g_tsc_hz == 0)
+        /* also while the frame time graph shows (menu.inc menu_graph_on): each interval into its ring (mg_push) */
+        const bool hist = g_ft_on, graph = menu_graph_on();
+        if ((!hist && !graph) || g_handle < 0 || g_tsc_hz == 0)
         {
             last_count = 0;
             usleep(100000);
@@ -711,16 +713,33 @@ static void *ft_thread(void *)
             if (last_count != 0 && c == last_count + 1 && t > last_tsc)
             {
                 const uint64_t us = (t - last_tsc) * 1000000ull / g_tsc_hz;
-                uint64_t b = us / 500u;
-                if (b >= FT_BINS)
-                    b = FT_BINS - 1;
-                g_ft_hist[b]++;
-                g_ft_n++;
-                g_ft_sum_us += us;
-                g_ft_sumsq_us += us * us;
+                if (graph)
+                    mg_push(us);
+                if (hist)
+                {
+                    uint64_t b = us / 500u;
+                    if (b >= FT_BINS)
+                        b = FT_BINS - 1;
+                    g_ft_hist[b]++;
+                    g_ft_n++;
+                    g_ft_sum_us += us;
+                    g_ft_sumsq_us += us * us;
+                }
             }
             else if (last_count != 0 && c > last_count + 1)
-                g_ft_skipped += c - last_count - 1;
+            {
+                if (hist)
+                    g_ft_skipped += c - last_count - 1;
+                /* flips shown between two looks (the sampler was held up): their average, one bar each, so the graph
+                 * keeps its time */
+                const uint64_t k = c - last_count;
+                if (graph && t > last_tsc && k <= 64u)
+                {
+                    const uint64_t us = (t - last_tsc) * 1000000ull / g_tsc_hz / k;
+                    for (uint64_t i = 0; i < k; i++)
+                        mg_push(us);
+                }
+            }
             if (c != last_count)
             {
                 last_count = c;
@@ -1214,6 +1233,15 @@ static void poll_live_switches(void)
                 ft_start();
             g_ft_on = on;
             flog("/data/ps5-fg/logs/ps5-worker.txt", "live: flip times %s\n", on ? "on (sampler, run file line \"flip times\")" : "off");
+        }
+        static int graph_was = -1; /* the frame time graph (menu.inc) reads the same sampler */
+        const bool graph = menu_graph_on();
+        if ((int)graph != graph_was)
+        {
+            if (graph)
+                ft_start();
+            graph_was = graph;
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "live: frame time graph %s\n", graph ? "on (the flip-time sampler feeds it)" : "off");
         }
     }
     /* Mode 30 -> 60 on a 120 Hz output, live (g_hold2) */
@@ -2672,7 +2700,7 @@ static bool off_direct_ok(void)
 {
     /* the status banner (menu.inc menu_note) is drawn only into our copied frames, and "FRAME GEN ON" waits for the
      * frame rates the present thread measures: copies while it shows */
-    return g_off_direct && g_gens == 0 && !g_hold2 && !g_menu_open && !menu_stats_on() && !menu_note_on() &&
+    return g_off_direct && g_gens == 0 && !g_hold2 && !g_menu_open && !menu_ovl_on() && !menu_note_on() &&
            __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) <= 0 && __atomic_load_n(&g_ui_real_left, __ATOMIC_ACQUIRE) <= 0;
 }
 

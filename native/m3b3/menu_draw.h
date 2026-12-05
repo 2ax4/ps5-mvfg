@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.10 TEST 4"
+#define MD_VERSION "V0.10 TEST 5"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -80,6 +80,9 @@ enum
                   * chapter; /data/ps5-fg/switches/patch-weather-story, next launch; one weather patch at a time with
                   * IT_WEATHER) */
     IT_TIMING,   /* tuning: each block right after its own frame, or a frame later (early.inc, /data/ps5-fg/switches/late) */
+    IT_GRAPH,    /* tuning: the live frame time graph in the stats overlay's place (/data/ps5-fg/switches/graph, at once) */
+    IT_PROGFX,   /* upscaling, a Pro with PSSR: the base PS5's graphics preset (the default) or the Pro's own
+                  * (/data/ps5-fg/switches/patch-ps5-preset-off: native/one/patches.inc leaves "ps5-preset" out; next launch) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -241,7 +244,17 @@ static const md_item MD_IT[IT_COUNT] = {
      "The season follows the story chapter, not winter all\ngame (VI-Patch’s fix). Next launch; Dynamic weather off."},
     {"◷", "Frame timing", 2, {"EARLY", "LATE"},
      "EARLY: one frame less lag. LATE: a frame of buffer that\nsmooths dips. MOTION and FSR3. Applies at once."},
+    {"▤", "Frame time graph", 2, {"OFF", "ON"},
+     "The time between frames on screen, live, in the stats\noverlay’s place. A spike is a stutter. Applies at once."},
+    {"◈", "Graphics", 2, {"PS5", "PS5 PRO"}, ""}, /* help: MD_PROGFX_HELP (md_page_set) */
 };
+/* the Graphics row (a Pro with PSSR): [the value]; greyed while GAME TAA is picked (the Pro's TAA mode is the base
+ * PS5's preset with TAA: native/one/game_patches.h "ps5-preset-taa") */
+static const char *const MD_PROGFX_HELP[2] = {
+    "The base PS5’s graphics settings with PSSR: the GPU\ntime frame generation needs at 40. Next launch.",
+    "The Pro’s own graphics settings (ray-traced shadows)\nwith PSSR: heavier, may dip below 40. Next launch."};
+static const char *const MD_PROGFX_TAA_HELP =
+    "GAME TAA runs the base PS5’s graphics settings.\nPick PSSR 35% or 50% above for the Pro’s own.";
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
 /* the help of the rows whose values differ most: one a value */
@@ -369,6 +382,12 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             else if (pick == 2 && s.ups_help)
                 it.help = s.ups_help; /* GAME TAA: the sizes it runs at now */
         }
+        else if (id == IT_PROGFX) /* a Pro's Graphics row: with PSSR picked (35 % / 50 %) */
+        {
+            it.help = MD_PROGFX_HELP[v == 1 ? 1 : 0];
+            if (s.v[IT_TAAMODE] == 2)
+                it.greyed = true, it.help = MD_PROGFX_TAA_HELP;
+        }
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
     }
@@ -400,6 +419,10 @@ static void md_build_pages(const md_state &s)
     if (gen != GEN_LSFG) /* LSFG always runs a frame later */
         tuning[n++] = IT_TIMING;
     tuning[n++] = IT_ANTILAG;
+    /* the frame time graph: on every page but LSFG in HDR (experimental), whose eight rows fill it - the switch still
+     * works there (/data/ps5-fg/switches/graph) */
+    if (n < MD_MAX_ITEMS - 1)
+        tuning[n++] = IT_GRAPH;
     tuning[n++] = IT_SAVE;
     md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
     md_page_set(1, tuning, n, s);
@@ -410,7 +433,10 @@ static void md_build_pages(const md_state &s)
      * (IT_TAAMODE); otherwise the main's OFF / GAME TAA, live. Every row is shown; one that cannot change now is
      * greyed with the reason (md_page_set) */
     int up[6], m = 0;
-    up[m++] = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR) ? IT_TAAMODE : IT_UPSCALER;
+    const bool pro_row = s.pro && (s.pro_taa || s.v[IT_UPSCALER] == UPS_PSSR);
+    up[m++] = pro_row ? IT_TAAMODE : IT_UPSCALER;
+    if (pro_row) /* the Pro's graphics preset: PS5 (the default) or PS5 PRO, next launch */
+        up[m++] = IT_PROGFX;
     up[m++] = IT_OUTPUT;
     if (s.render_top >= 0)
         up[m++] = IT_RENDER, up[m++] = IT_LODBIAS; /* #195: texture detail, with the live render only */
@@ -930,6 +956,12 @@ struct md_stats_view
     const char *note1 = nullptr, *note2 = nullptr;
     bool rows = true;
     bool right = false; /* the banner's lines against the picture's right edge (the banner alone, top right) */
+    /* the frame time graph (2026-12-05, Tuning > Frame time graph): when set, the fps row, then the graph and its
+     * MAX / SPIKES row in place of the readings. ft: the time between two frames on screen (VideoOut's flip status),
+     * in 10 us units, oldest first; slot_ms: the output's refresh interval (the grid lines) */
+    const uint16_t *ft = nullptr;
+    int ft_n = 0;
+    float slot_ms = 1000.f / 120.f;
 };
 /* white, amber when warm, red when hot */
 static md_rgb md_level_col(int v, int warn, int hot)
@@ -950,6 +982,77 @@ static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k)
     md_text(cv, MF_STAT, x + 2.f, y + 2.f, s, md_rgb{0, 0, 0}, 1.f);
     g_md_text_a = 1.f;
     return md_text(cv, MF_STAT, x, y, s, k, 1.f);
+}
+/* the frame time graph: a bar a frame on screen, newest on the right, 4 refresh slots tall (33 ms at 120 Hz; longer
+ * ones reach the top), grid lines a slot apart. A bar's colour against the window's usual interval (its most common
+ * 0.5 ms bin): cyan up to 1.25x, amber up to 1.75x, red over (a frame held a vblank more at 120 Hz: 16.7 vs 8.3 ms).
+ * Below it the window's longest interval and its SPIKES: intervals over 1.5x the usual one. */
+#define MS_GRAPH_MAX 336 /* bars: the picture's width less its margins (2.8 s at 120 Hz) */
+static void md_ft_graph(uint16_t *cv, const md_stats_view &v, float x0, float y, float line)
+{
+    const md_rgb LABEL = {176, 182, 204}, VAL = {242, 244, 250}, CYAN = {110, 220, 255}, AMBER = {255, 196, 96},
+                 RED = {255, 92, 110};
+    const int gx0 = (int)x0, gx1 = gx0 + MS_GRAPH_MAX, gy0 = (int)y, gy1 = MS_H - (int)line - 6;
+    const float slot = v.slot_ms > 2.f && v.slot_ms < 50.f ? v.slot_ms : 1000.f / 120.f;
+    const float px_ms = (float)(gy1 - gy0) / (4.f * slot);
+    for (int yy = gy0; yy < gy1; yy++) /* a dark backing: readable over bright scenes */
+        for (int xx = gx0; xx < gx1; xx++)
+            md_over(md_px(cv, xx, yy), md_rgb{0, 0, 0}, 0.5f);
+    for (int k = 1; k < 4; k++) /* a line a refresh slot: 8.3 / 16.7 / 25 ms at 120 Hz */
+    {
+        const int gy = gy1 - (int)((float)k * slot * px_ms + 0.5f);
+        for (int xx = gx0; xx < gx1; xx++)
+            md_over(md_px(cv, xx, gy), md_rgb{255, 255, 255}, k == 1 ? 0.30f : 0.16f);
+    }
+    const int n = v.ft && v.ft_n > 0 ? (v.ft_n < MS_GRAPH_MAX ? v.ft_n : MS_GRAPH_MAX) : 0;
+    const uint16_t *ft = n ? v.ft + (v.ft_n - n) : nullptr;
+    uint16_t hist[81] = {};
+    int maxv = 0;
+    for (int i = 0; i < n; i++)
+    {
+        const int b = ft[i] / 50; /* 0.5 ms bins (10 us units) */
+        hist[b < 80 ? b : 80]++;
+        maxv = ft[i] > maxv ? ft[i] : maxv;
+    }
+    int mode = 0;
+    for (int b = 1; b < 80; b++)
+        mode = hist[b] > hist[mode] ? b : mode;
+    const float usual = n ? ((float)mode + 0.5f) * 0.5f : slot;
+    /* two passes: the usual bars (a faint fill under a bright 2 px top - the line to follow), then the slow ones over
+     * them, solid and 3 px wide (a 1 px bar is a hair on a 4K screen) */
+    int spikes = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++)
+        {
+            const float ms = (float)ft[i] / 100.f;
+            const bool slow = ms > usual * 1.25f;
+            if (slow != (pass == 1))
+                continue;
+            const md_rgb k = !slow ? CYAN : ms <= usual * 1.75f ? AMBER : RED;
+            spikes += pass == 1 && ms > usual * 1.5f;
+            int h = (int)(ms * px_ms + 0.5f);
+            h = h < 2 ? 2 : h > gy1 - gy0 ? gy1 - gy0 : h;
+            const int xc = gx1 - n + i;
+            for (int xx = slow ? xc - 1 : xc; xx <= (slow ? xc + 1 : xc); xx++)
+            {
+                if (xx < gx0 || xx >= gx1)
+                    continue;
+                for (int yy = gy1 - h; yy < gy1; yy++)
+                    md_over(md_px(cv, xx, yy), k, slow ? 0.95f : yy < gy1 - h + 2 ? 1.f : 0.22f);
+            }
+        }
+    /* MAX 17 MS   SPIKES 3 (whole ms: 8 / 17 / 25 / 33 at 120 Hz) */
+    char s[32];
+    const float ty = (float)MS_H - line;
+    float x = md_stext(cv, x0, ty, "MAX", LABEL) + 9.f;
+    if (n)
+        snprintf(s, sizeof(s), "%d MS", (maxv + 50) / 100);
+    else
+        snprintf(s, sizeof(s), "--");
+    x = md_stext(cv, x, ty, s, n && (float)maxv / 100.f > usual * 1.5f ? RED : n ? VAL : LABEL) + 24.f;
+    x = md_stext(cv, x, ty, "SPIKES", LABEL) + 9.f;
+    md_num(s, sizeof(s), n ? spikes : -1, "");
+    md_stext(cv, x, ty, s, spikes ? RED : n ? VAL : LABEL);
 }
 static void md_render_stats(uint16_t *cv, const md_stats_view &v)
 {
@@ -981,6 +1084,11 @@ static void md_render_stats(uint16_t *cv, const md_stats_view &v)
     md_num(s, sizeof(s), v.total_fps, "");
     x = md_stext(cv, x, y, s, VAL) + gap;
     md_stext(cv, x, y, "TOTAL", LABEL);
+    if (v.ft) /* the frame time graph in place of the readings */
+    {
+        md_ft_graph(cv, v, x0, y + line + 4.f, line);
+        return;
+    }
     /* the rows in three columns: label, temperature / duty, use / clock */
     const float c1 = x0 + 80.f, c2 = c1 + 96.f;
     /* CPU 63°C 47% */

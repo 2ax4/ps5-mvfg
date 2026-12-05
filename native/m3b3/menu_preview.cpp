@@ -166,6 +166,8 @@ int main(int argc, char **argv)
     check("upscaler stuck", 0, MD_UPS_STUCK_HELP);
     check("render off", 0, MD_RENDER_OFF_HELP);
     check("output off", 0, MD_OUT_OFF_HELP);
+    check("pro graphics", 0, MD_PROGFX_HELP[0]), check("pro graphics", 1, MD_PROGFX_HELP[1]);
+    check("pro graphics taa", 0, MD_PROGFX_TAA_HELP);
     for (int page = 0; page < MD_PAGES; page++)
     {
         int n = 0;
@@ -204,6 +206,17 @@ int main(int argc, char **argv)
     md_stats_view sv = {40, 120, 63, 71, 47, 2230, 38, 186};
     sv.lag_ms = getenv("MD_NO_LAG") ? -1 : 21; /* MD_NO_LAG=1: the LAG / DISP rows as "--" */
     sv.shown_ms = getenv("MD_NO_LAG") ? -1 : 35;
+    /* MD_GRAPH=1: the frame time graph in its place - 40 -> 120 at 120 Hz (8.33 ms) with a held frame now and then
+     * (16.67 ms), a dip (25 / 33 ms) and one long one (50 ms, clipped at the top) */
+    static uint16_t ft[MS_GRAPH_MAX];
+    if (getenv("MD_GRAPH"))
+    {
+        for (int i = 0; i < MS_GRAPH_MAX; i++)
+            ft[i] = (uint16_t)(i % 97 == 40 || i % 131 == 7 ? 1667 : 833 + (i * 37 % 9) - 4);
+        ft[200] = 2500, ft[201] = 3333, ft[202] = 1667, ft[290] = 5000;
+        sv.ft = ft, sv.ft_n = getenv("MD_GRAPH_N") ? atoi(getenv("MD_GRAPH_N")) : MS_GRAPH_MAX;
+        sv.slot_ms = 1000.f / 119.88f;
+    }
     t0 = std::chrono::steady_clock::now();
     md_render_stats(scv, sv);
     md_convert(scv, scol, salpha, v.hdr, MS_W, MS_H);

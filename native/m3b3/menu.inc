@@ -101,6 +101,29 @@ static bool menu_stats_on(void)
 {
     return (g_ival[IT_OVERLAY] & OVL_STATS) != 0;
 }
+/* the frame time graph (Tuning, 2026-12-05): drawn in the stats overlay's picture, in place of its readings */
+static bool menu_graph_on(void)
+{
+    return g_ival[IT_GRAPH] == 1;
+}
+/* the stats overlay's picture shows: the readings, the graph, or both switched on (the graph then) */
+static bool menu_ovl_on(void)
+{
+    return menu_stats_on() || menu_graph_on();
+}
+/* the graph's data: the time between two frames on screen, in 10 us units - written by the flip-time sampler
+ * (loop_label_inline.inc ft_thread, which runs while the graph or /data/ps5-fg/switches/fliptimes is on), read by the menu
+ * thread. One writer, one reader: the reader copies the newest entries after reading the count. */
+#define MG_RING 512u
+static volatile uint16_t g_mg_ring[MG_RING];
+static volatile uint32_t g_mg_n = 0;
+static void mg_push(uint64_t us)
+{
+    const uint64_t v = us / 10u;
+    const uint32_t n = __atomic_load_n(&g_mg_n, __ATOMIC_RELAXED);
+    g_mg_ring[n % MG_RING] = (uint16_t)(v > 65535u ? 65535u : v);
+    __atomic_store_n(&g_mg_n, n + 1u, __ATOMIC_RELEASE);
+}
 /* THE STATUS BANNER (2026-12-03): one or two short lines in the top-right corner (top left until 2026-12-04), in a picture the stats overlay's size,
  * shown whether the overlay is on or not. It says what frame generation is doing when the player has to wait:
  * starting (it takes a while after the game's world is reached), on, and a render / output change that waits for
@@ -972,6 +995,7 @@ static void menu_read_switches(void)
     g_ival[IT_ANTILAG] = flag_on("antilag") ? 1 : 0;
     g_ival[IT_ULKEEP] = flag_on("upscale-keep") ? 1 : 0;
     g_ival[IT_TIMING] = flag_on("late") ? 1 : 0;
+    g_ival[IT_GRAPH] = flag_on("graph") ? 1 : 0;
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
@@ -983,6 +1007,7 @@ static void menu_read_switches(void)
                      : flag_on("patch-fov-110") ? 1
                                                 : 0;
     g_ival[IT_TAAMODE] = flag_on("patch-ps5-preset-taa") ? 2 : flag_on("patch-pssr-50") ? 1 : 0; /* 35 / 50 / TAA */
+    g_ival[IT_PROGFX] = flag_on("patch-ps5-preset-off") ? 1 : 0; /* a Pro with PSSR: PS5 (default) / PS5 PRO graphics */
     g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
     g_ival[IT_AUTO] = flag_on("noauto") ? 1 : 0; /* ON unless /data/ps5-fg/switches/noauto (native/auto) */
     /* the output: 4K only with GAME TAA and /data/ps5-fg/switches/output-4k (upscale_live.inc switches it through the game's
@@ -1045,6 +1070,7 @@ static void menu_write_switches(void)
     flag_set("upscale-keep", g_ival[IT_ULKEEP] == 1); /* read at the next launch (ul_start_native) */
     flag_set("late", g_ival[IT_TIMING] == 1);     /* live: early_poll reads /data/ps5-fg/switches/late */
     flag_set("stats", (g_ival[IT_OVERLAY] & OVL_STATS) != 0); /* at once (the menu thread follows the value) */
+    flag_set("graph", g_ival[IT_GRAPH] == 1); /* at once, as stats (the flip-time sampler starts with it) */
     /* the game patches: the one payload applies them at the next launch (native/one/patches.inc). GPU memory and the
      * close game fix are no menu rows any more: GPU memory goes on by itself where it is needed, the close fix is on
      * unless /data/ps5-fg/switches/patch-closefix-off - the menu leaves both switches alone, and PSSR's */
@@ -1059,6 +1085,9 @@ static void menu_write_switches(void)
     flag_set("patch-fov-140", g_ival[IT_FOV] == 4);
     flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 2); /* TAA mode on a Pro (native/one/patches.inc) */
     flag_set("patch-pssr-50", g_ival[IT_TAAMODE] == 1);        /* PSSR at 50 % on a Pro, in place of 35 % */
+    /* the Pro's own graphics settings with PSSR (2026-12-05, owner: "guys who want their ray trace shadows back"):
+     * native/one/patches.inc leaves the built-in "PS5 preset on PS5 Pro with PSSR" out. Next launch. */
+    flag_set("patch-ps5-preset-off", g_ival[IT_PROGFX] == 1);
     /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
     /* no Launch resolution row any more: the game launches at its own size, RENDER RESOLUTION picks the render live */
     g_ival[IT_RES] = 0;
@@ -1698,7 +1727,8 @@ static void *menu_thread(void *arg)
             ul_was = ul;
         }
         const bool note = menu_note_on();
-        const bool open = g_menu_open, stats = menu_stats_on();
+        const bool open = g_menu_open, stats = menu_ovl_on(), graph = menu_graph_on();
+        static int s_drawn_graph = -1;
         static uint32_t b_drawn_seq = 0;
         static int b_drawn_hdr = -1;
         if (!open)
@@ -1744,16 +1774,32 @@ static void *menu_thread(void *arg)
             pic_publish(g_bpic, back, hdr);
             b_drawn_seq = g_note_seq, b_drawn_hdr = hdr;
         }
+        /* the frame time graph: 10 times a second (its bars scroll), the sensors not read (it shows no readings) */
         if (stats && (__atomic_load_n(&g_spic.front, __ATOMIC_SEQ_CST) < 0 || st != s_drawn_stat ||
-                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 1000000000ull))
+                      (int)hdr != s_drawn_hdr || (int)graph != s_drawn_graph ||
+                      TSC_NS(s_drawn_t, now) >= (graph ? 100000000ull : 1000000000ull)))
         {
             md_stats_view sv = {};
-            stats_sample(sv);
+            static uint16_t ft[MS_GRAPH_MAX];
+            if (graph)
+            {
+                const uint32_t n = __atomic_load_n(&g_mg_n, __ATOMIC_ACQUIRE);
+                const uint32_t k = n < (uint32_t)MS_GRAPH_MAX ? n : (uint32_t)MS_GRAPH_MAX;
+                for (uint32_t i = 0; i < k; i++)
+                    ft[i] = g_mg_ring[(n - k + i) % MG_RING];
+                sv.real_fps = g_mstat_real;
+                sv.total_fps = g_mstat_real >= 0 && g_mstat_gen >= 0 ? g_mstat_real + g_mstat_gen : -1;
+                sv.ft = ft, sv.ft_n = (int)k;
+                sv.slot_ms = g_vblank_ticks && g_tsc_hz ? (float)((double)g_vblank_ticks * 1000.0 / (double)g_tsc_hz)
+                                                        : 1000.f / 120.f;
+            }
+            else
+                stats_sample(sv);
             md_render_stats(g_spic.cv, sv);
             const int back = pic_back(g_spic);
             md_convert(g_spic.cv, g_spic.col[back], g_spic.alpha[back], hdr, MS_W, MS_H);
             pic_publish(g_spic, back, hdr);
-            s_drawn_stat = st, s_drawn_hdr = hdr, s_drawn_t = now;
+            s_drawn_stat = st, s_drawn_hdr = hdr, s_drawn_t = now, s_drawn_graph = graph;
             g_srenders++;
         }
         /* the menu: when something on it changed */
@@ -1812,7 +1858,7 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         if (f >= 0 && g_mpic.hdr[f] == hdr)
             ly[n++] = md_layer{MD_TX0, MD_TY0, MD_TW, MD_TH, g_mpic.col[f], g_mpic.alpha[f], hdr};
     }
-    const bool stats_on = menu_stats_on();
+    const bool stats_on = menu_ovl_on();
     if (stats_on)
     {
         const int f = pic_claim(g_spic);
@@ -1866,7 +1912,7 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
  * banner shows them) */
 static void menu_status(uint64_t real_flips, uint64_t gen_shown)
 {
-    if (!g_menu_open && !menu_stats_on() && !menu_note_on()) /* the banner needs them too: "FRAME GEN ON" waits for them */
+    if (!g_menu_open && !menu_ovl_on() && !menu_note_on()) /* the banner needs them too: "FRAME GEN ON" waits for them */
     {
         g_mstat_t = 0;
         g_mstat_real = g_mstat_gen = -1;
@@ -2058,11 +2104,11 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-fg/logs/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
-         "guard %d flow %d lsfghdr %d antilag %d timing %s | overlay %d noblur %d skipintro %d weather %d wstory %d fov %d "
+         "guard %d flow %d lsfghdr %d antilag %d timing %s graph %d | pro graphics %d | overlay %d noblur %d skipintro %d weather %d wstory %d fov %d "
          "resolution %d | upscaler %d output %d render %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_UIMASK], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW],
-         g_ival[IT_LSFGHDR], g_ival[IT_ANTILAG], g_ival[IT_TIMING] ? "late" : "early", g_ival[IT_OVERLAY], g_ival[IT_BLUR],
+         g_ival[IT_LSFGHDR], g_ival[IT_ANTILAG], g_ival[IT_TIMING] ? "late" : "early", g_ival[IT_GRAPH], g_ival[IT_PROGFX], g_ival[IT_OVERLAY], g_ival[IT_BLUR],
          g_ival[IT_SKIPINTRO], g_ival[IT_WEATHER], g_ival[IT_WSTORY], g_ival[IT_FOV], g_ival[IT_RES], g_ival[IT_UPSCALER],
          g_out_pick, g_render_size, mx_count_on(), g_mx_n);
 }
