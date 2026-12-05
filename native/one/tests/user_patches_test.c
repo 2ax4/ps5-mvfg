@@ -136,7 +136,7 @@ static void test_repo_xml(const char *path) {
         }
         n++;
     }
-    CHECK(n == 21, "%d entries in the repo's XML (21 expected: with pssr-35, its jitter and texture bias, both ps5-presets, fx-lifetime, both weather patches and the four Field of view)", n);
+    CHECK(n == 22, "%d entries in the repo's XML (22 expected: with pssr-35, pssr-50, its jitter and texture bias, both ps5-presets, fx-lifetime, both weather patches and the four Field of view)", n);
     /* every built-in patch is one of the repo XML's entries, line for line (make_xml.py made both) */
     free(b);
     printf("repo XML: %d entries\n", n);
@@ -373,7 +373,7 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 21 + 14, "entries %d (21 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
+    CHECK(up_n == 22 + 14, "entries %d (22 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
     /* V0.10 TEST 2: the repo's own Story Mode Weather Fix entry hooks 0x0191bf25 too - on this page it points to the
      * built-in row like any XML Weather fix */
     CHECK(find("Story Mode Weather Fix") && find("Story Mode Weather Fix")->state == UP_NA &&
@@ -407,7 +407,7 @@ static void test_apply(const char *repo_xml) {
     /* V0.9 TEST 7: entries that set the frame rate, the output size or the render share are unavailable - the mod sets
      * these (the PS Patch System file here is the repo's XML: its frame-rate and PSSR scale entries are such entries) */
     static const char *const RES[] = {"60 FPS", "Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Locked 40 FPS (120 Hz)",
-                                      "PSSR scale 35 % (1344x756 at 4K)"};
+                                      "PSSR scale 35 % (1344x756 at 4K)", "PSSR scale 50 % (1920x1080 at 4K)"};
     for (size_t i = 0; i < sizeof(RES) / sizeof(RES[0]); i++) {
         const struct up_ent *r = find(RES[i]);
         CHECK(r && r->state == UP_NA && strcmp(r->why, UP_RES_WHY) == 0, "%s: unavailable (%d \"%s\")", RES[i],

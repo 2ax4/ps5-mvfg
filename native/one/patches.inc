@@ -3,7 +3,8 @@
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, weather | weather-story (one of
  *   the two: the story fix wins), gpumem (base PS5),
- *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view); closefix is on unless
+ *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view), pssr-50 (a Pro with PSSR: in
+ *   place of pssr-35, the menu's Upscaler row PSSR 50%); closefix is on unless
  *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
@@ -275,9 +276,9 @@ static void gp_apply_res_profile(pid_t pid, uintptr_t base, int prof, int keep_p
     int ok = 0;
     ok += gp_apply_res_site(pid, base, GP_TAA2U_RES_RVA, GP_TAA2U_ORIG, GP_TAA2U_TAIL, sizeof(GP_TAA2U_ORIG),
                             p->scale_bits, "TAA2U");
-    /* pssr-35 (bsk) is the same site: a Pro that keeps PSSR keeps its 35 % - a profile there would be slower */
+    /* pssr-35 (bsk) / pssr-50 are the same site: a Pro that keeps PSSR keeps its scale - a profile there would be slower */
     if (keep_pssr)
-        out("game patches: profile: PSSR's site left at pssr-35 (the profile sets the game's own upscaler)\n");
+        out("game patches: profile: PSSR's site left at its scale (the profile sets the game's own upscaler)\n");
     else
         ok += gp_apply_res_site(pid, base, GP_PSSR_RES_RVA, GP_PSSR_RES_ORIG, GP_PSSR_RES_TAIL, sizeof(GP_PSSR_RES_ORIG),
                                 p->scale_bits, "PSSR");
@@ -315,13 +316,18 @@ int one_patch_game(int pid) {
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
         if (!said)
-            out("PSSR: kept by default on a Pro (PSSR at 35 %%, frame generation at its 1344x756; /data/ps5-fg-nopssr "
-                "turns PSSR off)\n");
+            out("PSSR: kept by default on a Pro (PSSR at %s, frame generation at its %s; /data/ps5-fg-nopssr "
+                "turns PSSR off)\n", gp_on("pssr-50") ? "50 %" : "35 %", gp_on("pssr-50") ? "1920x1080" : "1344x756");
         pssr = gp_pssr_plan((pid_t)pid, base, !said);
         if (pssr == GP_PSSR_UNREADABLE)
             return 0; /* the game's code is not readable yet */
     }
     const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
+    /* PSSR at 50 % (owner, 2026-12-05; /data/ps5-fg-patch-pssr-50 = the menu's Upscaler row PSSR 50%): the same site as
+     * pssr-35, so in its place. With it the 128-phase jitter (8 x 2^2 = 32 would do at 2x; more phases cost nothing
+     * and the 35 % tests saw fewer flickering dots with more), and not the 35 % texture bias patch: at 50 % the game's
+     * own formula gives -2.0, nearer its own size's -1.58 than the patch's -1.0 */
+    const int p50 = pssr_live && model == GP_MODEL_PRO && gp_on("pssr-50");
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -354,10 +360,25 @@ int one_patch_game(int pid) {
         /* (2026-12-03: and the two that belong to PSSR at 35 % - its jitter length and its texture bias; they go with
          * pssr-35: with /data/ps5-fg-patch-pssr-35-off they stay off too, as the game's own size needs neither) */
         const int with35 = strcmp(id, "pssr-jitter") == 0 || strcmp(id, "pssr-lodbias") == 0;
+        if (strcmp(id, "pssr-50") == 0 && want[i] && !p50) {
+            if (!said)
+                out("game patches: \"%s\" is switched on, but PSSR is not live on this console / copy - not applied\n",
+                    GP_PATCHES[i].name);
+            want[i] = 0;
+        }
         if (strcmp(id, "pssr-35") == 0 || strcmp(id, "ps5-preset") == 0 || with35) {
-            const int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : strcmp(id, "ps5-preset") == 0 ? "ps5-preset-off" :
-                                  strcmp(id, "pssr-jitter") == 0 ? "pssr-jitter-off" : "pssr-lodbias-off") ||
-                            (with35 && gp_on("pssr-35-off"));
+            int off = gp_on(strcmp(id, "pssr-35") == 0 ? "pssr-35-off" : strcmp(id, "ps5-preset") == 0 ? "ps5-preset-off" :
+                            strcmp(id, "pssr-jitter") == 0 ? "pssr-jitter-off" : "pssr-lodbias-off") ||
+                      (with35 && gp_on("pssr-35-off"));
+            if (p50 && (strcmp(id, "pssr-35") == 0 || strcmp(id, "pssr-lodbias") == 0)) {
+                if (want[i] && !said) /* switched on by hand: the same site / not for 50 % */
+                    out("game patches: PSSR 50 %% chosen (/data/ps5-fg-patch-pssr-50): \"%s\" not applied\n",
+                        GP_PATCHES[i].name);
+                want[i] = 0;
+                continue;
+            }
+            if (p50 && strcmp(id, "pssr-jitter") == 0)
+                off = gp_on("pssr-jitter-off"); /* with 50 %, whatever pssr-35-off says */
             if (!pssr_live || model != GP_MODEL_PRO) {
                 if (want[i] && !said)
                     out("game patches: \"%s\" is switched on, but PSSR is not live on this console / copy - not applied\n",
@@ -523,7 +544,7 @@ int one_patch_game(int pid) {
     if (res_prof) {
         int keep_pssr = 0;
         for (int i = 0; i < GP_COUNT; i++)
-            if (want[i] && strcmp(GP_PATCHES[i].id, "pssr-35") == 0)
+            if (want[i] && (strcmp(GP_PATCHES[i].id, "pssr-35") == 0 || strcmp(GP_PATCHES[i].id, "pssr-50") == 0))
                 keep_pssr = 1;
         gp_apply_res_profile((pid_t)pid, base, res_prof, keep_pssr, &applied, done, sizeof(done));
     }

@@ -499,6 +499,8 @@ static int menu_render_launch_top(void);
 /* this launch runs the Pro's TAA mode (/data/ps5-fg-patch-ps5-preset-taa at the module's start: the payload switched
  * PSSR off and applied the preset). The row's own value is the choice for the NEXT launch and may differ. */
 static bool g_taa_launched = false;
+/* this launch runs PSSR at 50 % on a Pro (/data/ps5-fg-patch-pssr-50 at the module's start; V0.10 TEST 3) */
+static bool g_p50_launched = false;
 static int g_render_size = 0;       /* the Render resolution picked: MD_RENDER_VALS' index (0 1440P, 1 1080P, 2 720P) */
 static int g_render_top_shown = -1; /* the Render row's first value (MD_RENDER_VALS) when its row was last built */
 static int g_out_pick = OUT_1440;   /* the Output picked (OUT_1440 / OUT_4K) */
@@ -657,6 +659,7 @@ static void menu_refresh(void)
     s.render_off = !taa;
     s.pro = g_menu_model == 2;
     s.pro_taa = g_taa_launched;
+    s.pro_p50 = g_p50_launched;
     s.out_off = out_off;
     s.ups_stuck = menu_upscaler_stuck();
     s.ups_greyed = menu_upscaler_greyed();
@@ -979,7 +982,7 @@ static void menu_read_switches(void)
                      : flag_on("patch-fov-120") ? 2
                      : flag_on("patch-fov-110") ? 1
                                                 : 0;
-    g_ival[IT_TAAMODE] = flag_on("patch-ps5-preset-taa") ? 1 : 0;
+    g_ival[IT_TAAMODE] = flag_on("patch-ps5-preset-taa") ? 2 : flag_on("patch-pssr-50") ? 1 : 0; /* 35 / 50 / TAA */
     g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
     g_ival[IT_AUTO] = flag_on("noauto") ? 1 : 0; /* ON unless /data/ps5-fg-noauto (native/auto) */
     /* the output: 4K only with GAME TAA and /data/ps5-fg-output-4k (upscale_live.inc switches it through the game's
@@ -1054,7 +1057,8 @@ static void menu_write_switches(void)
     flag_set("patch-fov-120", g_ival[IT_FOV] == 2);
     flag_set("patch-fov-130", g_ival[IT_FOV] == 3);
     flag_set("patch-fov-140", g_ival[IT_FOV] == 4);
-    flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 1); /* TAA mode on a Pro (native/one/patches.inc) */
+    flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 2); /* TAA mode on a Pro (native/one/patches.inc) */
+    flag_set("patch-pssr-50", g_ival[IT_TAAMODE] == 1);        /* PSSR at 50 % on a Pro, in place of 35 % */
     /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
     /* no Launch resolution row any more: the game launches at its own size, RENDER RESOLUTION picks the render live */
     g_ival[IT_RES] = 0;
@@ -1478,7 +1482,9 @@ struct ms_proc_stats
 };
 static_assert(sizeof(ms_proc_stats) == 0x28, "sceKernelGetCpuUsage's entry is 0x28 bytes");
 #define MS_MAX_THREADS 3072
-static ms_proc_stats g_ms_threads[MS_MAX_THREADS];
+/* 120 KiB, allocated on the stats overlay's first CPU reading - not in the module's image, which must stay inside its
+ * 32 MiB region (V0.10 TEST 3: #181's helpers took it over) */
+static ms_proc_stats *g_ms_threads = nullptr;
 static uint32_t g_ms_idle_tid[8];
 static unsigned g_ms_idle_mask = 0;
 static double g_ms_prev_idle[8];
@@ -1488,6 +1494,13 @@ static uint64_t g_ms_samples = 0;
 
 static void stats_cpu_use(const alloc_shared *a, int32_t *rc_out, int32_t *n_out)
 {
+    if (!g_ms_threads)
+        g_ms_threads = (ms_proc_stats *)calloc(MS_MAX_THREADS, sizeof(ms_proc_stats));
+    if (!g_ms_threads)
+    {
+        *rc_out = -1, *n_out = 0;
+        return;
+    }
     int32_t n = MS_MAX_THREADS;
     const int32_t rc = ((int32_t(*)(ms_proc_stats *, int32_t *))a->fn_cpu_usage)(g_ms_threads, &n);
     *rc_out = rc, *n_out = n;
@@ -1896,6 +1909,7 @@ static void menu_install(void)
      * that size (about PSSR 35%'s cost; at the launch size it does not hold 40), and it took three steps on two pages.
      * One change from the launch size, which is the clean one. The Render resolution row changes it from there. */
     g_taa_launched = g_menu_model == 2 && flag_on("patch-ps5-preset-taa");
+    g_p50_launched = g_menu_model == 2 && !g_taa_launched && flag_on("patch-pssr-50");
 #if G6_MVVIEW
     if (g_taa_launched && sw_on(UL_FLAG_KEEP))
     {

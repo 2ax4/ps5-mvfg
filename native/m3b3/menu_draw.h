@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.10 TEST 2"
+#define MD_VERSION "V0.10 TEST 3"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -71,7 +71,8 @@ enum
     IT_UPSCALE, /* the main page: -> the upscaling page */
     IT_UPSCALER, /* upscaling: the upscaler the game uses (MD_UPS_*) */
     IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
-    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % or the game's TAA (/data/ps5-fg-patch-ps5-preset-taa, next launch) */
+    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % / 50 % or the game's TAA (0 / 1 / 2: /data/ps5-fg-patch-pssr-50,
+                  * /data/ps5-fg-patch-ps5-preset-taa; next launch) */
     IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg-upscale-keep, upscale_live.inc) */
     IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg-lodbias-auto) */
     IT_FOV,      /* game patches: Field of view (/data/ps5-fg-patch-fov-110 .. -140, next launch) */
@@ -155,13 +156,20 @@ static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEach launch starts here unless Keep after restart is ON.",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
-/* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
-static const char *const MD_UPS_PRO_NEXT_HELP[2] = {
-    "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
-    "GAME TAA at the next launch: restart the game to apply.\nPSSR 35% runs until then."};
-/* the Render resolution row while a Pro runs PSSR */
+/* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35%, PSSR 50% or GAME TAA, changed at the next launch;
+ * [picked][running now] */
+static const char *const MD_UPS_PRO_NEXT_HELP[3][3] = {
+    {nullptr, "PSSR 35% at the next launch: restart the game to apply.\nPSSR 50% runs until then.",
+     "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then."},
+    {"PSSR 50% at the next launch: restart the game to apply.\nPSSR 35% runs until then.", nullptr,
+     "PSSR 50% at the next launch: restart the game to apply.\nGAME TAA runs until then."},
+    {"GAME TAA at the next launch: restart the game to apply.\nPSSR 35% runs until then.",
+     "GAME TAA at the next launch: restart the game to apply.\nPSSR 50% runs until then.", nullptr}};
+/* the Render resolution row while a Pro runs PSSR (35 % / 50 %) */
 static const char *const MD_RENDER_PSSR_PRO_HELP =
     "PSSR 35% renders at its own 1344x756. Pick GAME TAA\nabove (next launch) to change the render resolution.";
+static const char *const MD_RENDER_PSSR50_PRO_HELP =
+    "PSSR 50% renders at its own 1920x1080. Pick GAME TAA\nabove (next launch) to change the render resolution.";
 /* OFF picked while a lower render runs and the game's reset did not take the launch render back */
 static const char *const MD_UPS_STUCK_HELP =
     "OFF at the next launch: the render could not go back\nwhile the game runs. Restart the game to apply.";
@@ -221,8 +229,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""}, /* values and help: MD_UPS_NAMES / MD_UPS_HELP (md_page_set) */
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
-    {"✦", "Upscaler", 2, {"PSSR 35%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
-     "PSSR 35%: sharpest; small dots can flicker on foliage\nagainst bright sky. GAME TAA: none, softer. Next launch."},
+    {"✦", "Upscaler", 3, {"PSSR 35%", "PSSR 50%", "GAME TAA"}, /* a Pro's Upscaler row (md_build_pages) */
+     "PSSR 35%: fastest. 50%: sharper, heavier (1080p in).\nGAME TAA: no foliage dots, softer. Next launch."},
     {"↻", "Keep after restart", 2, {"OFF", "ON"},
      "ON: these picks come back each launch (one short hitch\nonce loaded)."},
     {"◈", "Texture detail", 2, {"OFF", "AUTO"},
@@ -284,8 +292,9 @@ struct md_state
     bool out_off;    /* the Output row greyed: Upscaler OFF, or no live output */
     bool ups_stuck;  /* Upscaler OFF picked, but the hook stays in until the next launch (upscale_live.inc) */
     bool ups_greyed; /* the Upscaler row can change nothing (no live upscaler, or another launch render) */
-    bool pro;        /* a PS5 Pro: its Upscaler row is PSSR 35% / GAME TAA (next launch) while one of them runs */
+    bool pro;        /* a PS5 Pro: its Upscaler row is PSSR 35% / 50% / GAME TAA (next launch) while one of them runs */
     bool pro_taa;    /* this launch runs the Pro's TAA mode: live control of the game's TAA is on by itself */
+    bool pro_p50;    /* this launch runs PSSR at 50 % (/data/ps5-fg-patch-pssr-50 at the module's start) */
     /* when set (menu.inc, with what runs now): the Upscaler and Render rows' help, the greyed Output row's help */
     const char *ups_help = nullptr, *render_help = nullptr, *out_off_help = nullptr;
 };
@@ -334,7 +343,9 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             for (int j = 0; j < MD_MAX_VALS; j++)
                 it.vals[j] = j < it.nvals ? MD_RENDER_VALS[top + j] : nullptr;
             if (s.render_off)
-                it.greyed = true, it.help = s.pro && s.v[IT_UPSCALER] == UPS_PSSR ? MD_RENDER_PSSR_PRO_HELP : MD_RENDER_OFF_HELP;
+                it.greyed = true, it.help = s.pro && s.v[IT_UPSCALER] == UPS_PSSR
+                                                ? (s.pro_p50 ? MD_RENDER_PSSR50_PRO_HELP : MD_RENDER_PSSR_PRO_HELP)
+                                                : MD_RENDER_OFF_HELP;
             else if (s.render_help)
                 it.help = s.render_help;
         }
@@ -352,10 +363,10 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
         }
         else if (id == IT_TAAMODE) /* a Pro's Upscaler row: what runs now, or what the next launch runs */
         {
-            const int now = s.pro_taa ? 1 : 0, pick = v == 1 ? 1 : 0;
+            const int now = s.pro_taa ? 2 : s.pro_p50 ? 1 : 0, pick = v >= 0 && v <= 2 ? v : 0;
             if (pick != now)
-                it.help = MD_UPS_PRO_NEXT_HELP[pick];
-            else if (pick == 1 && s.ups_help)
+                it.help = MD_UPS_PRO_NEXT_HELP[pick][now];
+            else if (pick == 2 && s.ups_help)
                 it.help = s.ups_help; /* GAME TAA: the sizes it runs at now */
         }
         g_md_rows[page][i] = it;
