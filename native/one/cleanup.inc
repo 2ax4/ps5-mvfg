@@ -5,7 +5,7 @@
  * generation does or shows, and nothing in the menu says so: two testers with the same file saw different pictures.
  * Never touched: the player's own settings (what the in-game menu writes), the game patches (patch-*, closefix-off and
  * PSSR's included), their XML entries (xml-*), the launch resolution (profile-balanced / -fast / -perf), their presets,
- * nopssr / keep-pssr, fsr3-fillfix, the hdr / sdr overrides (README), testpad, and the files the launcher and the
+ * nopssr / keep-pssr, fsr3-fillfix / fsr3-nofillfix, the hdr / sdr overrides (README), testpad, and the files the launcher and the
  * payload keep there. prof-* is left alone too: a tester build (G6_PROF=0) does not read it.
  * Included by ps5fg.c in tester builds, after profiles.inc. FG_CLEANUP_ROOT exists for the host test
  * (native/one/tests/profiles_test.c). */

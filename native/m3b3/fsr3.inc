@@ -71,10 +71,12 @@ static volatile bool g_fsr3_dbg = false;         /* live diagnostic /data/ps5-fg
  * console's resolve (fi_resolve.comp FSR3_SHADOW_MOVE, #182 review): the switch changes nothing there; the PC replay
  * has it */
 static volatile bool g_fsr3_shmove = false;
-/* live A/B /data/ps5-fg-fsr3-fillfix (2026-12-03): fi_resolve bit 18 - (1) holes (content only frame A shows: off the
- * screen or hidden in B) warped by A's own vectors, solved for the A pixel that lands here, in place of the filled-in
- * vector (seams at the screen edges, objects doubled across them); (2) a sample whose own motion is not the motion used
- * is another object's - thrown out (a second exhaust, a sign pasted on the background beside it) */
+/* fi_resolve bit 18 (#182 fill_fix, 2026-12-03; ON by default since V0.10 TEST 3, owner 2026-12-05 - the car bumper
+ * fix, as in hadobedo's base-ps5-test31; live opt-out /data/ps5-fg-fsr3-nofillfix) - (1) holes (content only frame A
+ * shows: off the screen or hidden in B) warped by A's own vectors, solved for the A pixel that lands here, in place of
+ * the filled-in vector (seams at the screen edges, objects doubled across them); (2) a sample whose own motion is not
+ * the motion used is another object's - thrown out (a second exhaust, a sign pasted on the background beside it).
+ * Starts false so the first poll logs its state */
 static volatile bool g_fsr3_fillfix = false;
 static uint64_t g_fsr3_last_seq = ~0ull;
 static uint64_t g_fsr3_blocks = 0, g_fsr3_gen_blocks = 0, g_fsr3_switches = 0;
@@ -779,12 +781,13 @@ static void fsr3_poll(void)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 debug view %s (/data/ps5-fg-fsr3-dbg)\n",
                  dbg ? "ON (generated pixels tinted by resolve branch)" : "off");
         }
-        const bool fillfix = sw_on("/data/ps5-fg-fsr3-fillfix");
+        const bool fillfix = !sw_on("/data/ps5-fg-fsr3-nofillfix");
         if (fillfix != g_fsr3_fillfix)
         {
             g_fsr3_fillfix = fillfix;
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 hole fill + motion check %s (/data/ps5-fg-fsr3-fillfix)\n",
-                 fillfix ? "NEW (holes from A's own vectors, other objects' samples thrown out)" : "old");
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: FSR3 hole fill + motion check %s\n",
+                 fillfix ? "ON (holes from A's own vectors, other objects' samples thrown out; /data/ps5-fg-fsr3-nofillfix = off)"
+                         : "OFF: the old fill (/data/ps5-fg-fsr3-nofillfix)");
         }
         const bool shmove = sw_on("/data/ps5-fg-fsr3-shadowmove");
         if (shmove != g_fsr3_shmove)

@@ -157,7 +157,7 @@ static const struct {
     {ST_G_DIAG, "fsr3-allbarriers", "FSR3: a barrier after every dispatch (live)"},
     {ST_G_DIAG, "fsr3-dbg", "FSR3: each pixel tinted by the branch that made it (live)"},
     {ST_G_DIAG, "fsr3-shadowmove", "FSR3 A/B: shadows on moving ground (compiled out on the console: changes nothing)"},
-    {ST_G_DIAG, "fsr3-fillfix", "FSR3 A/B: holes warped by their own vectors, wrong-motion samples thrown out (live)"},
+    {ST_G_DIAG, "fsr3-nofillfix", "FSR3: the old hole fill, without the car bumper fix (live; the fix is on by default)"},
 };
 /* a switch found in /data that is not in the list: its group by how its name starts */
 static const struct {

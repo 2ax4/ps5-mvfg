@@ -198,7 +198,8 @@ int main(void) {
                                        "ps5-fg-profile-s3x",  "ps5-fg-xml-0c65f701",  "ps5-fg-patch-closefix-off",
                                        "ps5-fg-patch-pssr-off", "ps5-fg-mvfg",        "ps5-fg-rcas-med",
                                        "ps5-fg-presets",      "ps5-fg-test",          "ps5-fg-nouimask",
-                                       "ps5-fg-noguard",      "ps5-lsfg",             "ps5-framegen-logs/keep"};
+                                       "ps5-fg-noguard",      "ps5-lsfg",             "ps5-framegen-logs/keep",
+                                       "ps5-fg-fsr3-nofillfix"};
     for (size_t i = 0; i < sizeof(GONE) / sizeof(GONE[0]); i++)
         mk(GONE[i]);
     for (size_t i = 0; i < sizeof(STAY) / sizeof(STAY[0]); i++)

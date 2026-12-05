@@ -247,7 +247,7 @@ Almost every visible defect sits in three places.
    with the world. The vignette shows as a lighter rectangle in the bottom corners, the edge band's content coming
    from further in, where the red is weaker. Subtitles show up two or three times.
 
-### 10.3 What was tried (all behind `/data/ps5-fg-fsr3-fillfix`, `fi_resolve.comp` bit 18 `fill_fix()`)
+### 10.3 What was tried (`fi_resolve.comp` bit 18 `fill_fix()`: on by default since V0.10 TEST 3, `/data/ps5-fg-fsr3-nofillfix` turns it off live; it was `/data/ps5-fg-fsr3-fillfix`, off by default, before)
 
 | Build | Change | Result on the console |
 |---|---|---|
