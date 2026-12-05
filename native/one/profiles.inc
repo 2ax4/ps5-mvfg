@@ -39,7 +39,7 @@ static const char *const FG_SETTINGS[] = {
     "profile-balanced", "profile-fast", "profile-perf",
     "patch-fps-unlock", "patch-fps-40", "patch-fps-full", "patch-120hz", "patch-noblur", "patch-fpscounter",
     "patch-gpumem", "patch-skipintro", "patch-closefix", "patch-weather", "patch-fov-110", "patch-fov-120",
-    "patch-fov-130", "patch-fov-140"};
+    "patch-fov-130", "patch-fov-140", "patch-weather-story"};
 static const struct fg_profile FG_PROFILES[] = {
     /* the settings every 11.60 Pro session of the picture work ran with (2026-11-29 .. 12-01): 40 -> 120 with motion
      * vectors (the default generator: no switch), the display at 120 Hz, the game locked to 40, motion blur off (it

@@ -114,12 +114,15 @@ static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
  * (every variant seen: the PS Patch System's 440-byte one and VI-Patch's 506-byte one at 0x0936a400, #131's moved
  * copy) hooks the game at 0x0191bf25; once frame generation stopped refusing it (TEST 2's code area), the game crashed
  * while loading on two consoles - the owner's Pro 13.00 and a base slim 13.60 - with the fault at the Weather fix's own
- * first instruction (klog rip 0x936a400). /data/ps5-fg/switches/allow-weather-fix lets it run anyway (for testing it). */
+ * first instruction (klog rip 0x936a400). /data/ps5-fg/switches/allow-weather-fix lets it run anyway (for testing it).
+ * V0.10 TEST 2: VI-Patch's Weather fix 3.3 is built in (game patches "Story Mode Weather Fix", patches.inc - written
+ * like the Field of view's code, in 64-byte pieces before the code area is placed around it), so the reason names
+ * that row. */
 #ifndef UP_ALLOW_WEATHER
 #define UP_ALLOW_WEATHER "/data/ps5-fg/switches/allow-weather-fix"
 #endif
 #define UP_WEATHER_HOOK 0x0191bf25u /* XML address of its hook site (a 7-byte cmp turned into a jmp) */
-#define UP_CRASH_WHY "crashes the game with frame generation" /* the menu: "Cannot be used: ..." fits one line */
+#define UP_CRASH_WHY "built in as Story Mode Weather Fix" /* the menu: "Cannot be used: ..." fits one line */
 static int up_known_crash(const char *b, const struct xp_entry *e) {
     struct stat st;
     if (stat(UP_ALLOW_WEATHER, &st) == 0)

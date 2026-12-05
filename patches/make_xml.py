@@ -181,6 +181,19 @@ weather_fix = [(0x057bb0f0, "554157", "31c0c3"),
                (0x018e7421, "488b74d608488d3cbf31d2440fb74cfe1041f7f1418957084c8b44fe08488b3d63fc2a0c418b0490488d34808d42ff",
                             "6bc043660f1f44000031d241b9b500000041f7f10f1f40000f1f440000488b3d63fc2a0c89d06690488d34808d4272"),
                (0x018e749f, "418b0c90", "89d16690")]
+# STORY MODE WEATHER FIX: VI-Patch's "Weather fix" 3.3 (ZiZc3, TaPiOn- - the chapter findings - and idarius; GPL-3.0,
+# github.com/ZiZc3/VI-Patch src/patches.h), bytes as VI-Patch publishes them, disassembled before adding. On 01.002.001
+# the season stays winter all game. Hooked where the game updates it (0x0191bf25: the 7-byte "cmp dword [0xb3d2400], 0"
+# there is run by the fix's own code, which then jumps back to 0x0191bf2c): only while the game's own schedule is in
+# charge (the byte at 0xdb96d50 is 0, 0xdb96d68 is -1 and 0xdb96d4c - the weather type a script set last - is -1), it
+# looks the story chapter up in the game's flag table (0xc7546b8 / 0xc7546c0) - chapter 1 winter, 2-3 spring, 4
+# summer, 5 autumn - and calls the game's own season setter (0x57bacd0) under the game's lock (0xeab6f10, 0x401050 /
+# 0x401000). Its state: 8 bytes of
+# the image's free bss at 0xebc7f00 (our shared structs end at 0xebc7258, the world-wait counter is at 0xebc7ff8).
+# Its 506 bytes of code sit in the text padding at 0x0936a400, where cave.inc moves our own code away from (cave_layout.h
+# knows it as the VI-Patch Weather fix). The menu keeps it and Dynamic weather apart: they pull the weather two ways.
+weather_story = [(0x0936a400, "00" * 506, "803d49c9820400752e833d58c98204ff7525833d33c98204007d1c8b0d97a23e0385c974124c8b0594a23e034d85c07406448d51ffeb0c833dc27f060200e9e91a5bf8bf295b1798be09f4516cba0c4ef3b0e87f0100007564bf5c3ab047be55d9f691baeaee02e4e869010000754ebf7e16c135bec9db4f6aba8a6d9d6fe8530100007538bfebf2f763bec9db4f6abac6fb1c01e83d0100007522bfbb2d6101be2a28ac3ebae3174cd7e827010000750cc60548da850500e97affffff3a153dda8505750e66833d35da8505000f8464ffffff534154415589f34189d44c8d2d1cda8505e8ab0000007246453a6500754a6641ff4d024439e27436413b5504753089d03de3174cd7741c3dc6fb1c0174153d8a6d9d6f740e3deaee02e474073d0c4ef3b0750b6641c16d0202e840000000415d415c5be9fcfeffff418955044439e27411e828000000e84600000072104439e2750b410fb6c40d00005802eb0b418045012073ca410fb6c441894500ebc0488d3d98c97405e8d36a09f789df4489e6e8490745fc488d3d82c97405e86d6a09f7c38b052ecb82040fb70d1fcb820439c8732f488b0d0ccb82044885c97423488d0440488d0cc18b050dcb82040fb7511039d0730d488b4908488d04808b14c1f8c3f9c34189fb4521d3438d045b418b048085c0740c39f8740b41ffc34521d3ebe831c0c385c0c3"),
+                 (0x0191bf25, "833dd464ab0900", "e9d6e4a407cccc")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -198,6 +211,7 @@ variants = [
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
   ("Dynamic weather", "Experimental. Skips the calendar forecast and lets the weather cycle pick from all 181 of the game's cycles (rain, clouds, storms), not only the region's sunny list.", "HSgod", weather_fix),
+  ("Story Mode Weather Fix", "Fixes the weather staying in winter all game: the season follows the story chapter as designed (chapter 1 winter, chapters 2-3 spring, chapter 4 summer, chapter 5 autumn), set with the game's own season setter. Seasons set by missions are left alone. VI-Patch's Weather fix 3.3, chapter findings by TaPiOn-. Not together with Dynamic weather.", "ZiZc3, TaPiOn-, idarius (VI-Patch)", weather_story),
   ("Field of view 110 %", "Third person: the view 10 % wider (tan of half the angle x 1.1), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(110)),
   ("Field of view 120 %", "Third person: the view 20 % wider (tan of half the angle x 1.2), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(120)),
   ("Field of view 130 %", "Third person: the view 30 % wider (tan of half the angle x 1.3), proportions kept, cutscenes included; first person and other aspect ratios stay as shipped. Enable only one Field of view entry. ZiZc3's VI-Patch view cave, widen rule from Kemerd's Broadside-RT (GPL-3.0).", "ZiZc3, Kemerd", fov(130)),
@@ -232,7 +246,7 @@ if len(sys.argv) > 3:
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR scale 35": "pssr-35",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset on PS5 Pro with TAA": "ps5-preset-taa", "L3+R3 effect image": "fx-lifetime",
-           "PS5 preset": "ps5-preset", "Dynamic weather": "weather",
+           "PS5 preset": "ps5-preset", "Dynamic weather": "weather", "Story Mode Weather Fix": "weather-story",
            "Field of view 110": "fov-110", "Field of view 120": "fov-120", "Field of view 130": "fov-130",
            "Field of view 140": "fov-140"}
     def pid_of(name):

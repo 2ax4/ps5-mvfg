@@ -267,7 +267,10 @@ game process may not call them. No GPU-usage reading is exposed, so the GPU cloc
 UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the launch render resolution (`/data/ps5-fg/switches/profile-balanced|fast|perf`:
 1260p / 1188p / 1116p instead of the game's 1440p, display buffers stay 4K; no menu row since V0.9:
 Render resolution sets the render live), motion blur, the game's FPS counter, skip
-intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg/switches/patch-weather`), field of view
+intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg/switches/patch-weather`) or the
+Story Mode Weather Fix (VI-Patch's Weather fix 3.3 by ZiZc3, TaPiOn- and idarius: the season follows the story chapter with
+the game's own season setter, 506 bytes of code at 0x0936a400 hooked at 0x0191bf25; `/data/ps5-fg/switches/patch-weather-story`; one
+weather patch at a time, the story fix when both are on), field of view
 (ZiZc3's VI-Patch view cave: third person 10-40 % wider, first person as shipped; `/data/ps5-fg/switches/patch-fov-110|120|130|140`,
 one at a time), GPU
 memory -1 GiB (no menu row: on by itself on a base PS5, and on a Pro that keeps PSSR) and the close game fix
