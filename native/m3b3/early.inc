@@ -20,7 +20,7 @@
  * of frame k has decided before frame k is published.
  *
  * Generators: MOTION and FSR3 (g_gen_early: their snapshot and UI mask take frame k's own). LSFG stays on the late
- * timing. /data/ps5-fg-late (the menu's Frame timing row) picks the late timing, which has a frame of buffer that
+ * timing. /data/ps5-fg/switches/late (the menu's Frame timing row) picks the late timing, which has a frame of buffer that
  * smooths dips. A timing is taken when frame generation is armed (a change in between would leave one frame with two
  * blocks or none): a change of either pauses frame generation, and the
  * worker re-arms in the new timing a moment later. */
@@ -374,13 +374,13 @@ static void early_frame(const label_slot &f, uint64_t k, bool first, uint32_t ge
 /* the live switch and the generator: a timing other than the one armed with pauses, the worker re-arms in the new one */
 static void early_poll(void)
 {
-    g_lat_precopy_on = !sw_on("/data/ps5-fg-noprecopy");
-    g_lat_drop_on = !sw_on("/data/ps5-fg-nodrop");
-    g_late_drop_on = !sw_on("/data/ps5-fg-nolatedrop");
-    g_cp_on = !sw_on("/data/ps5-fg-onecopy");
+    g_lat_precopy_on = !sw_on("/data/ps5-fg/switches/noprecopy");
+    g_lat_drop_on = !sw_on("/data/ps5-fg/switches/nodrop");
+    g_late_drop_on = !sw_on("/data/ps5-fg/switches/nolatedrop");
+    g_cp_on = !sw_on("/data/ps5-fg/switches/onecopy");
     {
-        const bool lw = !sw_on("/data/ps5-fg-nolabelwait"), sp = !sw_on("/data/ps5-fg-nospin"),
-                   dp = !sw_on("/data/ps5-fg-nodisp"), rot = sw_on("/data/ps5-fg-rotate");
+        const bool lw = !sw_on("/data/ps5-fg/switches/nolabelwait"), sp = !sw_on("/data/ps5-fg/switches/nospin"),
+                   dp = !sw_on("/data/ps5-fg/switches/nodisp"), rot = sw_on("/data/ps5-fg/switches/rotate");
         static int s_logged = -1;
         const int bits = (lw ? 1 : 0) | (sp ? 2 : 0) | (dp ? 4 : 0) | (rot ? 8 : 0) |
                          (g_cp_on ? 32 : 0) | (g_lat_precopy_on ? 64 : 0) | (g_lat_drop_on ? 128 : 0) |
@@ -396,12 +396,12 @@ static void early_poll(void)
                  lw ? "on" : "OFF", sp ? "on" : "OFF", dp ? "on" : "OFF", rot ? "fixed rotation" : "free shown longest ago");
         }
     }
-    const bool want = !sw_on("/data/ps5-fg-late");
+    const bool want = !sw_on("/data/ps5-fg/switches/late");
     if (want != g_early_want)
     {
         g_early_want = want;
         flog(EARLY_LOG, "live: timing %s\n",
-             want ? "early with MOTION and FSR3 (each block right after its own frame)" : "late (/data/ps5-fg-late)");
+             want ? "early with MOTION and FSR3 (each block right after its own frame)" : "late (/data/ps5-fg/switches/late)");
     }
     if (!g_stopped && g_early != early_possible())
     {
@@ -416,7 +416,7 @@ static void early_counters_append(void)
     flog(PS5FG_LOG_DIR "/ps5-lsfg-run.txt",
          "early: %s (wanted %s, ready %d, armed %llu times, switches %llu) | blocks %llu fails %llu ring_busy %llu | "
          "skipped: menu %llu cut %llu descriptors %llu re-registered %llu | history restarts %llu\n",
-         g_early ? "ON" : "off (late timing)", g_early_want ? "yes" : "no (/data/ps5-fg-late)", (int)g_early_ok,
+         g_early ? "ON" : "off (late timing)", g_early_want ? "yes" : "no (/data/ps5-fg/switches/late)", (int)g_early_ok,
          (unsigned long long)g_early_arms, (unsigned long long)g_early_switches, (unsigned long long)g_early_blocks,
          (unsigned long long)g_early_fails, (unsigned long long)g_early_ring_busy, (unsigned long long)g_early_skip_menu,
          (unsigned long long)g_early_skip_cut, (unsigned long long)g_early_skip_desc,
@@ -437,12 +437,12 @@ static void early_counters_append(void)
          "(%llu) | readings not counted %llu, flips shown before a look %llu\n",
          avg[1], (double)g_lat_max[1] / 1e6, (unsigned long long)g_lat_n[1], avg[0], (double)g_lat_max[0] / 1e6,
          (unsigned long long)g_lat_n[0], held[1], held[0], (unsigned long long)g_lat_precopied,
-         (unsigned long long)g_lat_precopied_post, g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy",
+         (unsigned long long)g_lat_precopied_post, g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg/switches/noprecopy",
          (unsigned long long)g_lat_no_buf, (unsigned long long)g_early_drops,
-         g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop", (unsigned long long)g_late_drops,
-         g_late_drop_on ? (late_hook_drains() ? "on; FSR3 drains in the hook" : "on") : "OFF: /data/ps5-fg-nolatedrop",
+         g_lat_drop_on ? "on" : "OFF: /data/ps5-fg/switches/nodrop", (unsigned long long)g_late_drops,
+         g_late_drop_on ? (late_hook_drains() ? "on; FSR3 drains in the hook" : "on") : "OFF: /data/ps5-fg/switches/nolatedrop",
          CP_HELPERS + 1u, (unsigned long long)g_cp_parallel,
-         (unsigned long long)g_cp_alone, !g_cp.ready ? "helpers did not start" : g_cp_on ? "on" : "OFF: /data/ps5-fg-onecopy",
+         (unsigned long long)g_cp_alone, !g_cp.ready ? "helpers did not start" : g_cp_on ? "on" : "OFF: /data/ps5-fg/switches/onecopy",
          g_lat_naps ? (double)g_lat_nap_ns / 1e3 / (double)g_lat_naps : 0.0,
          g_ls_n[1] ? (double)g_ls_ns[1] / 1e6 / (double)g_ls_n[1] : 0.0, (double)g_ls_max[1] / 1e6,
          (unsigned long long)g_ls_n[1], g_ls_n[0] ? (double)g_ls_ns[0] / 1e6 / (double)g_ls_n[0] : 0.0,

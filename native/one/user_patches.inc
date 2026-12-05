@@ -2,10 +2,10 @@
  * (xml_patches.h), applied by this payload at launch together with the built-in ones, so the PS Patch System is not
  * needed for them either.
  *   Where:   /data/user/patches/xml_prospero/PPSA38500.xml (the PS Patch System's own file, so patches people already
- *            have show up) and every *.xml in /data/ps5-fg-patches/.
- *   Menu:    this payload lists every entry it found in /data/ps5-framegen-logs/ps5-fg-xml-list.txt; the in-game menu's
+ *            have show up) and every *.xml in /data/ps5-fg/patches/.
+ *   Menu:    this payload lists every entry it found in /data/ps5-fg/logs/ps5-fg-xml-list.txt; the in-game menu's
  *            "Overlay & patches" > "Your XML patches" page shows that list and switches an entry on with
- *            /data/ps5-fg-xml-<id> (applied at the next launch). The id is a hash of the entry's name and lines, so
+ *            /data/ps5-fg/switches/xml-<id> (applied at the next launch). The id is a hash of the entry's name and lines, so
  *            an edited entry is a new one and starts switched off.
  *   Safety:  an XML line carries no original bytes, so nothing here can tell a wrong address from a right one. So:
  *            - only entries for this build (AppVer 01.002.001, AppElf eboot.bin), and only when the game's code is
@@ -25,13 +25,13 @@
 #define UP_PSP_XML "/data/user/patches/xml_prospero/" TITLE_ID ".xml"
 #endif
 #ifndef UP_DIR
-#define UP_DIR "/data/ps5-fg-patches"
+#define UP_DIR "/data/ps5-fg/patches"
 #endif
 #ifndef UP_LIST
-#define UP_LIST "/data/ps5-framegen-logs/ps5-fg-xml-list.txt"
+#define UP_LIST "/data/ps5-fg/logs/ps5-fg-xml-list.txt"
 #endif
 #ifndef UP_FLAG_PREFIX
-#define UP_FLAG_PREFIX "/data/ps5-fg-xml-" /* + the entry's id: switched on (the menu writes it) */
+#define UP_FLAG_PREFIX "/data/ps5-fg/switches/xml-" /* + the entry's id: switched on (the menu writes it) */
 #endif
 #define UP_MAX_FILES 16
 #define UP_MAX_BYTES (1u << 20) /* one file */
@@ -114,12 +114,12 @@ static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
  * (every variant seen: the PS Patch System's 440-byte one and VI-Patch's 506-byte one at 0x0936a400, #131's moved
  * copy) hooks the game at 0x0191bf25; once frame generation stopped refusing it (TEST 2's code area), the game crashed
  * while loading on two consoles - the owner's Pro 13.00 and a base slim 13.60 - with the fault at the Weather fix's own
- * first instruction (klog rip 0x936a400). /data/ps5-fg-allow-weather-fix lets it run anyway (for testing it).
+ * first instruction (klog rip 0x936a400). /data/ps5-fg/switches/allow-weather-fix lets it run anyway (for testing it).
  * V0.10 TEST 2: VI-Patch's Weather fix 3.3 is built in (game patches "Story Mode Weather Fix", patches.inc - written
  * like the Field of view's code, in 64-byte pieces before the code area is placed around it), so the reason names
  * that row. */
 #ifndef UP_ALLOW_WEATHER
-#define UP_ALLOW_WEATHER "/data/ps5-fg-allow-weather-fix"
+#define UP_ALLOW_WEATHER "/data/ps5-fg/switches/allow-weather-fix"
 #endif
 #define UP_WEATHER_HOOK 0x0191bf25u /* XML address of its hook site (a 7-byte cmp turned into a jmp) */
 #define UP_CRASH_WHY "built in as Story Mode Weather Fix" /* the menu: "Cannot be used: ..." fits one line */
@@ -141,9 +141,9 @@ static int up_known_crash(const char *b, const struct xp_entry *e) {
  * PSSR and TAA patches). An "AP8 - Native 60 - PSSR 35%" preset kept the game's PSSR and its own 60 fps limit running,
  * so the Upscaling page found no live upscaler and the 40 LOCK stood aside. The sites are the ones every frame-rate,
  * "1080p" and "PSSR scale" entry seen writes (XML addresses); an entry with a line on any of them goes whole.
- * /data/ps5-fg-allow-res-patches lets them run anyway (for testing). */
+ * /data/ps5-fg/switches/allow-res-patches lets them run anyway (for testing). */
 #ifndef UP_ALLOW_RES
-#define UP_ALLOW_RES "/data/ps5-fg-allow-res-patches"
+#define UP_ALLOW_RES "/data/ps5-fg/switches/allow-res-patches"
 #endif
 #define UP_RES_WHY "the mod sets resolution and frame rate" /* "Cannot be used: ..." fits one line */
 static const uint32_t UP_RES_SITES[] = {

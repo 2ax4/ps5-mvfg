@@ -33,7 +33,7 @@ static void xml_samples(bool empty)
     };
     if (empty)
         row("◈", "No XML patches found", 0, NONE,
-            "Put .xml files in /data/ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
+            "Put .xml files in /data/ps5-fg/patches/ (or use the PS\nPatch System's file), then launch the game again.",
             true);
     else
     {
@@ -68,11 +68,11 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
         "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
         "The best picture: MOTION, sharper, the cinema grade:\nSets 40→120 · MOTION · sharp MED · color CINEMA · blur OFF",
         "The most GPU headroom: FSR3, no sharpening:\nSets 40→120 · FSR3 · sharp OFF · blur OFF",
-        "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
+        "Yours, from /data/ps5-fg/presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
     const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 4 ? v[IT_PRESET] : 4;
     s.preset_help = HELP[p];
-    s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
+    s.save_help = "Saves these settings as a .txt file in /data/ps5-fg/switches/\npresets/: it joins the Preset row. Share it with others.";
     s.out_now = out_now >= 0 ? out_now : v[IT_OUTPUT];
     s.render_top = render_top;
     s.pro = getenv("MD_PRO") != nullptr;         /* MD_PRO=1: a PS5 Pro (the Upscaling page's first row) */

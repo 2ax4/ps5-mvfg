@@ -1,5 +1,5 @@
 """Send a ps5-fg payload to the console's ELF loader and show what it prints, live. The log is also saved in
-./logs next to this script (and on the console as /data/ps5-fg-loader.txt).
+./logs next to this script (and on the console as /data/ps5-fg/logs/ps5-fg-loader.txt).
 
 usage: python send_payload.py <console-ip> <payload.elf> [--port 9021] [--wait 300]
 """
@@ -36,7 +36,7 @@ try:
 except socket.timeout:
     print("\n(no output for %d s)" % a.wait)
 except OSError as e:
-    print("\n(connection closed by the console: %s - the payload may still be running; see /data/ps5-fg-loader.txt)" % e)
+    print("\n(connection closed by the console: %s - the payload may still be running; see /data/ps5-fg/logs/ps5-fg-loader.txt)" % e)
 s.close()
 open(out, "wb").write(buf)
 print("\nsaved %s" % out)

@@ -1,4 +1,4 @@
-"""Wait until /data/ps5-worker.txt (the module's log) is from THIS run and contains a line matching --until, then print
+"""Wait until /data/ps5-fg/logs/ps5-worker.txt (the module's log) is from THIS run and contains a line matching --until, then print
 it. A fresh run is recognised by the file's modification time in the FTP LIST being later than --since (or newer than
 when this started), so a previous run's log does not count (watch_bringup.py's stale-marker trap, item 43).
 usage: python -I wait_worker.py --until "inline: frame 7" [--max 300] [--host <console-ip>]
@@ -28,7 +28,7 @@ while time.time() - t0 < a.max:
         f.login()
         f.set_pasv(True)
         buf = io.BytesIO()
-        f.retrbinary("RETR /data/ps5-worker.txt", buf.write)
+        f.retrbinary("RETR /data/ps5-fg/logs/ps5-worker.txt", buf.write)
         f.quit()
         text = buf.getvalue().decode("utf-8", "replace")
         if first_size is None:

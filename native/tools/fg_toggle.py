@@ -1,5 +1,5 @@
 """Turn the game's frame generation on or off while the game runs, or show its state.
-The module (native/m3b3, loop_label.inc) checks for the directory /data/ps5-fg-off twice a second:
+The module (native/m3b3, loop_label.inc) checks for the directory /data/ps5-fg/switches/off twice a second:
 present = off (the game flips its own frames again, 30 fps), absent = on (real + generated, 60).
 FTP can create and remove directories on the Pro's server (STOR is refused there).
 
@@ -12,7 +12,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
 
-FLAG = "/data/ps5-fg-off"
+FLAG = "/data/ps5-fg/switches/off"
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 cmd = args[0] if args else "status"
 host = sys.argv[sys.argv.index("--host") + 1] if "--host" in sys.argv else localcfg.require_host()
@@ -25,8 +25,8 @@ f.set_pasv(True)
 
 def flag_present():
     lines = []
-    f.retrlines("LIST /data", lines.append)
-    return any(l.split()[-1] == "ps5-fg-off" for l in lines if l.strip())
+    f.retrlines("LIST /data/ps5-fg/switches", lines.append)
+    return any(l.split()[-1] == "off" for l in lines if l.strip())
 
 
 if cmd == "off":
@@ -45,7 +45,7 @@ elif cmd == "status":
     print("flag:", "present (off)" if flag_present() else "absent (on)")
     buf = io.BytesIO()
     try:
-        f.retrbinary("RETR /data/ps5-lsfg-run.txt", buf.write)
+        f.retrbinary("RETR /data/ps5-fg/logs/ps5-lsfg-run.txt", buf.write)
         print(buf.getvalue().decode("utf-8", "replace").strip())
     except ftplib.all_errors as e:
         print("no counters yet:", e)

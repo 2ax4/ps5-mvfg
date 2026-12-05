@@ -1,5 +1,5 @@
 // replay.cpp - run the console's FSR3 game-vector frame generation (native/m3b3/fsr3/: fi_mv_prep, fi_mv_scatter_keys,
-// fi_mv_scatter_write, fi_resolve) on the PC, on a captured A/B pair (the replay capture, /data/ps5-fg-replay), with
+// fi_mv_scatter_write, fi_resolve) on the PC, on a captured A/B pair (the replay capture, /data/ps5-fg/switches/replay), with
 // Mesa's CPU Vulkan driver (lavapipe) in Docker. Same SPIR-V source, same pass order and push constants as fsr3.inc's
 // active block for gens 1 (t = 0.5), with optical flow off (flag 256: OF fusion is ~0.4 % of the pixels) and no HUD /
 // UI masks (they need MOTION's HUD passes; the world is what this is for).

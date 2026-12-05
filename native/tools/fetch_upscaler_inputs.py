@@ -1,5 +1,5 @@
-"""Fetch M4b's dumps of the game's upscaler inputs (/data/ps5-up-tex0..2.bin, the first 256 KiB of each texture, and
-/data/ps5-up-capture.txt) over FTP and print what the values look like:
+"""Fetch M4b's dumps of the game's upscaler inputs (/data/ps5-fg/captures/ps5-up-tex0..2.bin, the first 256 KiB of each texture, and
+/data/ps5-fg/captures/ps5-up-capture.txt) over FTP and print what the values look like:
   tex0 colour (RGBA16F), tex1 depth (32-bit float), tex2 motion vectors (RG16F) - all 2560x1440, tiled.
 Statistics do not depend on the tiling. Also writes a picture of tex2's first four 64 KiB tiles (128x128 texels each,
 64KB_R_X like the display images, detile_frames.py's mapping) as motion magnitude.
@@ -32,7 +32,7 @@ f.set_pasv(True)
 blobs = {}
 for name in ("ps5-up-tex0.bin", "ps5-up-tex1.bin", "ps5-up-tex2.bin", "ps5-up-capture.txt"):
     buf = io.BytesIO()
-    f.retrbinary("RETR /data/" + name, buf.write)
+    f.retrbinary("RETR /data/ps5-fg/captures/" + name, buf.write)
     blobs[name] = buf.getvalue()
     open(os.path.join(out, name), "wb").write(blobs[name])
 f.quit()

@@ -4,7 +4,7 @@
  *   report.txt      what this is: the date, the build, the console, the switches that are on, the players' XML patch
  *                   files, what is in the bundle and what was left out, and the last lines of the last session's
  *                   loader log and of the module's log;
- *   logs/<name>     every .txt file of /data/ps5-framegen-logs up to 2 MiB (not the .raw captures, nothing larger);
+ *   logs/<name>     every .txt file of /data/ps5-fg/logs up to 2 MiB (not the .raw captures, nothing larger);
  *   settings.txt    /data/ps5-fg/settings.txt (settings.inc).
  * At most 64 files and 16 MiB in all: when the logs are more than that, the newest ones go in and report.txt names the
  * rest.
@@ -23,10 +23,10 @@
 #define RP_DIR "/data/ps5-fg"
 #endif
 #ifndef RP_LOGS
-#define RP_LOGS "/data/ps5-framegen-logs"
+#define RP_LOGS "/data/ps5-fg/logs"
 #endif
 #ifndef RP_XML_DIR
-#define RP_XML_DIR "/data/ps5-fg-patches" /* the players' XML patch files (user_patches.inc) */
+#define RP_XML_DIR "/data/ps5-fg/patches" /* the players' XML patch files (user_patches.inc) */
 #endif
 #ifndef RP_PSP_XML
 #define RP_PSP_XML "/data/user/patches/xml_prospero/" TITLE_ID ".xml" /* the PS Patch System's file */

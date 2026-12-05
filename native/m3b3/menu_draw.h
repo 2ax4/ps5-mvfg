@@ -40,7 +40,7 @@
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
 #endif
 
-/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Four pages of them - the main page, Tuning,
+/* ---- the items: each one maps to /data/ps5-fg/switches/<name> switches (menu.inc). Four pages of them - the main page, Tuning,
  * Game patches and Upscaling, each showing only the rows that apply now (md_build_pages) - and one with the players'
  * own XML patches (built at run time, menu.inc). Circle goes back a page, or closes the menu on the main page. ---- */
 enum
@@ -53,7 +53,7 @@ enum
     IT_TUNING,  /* -> the tuning page */
     IT_PATCHES, /* -> the game patches page */
     IT_HUD,     /* tuning */
-    IT_UIMASK,  /* the exact UI masks (mvfg.inc): /data/ps5-fg-nouimask, /data/ps5-fg-uimaskdebug */
+    IT_UIMASK,  /* the exact UI masks (mvfg.inc): /data/ps5-fg/switches/nouimask, /data/ps5-fg/switches/uimaskdebug */
     IT_SCENE,
     IT_GUARD,
     IT_FLOW,
@@ -70,16 +70,16 @@ enum
     IT_RENDER,  /* upscaling: the render resolution, live */
     IT_UPSCALE, /* the main page: -> the upscaling page */
     IT_UPSCALER, /* upscaling: the upscaler the game uses (MD_UPS_*) */
-    IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg-antilag) */
-    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % / 50 % or the game's TAA (0 / 1 / 2: /data/ps5-fg-patch-pssr-50,
-                  * /data/ps5-fg-patch-ps5-preset-taa; next launch) */
-    IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg-upscale-keep, upscale_live.inc) */
-    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg-lodbias-auto) */
-    IT_FOV,      /* game patches: Field of view (/data/ps5-fg-patch-fov-110 .. -140, next launch) */
+    IT_ANTILAG,  /* tuning: Anti-Lag 2-style pre-input pacer (/data/ps5-fg/switches/antilag) */
+    IT_TAAMODE,  /* game patches: PS5 Pro, PSSR at 35 % / 50 % or the game's TAA (0 / 1 / 2: /data/ps5-fg/switches/patch-pssr-50,
+                  * /data/ps5-fg/switches/patch-ps5-preset-taa; next launch) */
+    IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg/switches/upscale-keep, upscale_live.inc) */
+    IT_LODBIAS,  /* upscaling: the game's texture LOD bias (lod_bias.inc, /data/ps5-fg/switches/lodbias-auto) */
+    IT_FOV,      /* game patches: Field of view (/data/ps5-fg/switches/patch-fov-110 .. -140, next launch) */
     IT_WSTORY,   /* game patches: Story Mode Weather Fix (VI-Patch's Weather fix 3.3: the season follows the story
-                  * chapter; /data/ps5-fg-patch-weather-story, next launch; one weather patch at a time with
+                  * chapter; /data/ps5-fg/switches/patch-weather-story, next launch; one weather patch at a time with
                   * IT_WEATHER) */
-    IT_TIMING,   /* tuning: each block right after its own frame, or a frame later (early.inc, /data/ps5-fg-late) */
+    IT_TIMING,   /* tuning: each block right after its own frame, or a frame later (early.inc, /data/ps5-fg/switches/late) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -146,8 +146,8 @@ enum
 enum
 {
     UPS_OFF,  /* the game's upscaler as shipped: no hook in it (the default) */
-    UPS_TAA,  /* the game's own TAA upscaler, with the live render resolution (/data/ps5-fg-upscaler-taa) */
-    UPS_PSSR, /* PSSR, kept on a PS5 Pro (/data/ps5-fg-keep-pssr): shown only */
+    UPS_TAA,  /* the game's own TAA upscaler, with the live render resolution (/data/ps5-fg/switches/upscaler-taa) */
+    UPS_PSSR, /* PSSR, kept on a PS5 Pro (/data/ps5-fg/switches/keep-pssr): shown only */
     UPS_COUNT
 };
 #define MD_UPS_PICK 2
@@ -155,7 +155,7 @@ static const char *const MD_UPS_NAMES[UPS_COUNT] = {"OFF", "GAME TAA", "PSSR"};
 static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEach launch starts here unless Keep after restart is ON.",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
-    "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
+    "PSSR, kept on this PS5 Pro (/data/ps5-fg/switches/keep-pssr).\nShown only: it cannot be changed here."};
 /* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35%, PSSR 50% or GAME TAA, changed at the next launch;
  * [picked][running now] */
 static const char *const MD_UPS_PRO_NEXT_HELP[3][3] = {
@@ -221,7 +221,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⚡", "Auto-launch", 2, {"ON", "OFF"},
      "With the auto-launcher ELF. OFF: launches run without\nframe generation until it is started again."},
     {"◈", "Your XML patches", 0, {},
-     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
+     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg/patches/ or its xml_prospero folder."},
     {"▦", "Output", 2, {"1440P", "4K"}, ""}, /* help: MD_OUT_HELP */
     {"◷", "Render resolution", 3, {"1440P", "1080P", "720P"}, /* from the launch render down (md_page_set) */
      "Below the output, the game’s TAA upscales: more fps, a\nsofter picture. Applies at once (a short hitch)."},
@@ -294,7 +294,7 @@ struct md_state
     bool ups_greyed; /* the Upscaler row can change nothing (no live upscaler, or another launch render) */
     bool pro;        /* a PS5 Pro: its Upscaler row is PSSR 35% / 50% / GAME TAA (next launch) while one of them runs */
     bool pro_taa;    /* this launch runs the Pro's TAA mode: live control of the game's TAA is on by itself */
-    bool pro_p50;    /* this launch runs PSSR at 50 % (/data/ps5-fg-patch-pssr-50 at the module's start) */
+    bool pro_p50;    /* this launch runs PSSR at 50 % (/data/ps5-fg/switches/patch-pssr-50 at the module's start) */
     /* when set (menu.inc, with what runs now): the Upscaler and Render rows' help, the greyed Output row's help */
     const char *ups_help = nullptr, *render_help = nullptr, *out_off_help = nullptr;
 };
@@ -381,7 +381,7 @@ static void md_build_pages(const md_state &s)
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
     /* no Launch resolution row (2026-12-04): the game launches at its own size and RENDER RESOLUTION (Upscaling)
      * picks the render live - live changes only go down from the launch size, so a lower launch only took sizes
-     * away. /data/ps5-fg-profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
+     * away. /data/ps5-fg/switches/profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
      * when it writes the settings. */
     static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO, IT_XML};
     const int npatches = (int)(sizeof(PATCHES) / sizeof(PATCHES[0]));

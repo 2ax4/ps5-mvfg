@@ -9,8 +9,8 @@
  * Standalone: no PC needed. Close the game, run fwprobe.elf from your payload manager (or send it to port 9021),
  * launch the game within 5 minutes when the notification says so, and wait for the "fwprobe: done" notification
  * (about 4 minutes after the launch: load your save into the world meanwhile). The game runs normally; nothing is added to it. Results stay on the console:
- *   /data/ps5-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
- *   /data/ps5-framegen-logs/ps5-fwprobe.txt                a copy of the latest run
+ *   /data/ps5-fg/logs/ps5-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
+ *   /data/ps5-fg/logs/ps5-fwprobe.txt                a copy of the latest run
  * (stdout too, for send_payload.py / a loader that shows output).
  *
  * What it answers:
@@ -56,9 +56,9 @@
 #define VA_OBJ_FALLBACK 0xb3d2db0u     /* the fallback upscaler (13.00: PSSR stubbed off by the backport) */
 #define VA_VT_FALLBACK 0xa34c4e0u      /* its vtable */
 #define VA_PSSR_STUB 0x8f67550u        /* the PSSR availability check's PLT stub (fingerprinted) */
-#define LOG_PATH "/data/ps5-framegen-logs/ps5-fwprobe.txt" /* the latest run */
-#define REGIONS_PATH "/data/ps5-framegen-logs/ps5-fwprobe-regions.txt" /* the fingerprinted bytes, one hex line per region */
-#define HISTORY_PATH "/data/ps5-framegen-logs/ps5-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
+#define LOG_PATH "/data/ps5-fg/logs/ps5-fwprobe.txt" /* the latest run */
+#define REGIONS_PATH "/data/ps5-fg/logs/ps5-fwprobe-regions.txt" /* the fingerprinted bytes, one hex line per region */
+#define HISTORY_PATH "/data/ps5-fg/logs/ps5-fwprobe-history.txt" /* "<fw> <allocator address>" per run, to see if it is stable */
 #define POLL_MS 30
 #define WAIT_LAUNCH_S 300 /* from the payload menu to the game by hand */
 #define WATCH_S 240 /* long enough to load a save into the world: the upscaler is chosen for world rendering */
@@ -89,7 +89,7 @@ static void notify(const char *fmt, ...) {
     (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
 
-static char g_run_path[128]; /* /data/ps5-fwprobe-<date>-<time>.txt */
+static char g_run_path[128]; /* /data/ps5-fg/logs/ps5-fwprobe-<date>-<time>.txt */
 static void append(const char *path, const char *line) {
     const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd >= 0) {
@@ -385,7 +385,8 @@ static int attached(pid_t pid) {
 }
 
 int main(void) {
-    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    (void)mkdir("/data/ps5-fg", 0777);
+    (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     signal(SIGPIPE, SIG_IGN);
     (void)unlink(LOG_PATH);
     (void)unlink(REGIONS_PATH); /* only written when this run's game check fails: no stale copy from an earlier run */
@@ -393,7 +394,7 @@ int main(void) {
         const time_t t = time(NULL);
         struct tm tm;
         localtime_r(&t, &tm);
-        snprintf(g_run_path, sizeof(g_run_path), "/data/ps5-framegen-logs/ps5-fwprobe-%04d%02d%02d-%02d%02d%02d.txt",
+        snprintf(g_run_path, sizeof(g_run_path), "/data/ps5-fg/logs/ps5-fwprobe-%04d%02d%02d-%02d%02d%02d.txt",
                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     }
     out("fwprobe: read-only firmware probe for the game frame generation (writes nothing into the game)\n");
@@ -562,7 +563,7 @@ int main(void) {
     out("  game check: %s\n", gc ? "PASS" : "differs (logged; the payload continues)");
     out("  upscaler: %s\n", up_fallback && !up_other ? "the fallback (where frame generation reads motion vectors): OK"
                              : up_other && !up_fallback
-                                 ? "NOT the fallback (PSSR is live): create /data/ps5-fg-patch-pssr-off - the payload "
+                                 ? "NOT the fallback (PSSR is live): create /data/ps5-fg/switches/patch-pssr-off - the payload "
                                    "then switches PSSR off at launch, and frame generation reads the fallback's motion "
                                    "vectors"
                              : up_other ? "switched between the fallback and another one"

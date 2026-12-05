@@ -1,6 +1,6 @@
 /* copyin.inc - the game's frame copied into LSFG's ring image by the GPU, at the start of the frame's inline block
  * (included by loop_label_inline.inc). It replaces the worker's CPU copy (~5 ms of streaming plus a cache flush per
- * frame). /data/ps5-fg-cpucopy (live) goes back to the CPU copy.
+ * frame). /data/ps5-fg/switches/cpucopy (live) goes back to the CPU copy.
  *
  * Both sides are wrapped as storage buffers over their existing mappings with the driver's ps5vk_ps5_memory_at
  * (borrowed memory: nothing is allocated or unmapped). The game's display buffer and the ring image have the same
@@ -33,7 +33,7 @@ struct ci_buf
 };
 
 static bool g_ci_ready = false;
-static volatile bool g_ci_on = true; /* /data/ps5-fg-cpucopy clears it */
+static volatile bool g_ci_on = true; /* /data/ps5-fg/switches/cpucopy clears it */
 static VkDevice g_ci_device = VK_NULL_HANDLE;
 static VkPipeline g_ci_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_ci_playout = VK_NULL_HANDLE;
@@ -262,12 +262,12 @@ static void copyin_after_started(uint64_t seq)
 
 static void copyin_poll(void)
 {
-    const bool on = !sw_on("/data/ps5-fg-cpucopy"); /* the housekeeping thread's cache */
+    const bool on = !sw_on("/data/ps5-fg/switches/cpucopy"); /* the housekeeping thread's cache */
     if (on != g_ci_on)
     {
         g_ci_on = on;
         g_ci_switches++;
-        flog(CI_LOG, "live: frame copy-in on the %s\n", on ? "GPU" : "CPU (/data/ps5-fg-cpucopy)");
+        flog(CI_LOG, "live: frame copy-in on the %s\n", on ? "GPU" : "CPU (/data/ps5-fg/switches/cpucopy)");
     }
 }
 
@@ -275,7 +275,7 @@ static void copyin_counters_append(void)
 {
     flog(PS5FG_LOG_DIR "/ps5-lsfg-run.txt",
          "copyin: %s %s | gpu blocks %llu cpu fallbacks %llu failures %llu buffers %llu switches %llu\n",
-         g_ci_ready ? "ready" : "UNAVAILABLE", g_ci_on ? "GPU" : "CPU (/data/ps5-fg-cpucopy)",
+         g_ci_ready ? "ready" : "UNAVAILABLE", g_ci_on ? "GPU" : "CPU (/data/ps5-fg/switches/cpucopy)",
          (unsigned long long)g_ci_blocks, (unsigned long long)g_ci_fallbacks, (unsigned long long)g_ci_failures,
          (unsigned long long)g_ci_buffers_made, (unsigned long long)g_ci_switches);
 }

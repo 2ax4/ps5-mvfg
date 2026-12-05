@@ -1,6 +1,6 @@
 /* peekbuf.c - read-only diagnostic: what is in the game's display buffers (pixel layout, HDR or not).
  * Send while the game is running with frame generation loaded. It reads (mdbg) the two game buffers and our first one
- * from the addresses in the launch hook's reg_shared and writes /data/ps5-framegen-logs/ps5-peek.bin:
+ * from the addresses in the launch hook's reg_shared and writes /data/ps5-fg/logs/ps5-peek.bin:
  *   for each of the three buffers: 1 MiB from its start, 1 MiB from its middle (6 MiB in all),
  * and prints the top-byte statistics the module's HDR detection uses. Nothing in the game is written. */
 #include <sys/stat.h>
@@ -64,7 +64,8 @@ static pid_t find_game(void) {
 }
 
 int main(void) {
-    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    (void)mkdir("/data/ps5-fg", 0777);
+    (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
                                      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     const pid_t self = getpid();
@@ -85,8 +86,8 @@ int main(void) {
     }
     const uint64_t bufs[3] = {rs.game_bufs[0], rs.game_bufs[1], rs.buf_virt[0]};
     static uint8_t chunk[CHUNK];
-    (void)unlink("/data/ps5-framegen-logs/ps5-peek.bin");
-    const int fd = open("/data/ps5-framegen-logs/ps5-peek.bin", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    (void)unlink("/data/ps5-fg/logs/ps5-peek.bin");
+    const int fd = open("/data/ps5-fg/logs/ps5-peek.bin", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     for (int b = 0; b < 3; b++)
         for (int part = 0; part < 2; part++) {
             const uint64_t off = part ? ((BUF_BYTES / 2) & ~(uint64_t)0xffff) : 0;
@@ -108,6 +109,6 @@ int main(void) {
         }
     if (fd >= 0)
         close(fd);
-    printf("peekbuf: wrote /data/ps5-framegen-logs/ps5-peek.bin (6 MiB). Nothing in the game was changed.\n");
+    printf("peekbuf: wrote /data/ps5-fg/logs/ps5-peek.bin (6 MiB). Nothing in the game was changed.\n");
     return 0;
 }

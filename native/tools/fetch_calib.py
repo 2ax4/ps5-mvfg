@@ -1,7 +1,7 @@
 """MVFG phase 1 (MVFG-DESIGN.md, HANDOFF item 48): fetch the calibration capture (mvcalib.inc) and work out the game's
 motion-vector convention from it.
 
-Fetches /data/ps5-framegen-logs/ps5-cal-index.txt and the files it lists - per slot i (the chain recorded for frame
+Fetches /data/ps5-fg/captures/ps5-cal-index.txt and the files it lists - per slot i (the chain recorded for frame
 seq_i):
   ps5-cal-mv-i-seq.bin     W x H x (uint32 half2 motion, uint32 float depth), exact; W x H = the index's "size WxH"
                            (the render size; 2560x1440 for captures without it)
@@ -48,12 +48,12 @@ if not a.dir:
     f.login()
     f.set_pasv(True)
     idx = io.BytesIO()
-    f.retrbinary("RETR /data/ps5-framegen-logs/ps5-cal-index.txt", idx.write)
+    f.retrbinary("RETR /data/ps5-fg/captures/ps5-cal-index.txt", idx.write)
     open(os.path.join(out, "index.txt"), "wb").write(idx.getvalue())
     for m in re.finditer(r"^(\d+) seq (\d+) ", idx.getvalue().decode(errors="replace"), re.M):
         for name in (f"ps5-cal-mv-{m.group(1)}-{m.group(2)}.bin", f"ps5-cal-frame-{m.group(1)}-{m.group(2)}.raw"):
             with open(os.path.join(out, name), "wb") as fh:
-                f.retrbinary("RETR /data/ps5-framegen-logs/" + name, fh.write)
+                f.retrbinary("RETR /data/ps5-fg/captures/" + name, fh.write)
             print("fetched", name)
     f.quit()
 

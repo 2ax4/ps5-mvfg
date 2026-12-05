@@ -46,7 +46,7 @@
 #define VA_DATA 0xe7c7000u
 #define VA_EBOOT_END 0xe7c8000u
 #define THREAD_ENTRY_OFF 0x200u
-#define MARKER_PATH "/data/ps5-framegen-logs/ps5-m3b2b-ran.txt"
+#define MARKER_PATH "/data/ps5-fg/logs/ps5-m3b2b-ran.txt"
 #define MARKER_MSG "M3b2b: marker written by the loaded PIE\n"
 
 /* --- minimal ELF64 definitions (little-endian x86_64, as built by build-testpie.sh) --- */
@@ -227,7 +227,8 @@ static uintptr_t lib_sym(pid_t pid, const char *const *libs, int nlibs, const ch
 }
 
 int main(void) {
-    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    (void)mkdir("/data/ps5-fg", 0777);
+    (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     out("m3b2b: load a real PIE into the game and run its entry\n");
     raise_rights();
     const pid_t pid = find_game();

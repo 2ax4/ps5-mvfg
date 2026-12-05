@@ -74,7 +74,7 @@ clock, fan duty and APU power, in the top-left corner. A warm reading turns ambe
 - the game at version 01.002.001;
 - your own `Lossless.dll` from Lossless Scaling 3.2.2.0 in `/data/ps5-lsfg/` (Lossless Scaling is a paid app, so it
   is not included: every player needs their own copy);
-- if no logs show up in `/data/ps5-framegen-logs/` after a launch, the game cannot reach `/data` on your setup: start
+- if no logs show up in `/data/ps5-fg/logs/` after a launch, the game cannot reach `/data` on your setup: start
   ShadowMount+ first.
 
 **Install:**
@@ -107,7 +107,7 @@ the payload writes is checked against the game's own bytes first and skipped if 
 ## Settings, presets and problems
 
 - **Presets:** `AUTO`, `QUALITY` and `PERFORMANCE` are built in and worked out for your console and screen. Save your
-  own from the Tuning page, or write them as text files in `/data/ps5-fg-presets/`:
+  own from the Tuning page, or write them as text files in `/data/ps5-fg/presets/`:
   ```
   name=Night drive
   mode=40-120          # 40-120 | 60-120 | 30-60 | unlocked | off
@@ -115,9 +115,13 @@ the payload writes is checked against the game's own bytes first and skipped if 
   sharpness=med        # off | low | med | high
   color=cinema         # off | subtle | vivid | cinema
   ```
+- **Everything in one folder:** `/data/ps5-fg/` - `settings.txt`, `report.zip`, and `switches/`, `patches/`,
+  `presets/`, `logs/`, `state/`, `cache/`, `captures/`. An install from before December 2026 (loose `/data/ps5-fg-*`,
+  `/data/ps5-framegen-logs`) is moved in by itself at the first start, settings kept; `Lossless.dll` stays in
+  `/data/ps5-lsfg`.
 - **All settings in one file:** `/data/ps5-fg/settings.txt` lists every switch, grouped, with a few words on each.
   Edit it over FTP if you prefer that to the menu.
-- **Your own XML patches:** PS Patch System XML files in `/data/ps5-fg-patches/` (and the PS Patch System's own
+- **Your own XML patches:** PS Patch System XML files in `/data/ps5-fg/patches/` (and the PS Patch System's own
   file) show up on the menu's **Your XML patches** page. An entry is applied whole or not at all, and never over the
   mod's own code.
 - **Something wrong?** Close the game and send `/data/ps5-fg/report.zip` with your console, firmware and mode. It holds

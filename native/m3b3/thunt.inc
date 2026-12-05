@@ -7,7 +7,7 @@
  * in the command ring, so the CPU fills it each frame from a copy kept somewhere: an effect variable, a texture
  * object, a render-target object. This probe finds that copy and what points at it, so a fix can re-point it.
  *
- * Use (the worker polls it; one search per file): put /data/ps5-fg-thunt.txt, lines of
+ * Use (the worker polls it; one search per file): put /data/ps5-fg/switches/thunt.txt, lines of
  *     t <label> w0 w1 [.. w7]     hex 32-bit words in a row, 4-byte aligned (a T#'s first words, from a dump)
  *     q <label> v                 a hex 64-bit value, 8-byte aligned (e.g. an image's GPU address)
  *     ptr <n>                     pointer levels to follow (0..3, default 2)
@@ -18,16 +18,16 @@
  * sceKernelQueryMemoryProtection just before it is read. Level 0 finds the words; level k finds 8-byte values pointing
  * into [hit - back, hit + 0x40) of a level k-1 hit (the objects holding the copy, then their owners; each pointer is
  * given to the nearest hit at or after its value, so one location is one hit). Hits inside this
- * module's own buffers are left out. Writes /data/ps5-framegen-logs/ps5-thunt.txt (the mappings, every hit with its
+ * module's own buffers are left out. Writes /data/ps5-fg/logs/ps5-thunt.txt (the mappings, every hit with its
  * mapping) and ps5-thunt.bin (dcb-style records: kind 20 a level-0 hit's surroundings, kind 21 a pointer hit's;
  * index = level << 24 | pattern or parent hit). One search takes seconds on a thread of its own; no frame waits for it. */
 
 extern "C" int sceKernelVirtualQuery(const void *addr, int flags, void *info, size_t size) __attribute__((weak));
 
-#define TH_FLAG "/data/ps5-fg-thunt.txt"
-#define TH_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
-#define TH_OUT_TXT "/data/ps5-framegen-logs/ps5-thunt.txt"
-#define TH_OUT_BIN "/data/ps5-framegen-logs/ps5-thunt.bin"
+#define TH_FLAG "/data/ps5-fg/switches/thunt.txt"
+#define TH_LOG "/data/ps5-fg/logs/ps5-worker.txt"
+#define TH_OUT_TXT "/data/ps5-fg/logs/ps5-thunt.txt"
+#define TH_OUT_BIN "/data/ps5-fg/logs/ps5-thunt.bin"
 #define TH_MAX_PAT 16
 #define TH_MAX_HITS 256 /* all levels */
 #define TH_MAX_L0 96    /* level-0 hits */
@@ -508,7 +508,7 @@ static void *th_thread(void *arg)
     return nullptr;
 }
 
-/* the worker (dcbp_poll): a search per /data/ps5-fg-thunt.txt */
+/* the worker (dcbp_poll): a search per /data/ps5-fg/switches/thunt.txt */
 static void thunt_poll(void)
 {
     const int st = __atomic_load_n(&g_th_state, __ATOMIC_ACQUIRE);

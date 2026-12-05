@@ -15,7 +15,7 @@
  *   - With 10-bit buffers the pictures hold the same 2:10:10:10 words as the ring (post_rcas.comp packs them back), so
  *     MOTION's resolve unpacks them as it does the ring's (mvfg.comp px()); FSR3 with hardware 10-bit reads them
  *     through their own 2_10_10_10 raw views, swapped in for the ring's right before its resolves (lsfg_hdr.inc
- *     fsr3_post_hw_views), in software 10-bit as bytes. /data/ps5-fg-sharp1-hdr-off (live) keeps the old way there.
+ *     fsr3_post_hw_views), in software 10-bit as bytes. /data/ps5-fg/switches/sharp1-hdr-off (live) keeps the old way there.
  *     (10-bit was left out at first for the raw views: FSR3's ring views carry format 50 while it records.)
  *   - As before (LSFG, the 2-picture fallback): the real frame -> its picture, then each generated frame
  *     OutputView(g, target) -> the picture nobody reads now -> OutputView(g, target). That picture is slot r + 1:
@@ -28,9 +28,9 @@
  *     cleanly if fewer than 2 can be allocated.
  *
  * Live switches (also exposed in menu.inc):
- *   /data/ps5-fg-rcas-low | -med | -high        (default: OFF)
- *   /data/ps5-fg-color-subtle | -vivid | -cinema (default: OFF)
- *   /data/ps5-fg-sharp1-hdr-off                  (default: sharpened once with 10-bit buffers too) */
+ *   /data/ps5-fg/switches/rcas-low | -med | -high        (default: OFF)
+ *   /data/ps5-fg/switches/color-subtle | -vivid | -cinema (default: OFF)
+ *   /data/ps5-fg/switches/sharp1-hdr-off                  (default: sharpened once with 10-bit buffers too) */
 
 #include "post_spv.h"
 
@@ -61,7 +61,7 @@ static bool g_post_ready = false;
 static volatile int g_post_rcas = 0;  /* 0 = OFF, 1 = LOW, 2 = MED, 3 = HIGH */
 static volatile int g_post_color = 0; /* 0 = OFF, 1 = SUBTLE, 2 = VIVID, 3 = CINEMA */
 static uint64_t g_post_blocks = 0, g_post_dispatches = 0, g_post_once_blocks = 0, g_post_once_hdr_blocks = 0;
-static volatile bool g_post_once_hdr = true; /* sharpened once with 10-bit buffers (opt-out: /data/ps5-fg-sharp1-hdr-off) */
+static volatile bool g_post_once_hdr = true; /* sharpened once with 10-bit buffers (opt-out: /data/ps5-fg/switches/sharp1-hdr-off) */
 
 static VkPipeline g_post_pipe[POST_PASSES] = {};
 static VkPipelineLayout g_post_playout[POST_PASSES] = {};
@@ -122,7 +122,7 @@ static bool post_create_pass(VkDevice device, int pass, const VkDescriptorType *
     ci.layout = g_post_playout[pass];
     const VkResult rc = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_post_pipe[pass]);
     if (rc != VK_SUCCESS)
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "post: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
     return rc == VK_SUCCESS;
 }
 
@@ -166,7 +166,7 @@ static bool post_create_image(VkDevice device, VmaAllocator allocator, bool tile
         vkGetImageMemoryRequirements(device, img, &req);
         if (!info.pMappedData || req.alignment < 0x200000ull || req.size < POST_FRAME_BYTES)
         {
-            flog("/data/ps5-framegen-logs/ps5-worker.txt",
+            flog("/data/ps5-fg/logs/ps5-worker.txt",
                  "post: tiled real_post unusable (mapped %p align %llu size %llu)\n",
                  info.pMappedData, (unsigned long long)req.alignment, (unsigned long long)req.size);
             vmaDestroyImage(allocator, img, alloc);
@@ -220,7 +220,7 @@ static void post_cleanup_resources(VkDevice device, VmaAllocator allocator)
 
 static void post_rcas_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-framegen-logs/ps5-worker.txt";
+    const char *const L = "/data/ps5-fg/logs/ps5-worker.txt";
     if (!g_backend)
     {
         flog(L, "post: needs g_backend\n");
@@ -425,16 +425,16 @@ static void post_rcas_defer(VkDevice device, VmaAllocator allocator)
 }
 static void post_rcas_poll(void)
 {
-    const int rcas = sw_on("/data/ps5-fg-rcas-high") ? 3
-                   : sw_on("/data/ps5-fg-rcas-med") ? 2
-                   : sw_on("/data/ps5-fg-rcas-low") ? 1 : 0;
-    const int color = sw_on("/data/ps5-fg-color-cinema") ? 3
-                    : sw_on("/data/ps5-fg-color-vivid") ? 2
-                    : sw_on("/data/ps5-fg-color-subtle") ? 1 : 0;
+    const int rcas = sw_on("/data/ps5-fg/switches/rcas-high") ? 3
+                   : sw_on("/data/ps5-fg/switches/rcas-med") ? 2
+                   : sw_on("/data/ps5-fg/switches/rcas-low") ? 1 : 0;
+    const int color = sw_on("/data/ps5-fg/switches/color-cinema") ? 3
+                    : sw_on("/data/ps5-fg/switches/color-vivid") ? 2
+                    : sw_on("/data/ps5-fg/switches/color-subtle") ? 1 : 0;
     if ((rcas || color) && !g_post_tried && g_post_dev != VK_NULL_HANDLE)
     {
         g_post_tried = true;
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
         lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
         post_rcas_init(g_post_dev, g_post_alloc);
         lsfg_heap_scope(-1);
@@ -448,20 +448,20 @@ static void post_rcas_poll(void)
         const bool once = fsr3_post_sets(g_post_dev, g_post_pool, g_post_view);
         /* with hardware 10-bit its resolve reads them through their own 2_10_10_10 raw views (lsfg_hdr.inc) */
         const bool hw10 = once && lh_post_views(g_post_view, g_post_mapped);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "post: FSR3 sharpened once: %s; with hardware 10-bit: %s\n",
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "post: FSR3 sharpened once: %s; with hardware 10-bit: %s\n",
              once ? "yes (one dispatch a block)" : "no (its sets failed: five dispatches a block)",
              hw10 ? "yes (the pictures' 2_10_10_10 views)" : "no (five dispatches a block)");
     }
 #endif
-    const bool once_hdr = !sw_on("/data/ps5-fg-sharp1-hdr-off"); /* opt-out */
+    const bool once_hdr = !sw_on("/data/ps5-fg/switches/sharp1-hdr-off"); /* opt-out */
     static bool once_hdr_logged = false;
     if (once_hdr != g_post_once_hdr || !once_hdr_logged)
     {
         once_hdr_logged = true;
         g_post_once_hdr = once_hdr;
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: sharpened once with 10-bit buffers %s\n",
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "live: sharpened once with 10-bit buffers %s\n",
              once_hdr ? "ON (MOTION / FSR3 build their frames from the sharpened pictures)"
-                      : "off (/data/ps5-fg-sharp1-hdr-off: five dispatches a block, as before)");
+                      : "off (/data/ps5-fg/switches/sharp1-hdr-off: five dispatches a block, as before)");
     }
     if (rcas != g_post_rcas || color != g_post_color)
     {
@@ -469,7 +469,7 @@ static void post_rcas_poll(void)
         static const char *const kColorNames[4] = {"OFF", "SUBTLE", "VIVID", "CINEMA"};
         g_post_rcas = rcas;
         g_post_color = color;
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: post RCAS %s, color %s%s\n",
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "live: post RCAS %s, color %s%s\n",
              kRcasNames[rcas], kColorNames[color], g_post_ready ? "" : " (post_rcas unavailable)");
     }
 }
@@ -642,7 +642,7 @@ static void post_rcas_counters_append(void)
 {
     static const char *const kRcasNames[4] = {"OFF", "LOW", "MED", "HIGH"};
     static const char *const kColorNames[4] = {"OFF", "SUBTLE", "VIVID", "CINEMA"};
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "post: %s | rcas %s color %s | blocks %llu (sharpened once %llu, 10-bit %llu%s) dispatches %llu\n",
          g_post_ready ? "ready" : "unavailable", kRcasNames[g_post_rcas], kColorNames[g_post_color],
          (unsigned long long)g_post_blocks, (unsigned long long)g_post_once_blocks,

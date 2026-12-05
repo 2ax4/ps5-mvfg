@@ -1,6 +1,6 @@
 #!/bin/bash
 # Host test of the settings file (native/one/settings.inc): /data/ps5-fg/settings.txt kept in step with the
-# /data/ps5-fg-<name> switches, in a temporary folder. Needs gcc or clang.
+# /data/ps5-fg/switches/<name> switches, in a temporary folder. Needs gcc or clang.
 #   bash native/one/tests/run_settings_test.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -12,7 +12,7 @@
  *      "NID#LIBID#MODULEID", look up the module's soname (DT_NEEDED, ordered by module id), get its handle
  *      (kernel_dynlib_handle), resolve the NID (kernel_dynlib_resolve), and write the address into the GOT;
  *   6. mprotect each PT_LOAD segment per its flags (text RX, rodata R, data RW);
- *   7. call base + e_entry = module_start(s); it writes /data/ps5-framegen-logs/ps5-mod-ran.txt through the resolved open/write/close.
+ *   7. call base + e_entry = module_start(s); it writes /data/ps5-fg/logs/ps5-mod-ran.txt through the resolved open/write/close.
  *
  * Success = the marker file appears (module_start ran and its imports resolved) + the call returned.
  */
@@ -65,7 +65,7 @@ extern const unsigned char _binary_lossless_bin_end[];
 #define VA_REG_DATA 0xe7c6000u /* the reghook's reg_shared (m2r), for the pre-allocated module region */
 #define VA_EBOOT_END 0xe7c8000u
 #define THREAD_ENTRY_OFF 0x400u
-#define MARKER_PATH "/data/ps5-framegen-logs/ps5-lsfg-ok.txt"
+#define MARKER_PATH "/data/ps5-fg/logs/ps5-lsfg-ok.txt"
 #define RUN_ENTRY 1 /* 0 = dry run: load + relocate + resolve imports, but do NOT call module_start */
 /* M3e in-process load (default 1): build the fully-relocated image in the payload's OWN memory, write
  * it to a file, and let the in-game thread read() it into its region - instead of writing the region
@@ -74,7 +74,7 @@ extern const unsigned char _binary_lossless_bin_end[];
 #ifndef G6_INPROC_LOAD
 #define G6_INPROC_LOAD 1
 #endif
-#define IMAGE_PATH "/data/ps5-lsfg/module.img"
+#define IMAGE_PATH "/data/ps5-fg/cache/module.img"
 
 /* --- ELF64 (little-endian x86_64) --- */
 typedef uint64_t Elf64_Addr, Elf64_Off, Elf64_Xword;
@@ -325,7 +325,8 @@ static int decode_id(const char *s) {
 }
 
 int main(void) {
-    (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
+    (void)mkdir("/data/ps5-fg", 0777);
+    (void)mkdir("/data/ps5-fg/logs", 0777); /* every log goes here */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill the loader mid-run */
     out("m3b2c: load a real SCE module (with imports) into the game and resolve its imports\n");
     raise_rights();
@@ -563,10 +564,10 @@ dyn_done:
      * pool). SF_POOL_BYTES at build time still sets it outright. */
     {
         const int64_t dms = sceKernelGetDirectMemorySize();
-        /* (review) by hand when the reading is wrong: /data/ps5-fg-nopool = a base PS5's (none), /data/ps5-fg-pool =
+        /* (review) by hand when the reading is wrong: /data/ps5-fg/switches/nopool = a base PS5's (none), /data/ps5-fg/switches/pool =
          * a Pro's - a reading below 8 GiB is not trusted and keeps the pool, which a base PS5 has no room for */
         struct stat pst;
-        const int force_off = stat("/data/ps5-fg-nopool", &pst) == 0, force_on = !force_off && stat("/data/ps5-fg-pool", &pst) == 0;
+        const int force_off = stat("/data/ps5-fg/switches/nopool", &pst) == 0, force_on = !force_off && stat("/data/ps5-fg/switches/pool", &pst) == 0;
         const int trusted = dms >= (INT64_C(8) << 30);
         const int base = force_off || (!force_on && trusted && dms < (INT64_C(13056) << 20));
         if (base)
@@ -574,8 +575,8 @@ dyn_done:
         out("flip-hook pool: %s (direct memory %lld MiB%s)\n",
             base ? "none - a base PS5, the driver maps its own memory" : "1.25 GiB (not a base PS5)",
             (long long)(dms >> 20),
-            force_off ? ", /data/ps5-fg-nopool" : force_on ? ", /data/ps5-fg-pool"
-            : !trusted ? " - not a reading to trust: on a base PS5 /data/ps5-fg-nopool turns the pool off" : "");
+            force_off ? ", /data/ps5-fg/switches/nopool" : force_on ? ", /data/ps5-fg/switches/pool"
+            : !trusted ? " - not a reading to trust: on a base PS5 /data/ps5-fg/switches/nopool turns the pool off" : "");
     }
 #endif
     /* the module writes its own marker; open/write/close fn pointers are not used by module_start */
@@ -842,7 +843,8 @@ dyn_done:
     /* ---- in-process load: write the assembled image, then let the in-game thread read it into its
      * own region (no cross-process write of that region). Verify by fnv1a-64 checksum. ---- */
     {
-        mkdir("/data/ps5-lsfg", 0777);
+        mkdir("/data/ps5-fg", 0777);
+        mkdir("/data/ps5-fg/cache", 0777);
         int fd = open(IMAGE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (fd < 0) {
             out("ABORT: cannot write %s (errno %d)\n", IMAGE_PATH, errno);
@@ -948,7 +950,7 @@ dyn_done:
                 } else {
                     out("  marker NOT present -> module_start crashed before/during its open call\n");
                 }
-                fd = open("/data/ps5-framegen-logs/ps5-lsfg-step.txt", O_RDONLY);
+                fd = open("/data/ps5-fg/logs/ps5-lsfg-step.txt", O_RDONLY);
                 if (fd >= 0) {
                     char b[3] = {0, 0, 0};
                     const ssize_t n = read(fd, b, 2);
@@ -992,7 +994,7 @@ dyn_done:
         out("module_start returned %ld (expected 0).\n", (long)s.call_result);
     } else {
         g_verdict = 6;
-        out("module_start never returned within 6 min (hung or crashed - check /data/ps5-framegen-logs/ps5-lsfg-dbg.txt).\n");
+        out("module_start never returned within 6 min (hung or crashed - check /data/ps5-fg/logs/ps5-lsfg-dbg.txt).\n");
     }
 #else
     {

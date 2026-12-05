@@ -1,6 +1,6 @@
 /* lsfg_hdr.inc - LSFG with 10-bit (HDR) display buffers (G6_MVFG=1; 2026-11-30, AI-assisted). Included by
  * loop_label_inline.inc after mvfg.inc: it uses mvfg's 10-bit detection (g_fg_hdr: mvfg_detect_hdr and the
- * /data/ps5-fg-hdr | -sdr overrides) and the driver's raw-view hook that mvview declares (ps5vk_ps5_set_raw_view,
+ * /data/ps5-fg/switches/hdr | -sdr overrides) and the driver's raw-view hook that mvview declares (ps5vk_ps5_set_raw_view,
  * patch_driver_ps5rawview.py - already in the prebuilt driver).
  *
  * With HDR output the game's display buffers hold 2:10:10:10 words. LSFG's ring images and output images are
@@ -17,14 +17,14 @@
  * ps5vk does not advertise STORAGE_IMAGE for A2B10G10R10 (ps5vk_image.c): the stores through format 50 rely on the
  * hardware, which one console (a base PS5 at 13.60, the unmodified game) has shown working.
  *
- * OPT-IN: /data/ps5-fg-lsfg-hdr (mvfg.inc g_fg_lsfg_hdr) turns it on; without it HDR selects mvfg as
- * before and this file installs nothing (the /data/ps5-fg-lsfg-rawcheck self-test aside). With it, while the 10-bit
+ * OPT-IN: /data/ps5-fg/switches/lsfg-hdr (mvfg.inc g_fg_lsfg_hdr) turns it on; without it HDR selects mvfg as
+ * before and this file installs nothing (the /data/ps5-fg/switches/lsfg-rawcheck self-test aside). With it, while the 10-bit
  * detector has a change pending (g_fg_hdr_votes, ~1 s at a start or an HDR/SDR flip) LSFG's generated frames are not
  * shown, and if the path cannot work here (lsfg-hdr UNAVAILABLE) HDR falls back to mvfg.
  *
  * The words mirror ps5vk_write_image_descriptor (driver/ps5vk_draw.c) for a tiled 3840x2160 one-level one-layer
  * image with identity swizzle; the address is the image's VMA mapping (ps5vk maps direct memory at its GPU address:
- * ps5vk_memory.c MapMemory, ps5vk_image.c BindImageMemory). /data/ps5-fg-lsfg-rawcheck (live) installs the same
+ * ps5vk_memory.c MapMemory, ps5vk_image.c BindImageMemory). /data/ps5-fg/switches/lsfg-rawcheck (live) installs the same
  * words with ps5vk's own word 56: LSFG must then look exactly as without them - it checks the words, not the 10-bit
  * path (with HDR output it brings back the green frames).
  *
@@ -50,8 +50,8 @@
 #define LH_BUDGET (LH_RAW_SLOTS - LH_OTHER_SLOTS)
 #define LH_VIEWS 10   /* [0..2] the ring images, [3 + 2 * g + t] output g of set t, [7..9] post_rcas.inc's pictures */
 #define LH_RING_OUT 7 /* the ring and output views (lh_init); the pictures come with the sharpening pass (lh_post_views) */
-#define LH_LOG "/data/ps5-framegen-logs/ps5-worker.txt"
-#define LH_RAWCHECK_FLAG "/data/ps5-fg-lsfg-rawcheck"
+#define LH_LOG "/data/ps5-fg/logs/ps5-worker.txt"
+#define LH_RAWCHECK_FLAG "/data/ps5-fg/switches/lsfg-rawcheck"
 
 extern "C" void ps5vk_flush_cpu_cache_nofence(const void *address, size_t bytes); /* the driver's, no fence */
 
@@ -62,12 +62,12 @@ static uint32_t g_lh_installed = 0;   /* the views (bits of g_lh_view) whose wor
 static uint32_t g_lh_installed_fmt = 0;
 static uint32_t g_lh_fmt = 0;         /* LSFG's blocks: 0 = ps5vk's own descriptors, 56 (self-test), 50 (10-bit) */
 static bool g_lh_rawcheck = false;
-static bool g_lh_forced = false; /* /data/ps5-fg-hdr or -sdr: the detector (and its pending votes) is skipped */
+static bool g_lh_forced = false; /* /data/ps5-fg/switches/hdr or -sdr: the detector (and its pending votes) is skipped */
 static bool g_lh_refusing = false;
 static uint64_t g_lh_next_poll = 0;
 static uint64_t g_lh_blocks = 0, g_lh_check_blocks = 0, g_lh_switches = 0, g_lh_refused = 0, g_lh_nopath = 0;
 static uint64_t g_lh_pending = 0; /* opted-in blocks hidden while the 10-bit detector had a change pending */
-/* mvfg.inc's fallback: the 10-bit path cannot work here -> HDR selects mvfg, as without /data/ps5-fg-lsfg-hdr */
+/* mvfg.inc's fallback: the 10-bit path cannot work here -> HDR selects mvfg, as without /data/ps5-fg/switches/lsfg-hdr */
 static bool lsfg_hdr_unavailable(void) { return g_lh_state < 0; }
 /* this block's LSFG views carry the 2_10_10_10 words: whatever samples / stores them (the Guard, the UI mask
  * self-check) gets decoded colours from the hardware, not packed bytes (mvfg.inc lsfg_guard_record) */
@@ -236,7 +236,7 @@ static bool lsfg_hdr_prepare(uint32_t gens, uint32_t target)
             flog(LH_LOG, "live: LSFG raw-view self-test %s\n",
                  rc ? "ON (" LH_RAWCHECK_FLAG ": ps5vk's own 8_8_8_8 words, installed by the module)" : "off");
         }
-        g_lh_forced = sw_on("/data/ps5-fg-hdr") || sw_on("/data/ps5-fg-sdr");
+        g_lh_forced = sw_on("/data/ps5-fg/switches/hdr") || sw_on("/data/ps5-fg/switches/sdr");
         g_lh_next_poll = now + NS_TO_TSC(500000000ull);
     }
 #if G6_FSR3
@@ -392,10 +392,10 @@ static void lsfg_hdr_check(uint64_t flips, uint64_t seq, uint32_t target, const 
 /* the run log's line (write_counters -> inline_counters_append) */
 static void lsfg_hdr_counters_append(void)
 {
-    flog("/data/ps5-framegen-logs/ps5-lsfg-run.txt",
+    flog("/data/ps5-fg/logs/ps5-lsfg-run.txt",
          "lsfg-hdr: %s | on blocks %llu self-test blocks %llu | now %s, display buffers %s | switches %llu refused %llu "
          "no-path %llu pending %llu | raw views %d/%u (%s)\n",
-         g_fg_lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr)" : "off (the default)", (unsigned long long)g_lh_blocks,
+         g_fg_lsfg_hdr ? "on (/data/ps5-fg/switches/lsfg-hdr)" : "off (the default)", (unsigned long long)g_lh_blocks,
          (unsigned long long)g_lh_check_blocks,
 #if G6_FSR3
          g_fsr3_on                      ? (g_fsr3_hw_hdr ? "fsr3 2_10_10_10" : "parked (fsr3)")
