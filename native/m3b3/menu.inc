@@ -971,6 +971,7 @@ static void menu_read_switches(void)
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
     g_ival[IT_WEATHER] = flag_on("patch-weather") ? 1 : 0;
+    g_ival[IT_WSTORY] = flag_on("patch-weather-story") ? 1 : 0;
     g_ival[IT_FOV] = flag_on("patch-fov-140")   ? 4
                      : flag_on("patch-fov-130") ? 3
                      : flag_on("patch-fov-120") ? 2
@@ -1045,6 +1046,7 @@ static void menu_write_switches(void)
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
     flag_set("patch-weather", g_ival[IT_WEATHER] == 1);
+    flag_set("patch-weather-story", g_ival[IT_WSTORY] == 1);
     flag_set("patch-fov-110", g_ival[IT_FOV] == 1); /* one at a time (native/one/patches.inc gp_is_fov) */
     flag_set("patch-fov-120", g_ival[IT_FOV] == 2);
     flag_set("patch-fov-130", g_ival[IT_FOV] == 3);
@@ -1277,6 +1279,12 @@ static void menu_input(uint32_t b, uint64_t now)
         mp_apply(next);
     else
         g_ival[id] = next;
+    /* one weather patch at a time (native/one/patches.inc applies only the story fix when both are on): Dynamic weather
+     * picks from every cycle with no forecast, the Story Mode Weather Fix sets the chapter's season */
+    if (id == IT_WEATHER && next == 1)
+        g_ival[IT_WSTORY] = 0;
+    else if (id == IT_WSTORY && next == 1)
+        g_ival[IT_WEATHER] = 0;
     if (id == IT_RENDER && g_render_top_shown >= 0) /* the size picked, from the row as it was shown */
         g_render_size = g_render_top_shown + next < 3 ? g_render_top_shown + next : 2;
     else if (id == IT_OUTPUT)
@@ -2022,12 +2030,12 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-framegen-logs/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d uimask %d scenes %d "
-         "guard %d flow %d lsfghdr %d antilag %d | overlay %d noblur %d skipintro %d weather %d fov %d resolution %d | "
+         "guard %d flow %d lsfghdr %d antilag %d | overlay %d noblur %d skipintro %d weather %d wstory %d fov %d resolution %d | "
          "upscaler %d "
          "output %d render %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_UIMASK], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW],
          g_ival[IT_LSFGHDR], g_ival[IT_ANTILAG], g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_WEATHER],
-         g_ival[IT_FOV], g_ival[IT_RES],
+         g_ival[IT_WSTORY], g_ival[IT_FOV], g_ival[IT_RES],
          g_ival[IT_UPSCALER], g_out_pick, g_render_size, mx_count_on(), g_mx_n);
 }

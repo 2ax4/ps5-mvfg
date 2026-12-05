@@ -1,7 +1,8 @@
 /* patches.inc (included by ps5fg.c) - the game patches of patches/PPSA38500.xml, applied by this payload at launch, so
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
- *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, weather, gpumem (base PS5),
+ *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, weather | weather-story (one of
+ *   the two: the story fix wins), gpumem (base PS5),
  *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view); closefix is on unless
  *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
@@ -330,6 +331,14 @@ int one_patch_game(int pid) {
         }
         if (want[i] && gp_is_fov(id) && fov++) {
             out("game patches: %s also switched on - only one Field of view at a time, skipped\n", id);
+            want[i] = 0;
+        }
+        /* Dynamic weather (every cycle, no forecast) and the Story Mode Weather Fix (the chapter's season) pull the
+         * weather two ways: one at a time, the story fix when both are on (the menu keeps them apart) */
+        if (want[i] && strcmp(id, "weather") == 0 && gp_on("weather-story")) {
+            if (!said)
+                out("game patches: \"%s\" is switched on with the Story Mode Weather Fix - one weather patch at a "
+                    "time, not applied\n", GP_PATCHES[i].name);
             want[i] = 0;
         }
         if (strcmp(id, "gpumem") == 0 && !want[i] && (model == GP_MODEL_BASE || (pssr_live && model == GP_MODEL_PRO))) {

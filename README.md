@@ -25,7 +25,7 @@ under the GPL-3.0.
 | ✦ **A clean picture where it counts** | The HUD and menus come from the real frame through exact masks of the game's own UI layer. The character guard keeps the player free of ghosting, and menus, pauses and camera cuts show real frames. |
 | ☰ **An in-game menu** | **L1 + R1 + touchpad.** Presets, modes, sharpening and colour, upscaling and game patches, all while you play. |
 | ▦ **Upscaling under your control** | On a Pro: PSSR at 35 % or the game's own TAA. Output 1440p or 4K, render 1440p / 1080p / 720p changed live, and texture detail that follows the render. |
-| ⚙ **Game patches built in** | Frame rate and 120 Hz output, motion blur off, skip intro logos, dynamic weather, field of view and the close-game fix, plus your own PS Patch System XML patches. No PS Patch System needed. |
+| ⚙ **Game patches built in** | Frame rate and 120 Hz output, motion blur off, skip intro logos, the story-mode seasons or dynamic weather, field of view and the close-game fix, plus your own PS Patch System XML patches. No PS Patch System needed. |
 | ★ **One file, any firmware** | One ELF for PS5 and PS5 Pro. A resident auto-launcher arms every launch, and a firmware without its own row runs the generic recipe. |
 | ▤ **Stats overlay** | Real and total fps, CPU and GPU temperature, CPU use, GPU clock, fan and APU power. |
 
@@ -55,7 +55,7 @@ Every change is saved at once and kept for the next launch.
 | **Main** | Preset (`AUTO` / `QUALITY` / `PERFORMANCE` / yours), Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`), Generator, Sharpness, Color & contrast |
 | **Tuning** | HUD, UI masks, Scene changes, Character guard, LSFG flow scale, LSFG in HDR, Anti-Lag, Save as preset |
 | **Upscaling** | Upscaler, Output (1440p / 4K), Render resolution, Texture detail, Keep after restart |
-| **Game patches** | Overlay, Motion blur, Skip intro logos, Dynamic weather, Field of view, Auto-launch, Your XML patches |
+| **Game patches** | Overlay, Motion blur, Skip intro logos, Dynamic weather, Story Mode Weather Fix, Field of view, Auto-launch, Your XML patches |
 
 A small banner in the top-right corner says when frame generation starts and when a resolution change is applied.
 
@@ -131,6 +131,7 @@ the payload writes is checked against the game's own bytes first and skipped if 
 | Motion blur off | No blur smearing what frame generation interpolates | leomars32012-cyber, Lilpez |
 | Skip intro logos | Straight to the title screen | ZiZc3 |
 | Dynamic weather | Rain, clouds and storms again: the weather picks from all 181 of the game's cycles (experimental) | HSgod, arctco |
+| Story Mode Weather Fix | The season follows the story chapter (winter, spring, summer, autumn) instead of winter all game; one weather patch at a time | ZiZc3, TaPiOn-, idarius |
 | Field of view | A 10-40 % wider third-person view; first person as shipped | ZiZc3, Kemerd |
 | Close game fix | No hang (CE-108255-1) closing the game after a save; on by default | Eizovoid |
 | GPU memory -1 GiB | Room for frame generation on a base PS5, or beside PSSR on a Pro (automatic) | Lilpez (the approach), artjsalina5 |
@@ -208,7 +209,8 @@ This project is built on its contributors' work. Thank you:
   motion-blur-off patch as applied there, the launch-time GPU-memory cut and its base PS5 13.60 results, the Guard
   method behind the character guard, and ideas this project adopted (launcher, crash fallback, in-game menu).
 - **[@ZiZc3](https://github.com/ZiZc3)** ([VI-Patch](https://github.com/ZiZc3/VI-Patch), GPL-3.0): the "Skip intro
-  logos" patch and the "Field of view" code (VI-Patch's view cave, its bytes as VI-Patch publishes them).
+  logos" patch, the "Field of view" code (VI-Patch's view cave) and the "Story Mode Weather Fix" (VI-Patch's Weather
+  fix 3.3 with TaPiOn-'s chapter findings and idarius), their bytes as VI-Patch publishes them.
 - **[@Kemerd](https://github.com/Kemerd)** ([Broadside-RT](https://github.com/Kemerd/Broadside-RT), GPL-3.0): the
   projection filter and widen rule the "Field of view" code is built on.
 - **[@HSgod](https://github.com/HSgod)** (GPL-3.0): the "Dynamic weather" patch sites (its weather fix and 181-cycle
