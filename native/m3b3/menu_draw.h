@@ -838,8 +838,18 @@ static void md_render(uint16_t *cv, const md_view &v)
         float pw = (float)(int)(tw + 70.f + (sel ? 36.f : 0.f));
         if (pw < 150.f)
             pw = 150.f;
+        /* a long name stays whole on its selected row (V0.10 TEST 2: "Story Mode Weather Fix"): the regular face in place
+         * of the bold one, and the selected pill only as wide as its knob and value need. Rows that fit are as before. */
+        int lfw = lf;
+        if (sel && md_text_w(lf, label, 0.f) > rx_end - pw - 20.f - lx)
+        {
+            lfw = MF_ROW;
+            const float need = md_text_w(MF_ROW, label, 0.f);
+            if (need > rx_end - pw - 20.f - lx)
+                pw = (float)(int)md_max(tw + 82.f, rx_end - 20.f - lx - need);
+        }
         const float pcx = rx_end - pw / 2.f;
-        md_text(cv, lf, lx, rc - 26, md_fit(lf, label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
+        md_text(cv, lfw, lx, rc - 26, md_fit(lfw, label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
         md_capsule(cv, pcx, rc, pw / 2.f, 30.f, 30.f, col, on ? 0.35f : 0.f, 7.f, on ? 0.14f : 0.06f, 1.f, 1.f);
         float tx;
         if (sel) /* the knob */
