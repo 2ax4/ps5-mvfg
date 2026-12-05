@@ -64,6 +64,8 @@ static volatile uint32_t g_gens = 1;            /* generated frames per real fra
 static int32_t g_refresh_rc = -99;              /* sceVideoOutWaitVblank's rc during the measurement */
 static uint64_t g_bp_waits = 0, g_bp_wait_ns = 0;        /* hook back-pressure */
 static uint64_t g_guard_waits = 0, g_guard_timeouts = 0; /* worker per-buffer guard */
+static uint64_t g_game_gaps = 0;                         /* the hook's "game gap" events (timeline.inc) */
+static volatile int32_t g_game_flip_mode = -1;           /* the game's sceAgcDcbSetFlip mode, last seen (timeline.inc) */
 static uint64_t g_flip_retries = 0;
 static int64_t g_pending_max = 0;
 /* the gate */
@@ -478,7 +480,8 @@ static void *cp_helper(void *arg)
 }
 static void cp_start(void)
 {
-    static uint8_t stacks[CP_HELPERS][64 * 1024] __attribute__((aligned(16)));
+    /* 32 KiB each: a helper only runs a tile copy (V0.10 TEST 3: 64 KiB took the module past its 32 MiB region) */
+    static uint8_t stacks[CP_HELPERS][32 * 1024] __attribute__((aligned(16)));
     uint32_t ok = 0;
     for (uint32_t i = 0; i < CP_HELPERS; i++)
     {
@@ -1117,6 +1120,7 @@ static const char *fg_off_reason(void)
  * never interpolates across the frames it skipped. */
 static void copyin_poll(void); /* copyin.inc, included with the presentation */
 static void early_poll(void);  /* early.inc, included with the worker */
+static void timeline_poll(void); /* timeline.inc: one line a minute in ps5-fg-timeline.txt */
 static void poll_live_switches(void)
 {
     struct stat st;
@@ -1297,6 +1301,7 @@ static void poll_live_switches(void)
     early_poll(); /* after the generators' polls: the timing follows the generator picked */
     padhook_poll();
     antilag_poll();
+    timeline_poll();
 }
 
 /* a pause, not an error: the hook forwards the game's own flips again, the worker drains what was
@@ -1700,6 +1705,18 @@ struct present_job
  * flips VideoOut held then; the early timing's one-off drops of a queued pair (present_now) */
 static uint64_t g_lat_ns[2] = {}, g_lat_max[2] = {}, g_lat_n[2] = {}, g_lat_extra[2] = {}; /* [0] late, [1] early */
 static uint64_t g_lat_precopied = 0, g_lat_precopied_post = 0, g_early_drops = 0;
+/* the late timing's one-off drops of a pair queued behind the screen (present_now; /data/ps5-fg-nolatedrop = off) */
+static uint64_t g_late_drops = 0;
+static volatile bool g_late_drop_on = true;
+/* #153's drain in the flip hook: FSR3 in the late timing has its own way out of a queued pair */
+static inline bool late_hook_drains(void)
+{
+#if G6_FSR3
+    return g_fsr3_on;
+#else
+    return false;
+#endif
+}
 /* to the screen: the last real flip waiting to be shown (VideoOut's flip count it becomes, its frame done), and the sums */
 static uint64_t g_ls_target = 0, g_ls_ready = 0;
 static bool g_ls_early = false;
@@ -1808,6 +1825,25 @@ static void present_now(const present_job &j)
     {
         gens = 0;
         g_early_drops++;
+    }
+    /* the late timing (LSFG always; MOTION / FSR3 with Frame timing LATE): the same pair can stay queued behind the
+     * screen after a hitch or a menu close, and only FSR3 had a way out (#153's drain in the hook, kept as it was). A
+     * job arrives a frame after its own there, so one reading over is not yet stuck: two jobs in a row are - then this
+     * job shows its real frame only, once (V0.10 TEST 3; /data/ps5-fg-nolatedrop = off, live) */
+    else if (!g_early && g_late_drop_on && gens && !late_hook_drains())
+    {
+        static int s_late_over = 0;
+        if (vo_pending(h) > (int64_t)gens)
+        {
+            if (++s_late_over >= 2)
+            {
+                s_late_over = 0;
+                gens = 0;
+                g_late_drops++;
+            }
+        }
+        else
+            s_late_over = 0;
     }
     for (uint32_t g = 0; g < gens; g++)
     {
@@ -2353,6 +2389,7 @@ static void request_counters(void)
 }
 static void worker_frame_tail(uint32_t gens, bool built, uint64_t ring_wait_us, uint64_t copyin_us);
 #include "early.inc" /* frame k's block right after frame k */
+#include "timeline.inc" /* one line a minute: ps5-fg-timeline.txt */
 
 static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 {
@@ -2617,9 +2654,12 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         {
             static uint64_t prev_entry = 0;
             if (prev_entry != 0 && (now - prev_entry) > g_period_ticks + g_period_ticks * 2 / 5)
+            {
+                g_game_gaps++;
                 EV("%llu ms: game gap %llu ms before flip %llu (worker done %llu)\n", (unsigned long long)ev_ms(),
                    (unsigned long long)(TSC_NS(prev_entry, now) / 1000000ull), (unsigned long long)(g_flip_seq + 1),
                    (unsigned long long)g_worker_done);
+            }
             if (prev_entry != 0)
             {
                 /* the game's real-frame interval (entry to entry), smoothed 1/8; a stall or a double call is no sample */
@@ -2789,6 +2829,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 slot->handle = b;
                 slot->buf = c;
                 slot->mode = d;
+                g_game_flip_mode = (int32_t)d;
                 slot->arg = e;
                 slot->label = (uint32_t)n;
                 slot->gpu_flip = gpu_flip;

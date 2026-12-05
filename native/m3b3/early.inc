@@ -376,20 +376,23 @@ static void early_poll(void)
 {
     g_lat_precopy_on = !sw_on("/data/ps5-fg-noprecopy");
     g_lat_drop_on = !sw_on("/data/ps5-fg-nodrop");
+    g_late_drop_on = !sw_on("/data/ps5-fg-nolatedrop");
     g_cp_on = !sw_on("/data/ps5-fg-onecopy");
     {
         const bool lw = !sw_on("/data/ps5-fg-nolabelwait"), sp = !sw_on("/data/ps5-fg-nospin"),
                    dp = !sw_on("/data/ps5-fg-nodisp"), rot = sw_on("/data/ps5-fg-rotate");
         static int s_logged = -1;
         const int bits = (lw ? 1 : 0) | (sp ? 2 : 0) | (dp ? 4 : 0) | (rot ? 8 : 0) |
-                         (g_cp_on ? 32 : 0) | (g_lat_precopy_on ? 64 : 0) | (g_lat_drop_on ? 128 : 0);
+                         (g_cp_on ? 32 : 0) | (g_lat_precopy_on ? 64 : 0) | (g_lat_drop_on ? 128 : 0) |
+                         (g_late_drop_on ? 256 : 0);
         g_lat_labelwait_on = lw, g_lat_spin_on = sp, g_lat_disp_on = dp, g_buf_rotate = rot;
         if (bits != s_logged)
         {
             s_logged = bits;
-            flog(EARLY_LOG, "live: latency changes - three-core copies %s, early copy %s, queued-pair drop %s, own label "
-                            "wait %s, spinning waits %s, DISP %s, buffers %s\n",
+            flog(EARLY_LOG, "live: latency changes - three-core copies %s, early copy %s, queued-pair drop %s (late "
+                            "timing %s), own label wait %s, spinning waits %s, DISP %s, buffers %s\n",
                  g_cp_on ? "on" : "OFF", g_lat_precopy_on ? "on" : "OFF", g_lat_drop_on ? "on" : "OFF",
+                 g_late_drop_on ? "on" : "OFF",
                  lw ? "on" : "OFF", sp ? "on" : "OFF", dp ? "on" : "OFF", rot ? "fixed rotation" : "free shown longest ago");
         }
     }
@@ -428,7 +431,7 @@ static void early_counters_append(void)
          "latency: a real frame's flip into VideoOut after its frame was done - early %.2f ms avg, %.2f max (%llu "
          "frames), late %.2f ms avg, %.2f max (%llu frames) | flips queued beyond the job's own: early %.2f, late %.2f "
          "| real frame copied while the block ran %llu, sharpened %llu (%s), no buffer free yet %llu | queued pairs "
-         "dropped %llu (%s) | "
+         "dropped %llu (%s), late timing %llu (%s) | "
          "frame copies on %u cores %llu, alone %llu (%s) | usleep(500) slept %.0f us avg\n"
          "latency to the screen (VideoOut's flip status): early %.2f ms avg, %.2f max (%llu), late %.2f ms avg, %.2f max "
          "(%llu) | readings not counted %llu\n",
@@ -436,7 +439,9 @@ static void early_counters_append(void)
          (unsigned long long)g_lat_n[0], held[1], held[0], (unsigned long long)g_lat_precopied,
          (unsigned long long)g_lat_precopied_post, g_lat_precopy_on ? "on" : "OFF: /data/ps5-fg-noprecopy",
          (unsigned long long)g_lat_no_buf, (unsigned long long)g_early_drops,
-         g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop", CP_HELPERS + 1u, (unsigned long long)g_cp_parallel,
+         g_lat_drop_on ? "on" : "OFF: /data/ps5-fg-nodrop", (unsigned long long)g_late_drops,
+         g_late_drop_on ? (late_hook_drains() ? "on; FSR3 drains in the hook" : "on") : "OFF: /data/ps5-fg-nolatedrop",
+         CP_HELPERS + 1u, (unsigned long long)g_cp_parallel,
          (unsigned long long)g_cp_alone, !g_cp.ready ? "helpers did not start" : g_cp_on ? "on" : "OFF: /data/ps5-fg-onecopy",
          g_lat_naps ? (double)g_lat_nap_ns / 1e3 / (double)g_lat_naps : 0.0,
          g_ls_n[1] ? (double)g_ls_ns[1] / 1e6 / (double)g_ls_n[1] : 0.0, (double)g_ls_max[1] / 1e6,
