@@ -524,6 +524,8 @@ static int menu_render_launch_top(void);
 static bool g_taa_launched = false;
 /* this launch runs PSSR at 50 % on a Pro (/data/ps5-fg/switches/patch-pssr-50 at the module's start; V0.10 TEST 3) */
 static bool g_p50_launched = false;
+/* this launch runs PSSR at the game's own size on a Pro (/data/ps5-fg/switches/patch-pssr-35-off; V0.10 TEST 5I) */
+static bool g_pnat_launched = false;
 static int g_render_size = 0;       /* the Render resolution picked: MD_RENDER_VALS' index (0 1440P, 1 1080P, 2 720P) */
 static int g_render_top_shown = -1; /* the Render row's first value (MD_RENDER_VALS) when its row was last built */
 static int g_out_pick = OUT_1440;   /* the Output picked (OUT_1440 / OUT_4K) */
@@ -683,6 +685,7 @@ static void menu_refresh(void)
     s.pro = g_menu_model == 2;
     s.pro_taa = g_taa_launched;
     s.pro_p50 = g_p50_launched;
+    s.pro_pnat = g_pnat_launched;
     s.out_off = out_off;
     s.ups_stuck = menu_upscaler_stuck();
     s.ups_greyed = menu_upscaler_greyed();
@@ -1006,7 +1009,7 @@ static void menu_read_switches(void)
                      : flag_on("patch-fov-120") ? 2
                      : flag_on("patch-fov-110") ? 1
                                                 : 0;
-    g_ival[IT_TAAMODE] = flag_on("patch-ps5-preset-taa") ? 2 : flag_on("patch-pssr-50") ? 1 : 0; /* 35 / 50 / TAA */
+    g_ival[IT_TAAMODE] = flag_on("patch-ps5-preset-taa") ? 2 : flag_on("patch-pssr-50") ? 1 : flag_on("patch-pssr-35-off") ? 3 : 0; /* 35 / 50 / TAA / NATIVE */
     g_ival[IT_PROGFX] = flag_on("patch-ps5-preset-off") ? 1 : 0; /* a Pro with PSSR: PS5 (default) / PS5 PRO graphics */
     g_ival[IT_RES] = flag_on("profile-perf") ? 3 : flag_on("profile-fast") ? 2 : flag_on("profile-balanced") ? 1 : 0;
     g_ival[IT_AUTO] = flag_on("noauto") ? 1 : 0; /* ON unless /data/ps5-fg/switches/noauto (native/auto) */
@@ -1085,8 +1088,10 @@ static void menu_write_switches(void)
     flag_set("patch-fov-140", g_ival[IT_FOV] == 4);
     flag_set("patch-ps5-preset-taa", g_ival[IT_TAAMODE] == 2); /* TAA mode on a Pro (native/one/patches.inc) */
     flag_set("patch-pssr-50", g_ival[IT_TAAMODE] == 1);        /* PSSR at 50 % on a Pro, in place of 35 % */
+    flag_set("patch-pssr-35-off", g_ival[IT_TAAMODE] == 3);    /* TEST 5I: PSSR NATIVE - neither 35 % nor 50 %, the game's own size */
     /* the Pro's own graphics settings with PSSR (2026-12-05, owner: "guys who want their ray trace shadows back"):
-     * native/one/patches.inc leaves the built-in "PS5 preset on PS5 Pro with PSSR" out. Next launch. */
+     * native/one/patches.inc leaves the built-in "PS5 preset on PS5 Pro with PSSR" out; with GAME TAA (TEST 5I) the same
+     * 22 places of the TAA patch. Next launch. */
     flag_set("patch-ps5-preset-off", g_ival[IT_PROGFX] == 1);
     /* the launch render resolution (QUALITY: the game's own 1440p): written into the game at the next launch */
     /* no Launch resolution row any more: the game launches at its own size, RENDER RESOLUTION picks the render live */
@@ -1957,6 +1962,7 @@ static void menu_install(void)
      * One change from the launch size, which is the clean one. The Render resolution row changes it from there. */
     g_taa_launched = g_menu_model == 2 && flag_on("patch-ps5-preset-taa");
     g_p50_launched = g_menu_model == 2 && !g_taa_launched && flag_on("patch-pssr-50");
+    g_pnat_launched = g_menu_model == 2 && !g_taa_launched && !g_p50_launched && flag_on("patch-pssr-35-off");
 #if G6_MVVIEW
     if (g_taa_launched && sw_on(UL_FLAG_KEEP))
     {

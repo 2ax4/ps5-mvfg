@@ -73,6 +73,24 @@ static int gp_keep_pssr(void) {
     struct stat st;
     return stat("/data/ps5-fg/switches/nopssr", &st) != 0 && !gp_taa_mode();
 }
+static int gp_on(const char *id);
+/* V0.10 TEST 5I (owner, 2026-12-06: "we should also allow pro graphics when on taa"): the menu's Graphics row PS5 PRO
+ * (/data/ps5-fg/switches/patch-ps5-preset-off) with GAME TAA. The TAA patch is the PSSR preset's 22 places (the graphics
+ * configuration: make_xml.py ps5_preset) and 22 more reads of the "is this a Pro" byte; with PS5 PRO the 22 of the
+ * preset are left out, as the row already leaves the whole PSSR preset out with PSSR - the Pro's own graphics
+ * configuration with the game's own TAA. 1 = a line of "ps5-preset-taa" this launch leaves as the game has it. */
+static int gp_pro_taa_skip(const struct gp_patch *p, const struct gp_line *ln) {
+    if (strcmp(p->id, "ps5-preset-taa") != 0 || !gp_on("ps5-preset-off"))
+        return 0;
+    for (int i = 0; i < GP_COUNT; i++)
+        if (strcmp(GP_PATCHES[i].id, "ps5-preset") == 0) {
+            for (uint32_t l = 0; l < GP_PATCHES[i].nlines; l++)
+                if (GP_PATCHES[i].lines[l].addr == ln->addr)
+                    return 1;
+            return 0;
+        }
+    return 0;
+}
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
 static int gp_pssr_plan(pid_t pid, uintptr_t base, int say) {
@@ -490,18 +508,24 @@ int one_patch_game(int pid) {
         if (!want[i])
             continue;
         const struct gp_patch *p = &GP_PATCHES[i];
-        uint32_t orig = 0, already = 0;
+        uint32_t orig = 0, already = 0, used = 0; /* used: the lines this launch writes (gp_pro_taa_skip) */
         for (uint32_t l = 0; l < p->nlines; l++) {
             const struct gp_line *ln = &p->lines[l];
+            if (gp_pro_taa_skip(p, ln))
+                continue;
+            used++;
             if (rd((pid_t)pid, base + ln->addr - GP_BASE, cur, ln->len) != 0)
                 break;
             orig += memcmp(cur, ln->orig, ln->len) == 0;
             already += memcmp(cur, ln->patch, ln->len) == 0;
         }
+        if (used != p->nlines)
+            out("game patches: Graphics PS5 PRO with GAME TAA (/data/ps5-fg/switches/patch-ps5-preset-off): \"%s\" without "
+                "the PS5 preset's %u places - the Pro's own graphics with the game's TAA\n", p->name, p->nlines - used);
         const char *what;
-        if (already == p->nlines)
+        if (already == used)
             what = "already in place";
-        else if (orig + already != p->nlines)
+        else if (orig + already != used)
             what = "SKIPPED: the game's bytes differ (another build or another patch)";
         else {
             /* each line not in place yet, in pieces of at most 64 bytes (up_write: wr() refuses more - the Field of
@@ -514,6 +538,8 @@ int one_patch_game(int pid) {
             for (uint32_t l = 0; l < p->nlines && !failed; l++) {
                 const struct gp_line *ln = &p->lines[l];
                 const uintptr_t at = base + ln->addr - GP_BASE;
+                if (gp_pro_taa_skip(p, ln))
+                    continue; /* the PS5 preset's place, left as the game has it (Graphics PS5 PRO) */
                 if (rd((pid_t)pid, at, cur, ln->len) == 0 && memcmp(cur, ln->patch, ln->len) == 0)
                     continue; /* already these bytes */
                 wrote[nw++] = l;
@@ -537,7 +563,7 @@ int one_patch_game(int pid) {
                 what = why;
             }
         }
-        out("game patches: %s (%u sites): %s\n", p->name, p->nlines, what);
+        out("game patches: %s (%u sites): %s\n", p->name, used, what);
     }
     if (restore)
         gp_pssr_restore((pid_t)pid, base);

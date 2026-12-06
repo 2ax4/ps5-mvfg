@@ -78,6 +78,7 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     s.pro = getenv("MD_PRO") != nullptr;         /* MD_PRO=1: a PS5 Pro (the Upscaling page's first row) */
     s.pro_taa = getenv("MD_PRO_TAA") != nullptr; /* MD_PRO_TAA=1: launched in the Pro's TAA mode */
     s.pro_p50 = getenv("MD_PRO_P50") != nullptr; /* MD_PRO_P50=1: launched with PSSR at 50 % */
+    s.pro_pnat = getenv("MD_PRO_PNAT") != nullptr; /* MD_PRO_PNAT=1: launched with PSSR at the game's own size */
     s.render_off = v[IT_UPSCALER] != UPS_TAA; /* the Render resolution row greyed while the Upscaler is OFF */
     s.out_off = v[IT_UPSCALER] != UPS_TAA; /* the Output row greyed while the Upscaler is OFF */
     s.ups_stuck = false;
@@ -167,7 +168,12 @@ int main(int argc, char **argv)
     check("render off", 0, MD_RENDER_OFF_HELP);
     check("output off", 0, MD_OUT_OFF_HELP);
     check("pro graphics", 0, MD_PROGFX_HELP[0]), check("pro graphics", 1, MD_PROGFX_HELP[1]);
-    check("pro graphics taa", 0, MD_PROGFX_TAA_HELP);
+    check("pro graphics taa", 0, MD_PROGFX_TAA_HELP[0]), check("pro graphics taa", 1, MD_PROGFX_TAA_HELP[1]);
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            if (MD_UPS_PRO_NEXT_HELP[i][j])
+                check("pro upscaler next", i * 4 + j, MD_UPS_PRO_NEXT_HELP[i][j]);
+    check("render pssr native", 0, MD_RENDER_PSSRNAT_PRO_HELP);
     for (int page = 0; page < MD_PAGES; page++)
     {
         int n = 0;
