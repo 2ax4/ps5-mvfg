@@ -25,6 +25,13 @@
 #define CAL_MAX_W 2560u
 #define CAL_MAX_H 1440u
 #define CAL_MV_BYTES ((size_t)CAL_MAX_W * CAL_MAX_H * 8u)
+/* 2026-12-06 (car-edges): the recorder failed on 440ad29 ("buffer 1/1 (33423360 bytes) -> -2: no room", even with
+ * sharpening off): each motion slot was sized for a 2560x1440 render (29.5 MB) while the render is 1280x720 or
+ * 1344x756 (7.4 / 8.1 MB). The slots are now sized for the render size when they are allocated (~21 MB back per slot,
+ * ~64 MB for three), and a frame whose motion texture is larger than that is not captured (logged; the buffers are
+ * kept once allocated, so a resolution change needs a game restart to size them again). */
+static size_t g_cal_mv_bytes = CAL_MV_BYTES;
+static uint32_t g_cal_cap_w = CAL_MAX_W, g_cal_cap_h = CAL_MAX_H;
 #define CAL_FLIPS 16
 
 enum
@@ -232,13 +239,26 @@ static bool cal_alloc(void)
     const char *const L = "/data/ps5-fg/logs/ps5-worker.txt";
     g_cal_alloc_tried = true;
     g_cal_n = CAL_N;
+    {
+        /* the slots' size: this render's (CAL_MAX_W x CAL_MAX_H when it is not known yet) */
+        uint32_t words[3][8], w = 0, h = 0;
+        uint64_t in[22];
+        g_cal_cap_w = CAL_MAX_W, g_cal_cap_h = CAL_MAX_H;
+        if (mv_snapshot(words, in))
+        {
+            mv_desc_size(words[0][1], words[0][2], &w, &h);
+            if (w >= 64u && h >= 64u && w <= CAL_MAX_W && h <= CAL_MAX_H)
+                g_cal_cap_w = w, g_cal_cap_h = h;
+        }
+        g_cal_mv_bytes = (size_t)g_cal_cap_w * g_cal_cap_h * 8u;
+    }
     const uint64_t t0 = tsc();
     for (int i = 0; i < (int)g_cal_n; i++)
     {
         for (int kind = 0; kind < 2; kind++)
         {
             VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            bci.size = kind == 0 ? CAL_MV_BYTES : (VkDeviceSize)g_buf_bytes;
+            bci.size = kind == 0 ? (VkDeviceSize)g_cal_mv_bytes : (VkDeviceSize)g_buf_bytes;
             bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
             VmaAllocationCreateInfo aci = {};
             aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -280,7 +300,7 @@ static bool cal_alloc(void)
             {
                 g_cal_mv[i] = info.pMappedData;
                 /* phase 0's rule: clean the CPU's lines before the GPU's first write */
-                ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES);
+                ps5vk_flush_cpu_cache(g_cal_mv[i], g_cal_mv_bytes);
                 VkDescriptorImageInfo ii[2] = {};
                 VkWriteDescriptorSet w[3] = {};
                 for (int k = 0; k < 2; k++)
@@ -294,7 +314,7 @@ static bool cal_alloc(void)
                     w[k].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                     w[k].pImageInfo = &ii[k];
                 }
-                VkDescriptorBufferInfo dbi = {buffer, 0, CAL_MV_BYTES};
+                VkDescriptorBufferInfo dbi = {buffer, 0, (VkDeviceSize)g_cal_mv_bytes};
                 w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 w[2].dstSet = g_cal_sets[i];
                 w[2].dstBinding = 2;
@@ -314,7 +334,7 @@ static bool cal_alloc(void)
                 g_cal_frame[i] = info.pMappedData;
         }
     }
-    flog(L, "mvcalib: %u x (%zu + %llu) bytes allocated in %llu ms\n", g_cal_n, CAL_MV_BYTES,
+    flog(L, "mvcalib: %u x (%zu (%ux%u) + %llu) bytes allocated in %llu ms\n", g_cal_n, g_cal_mv_bytes, g_cal_cap_w, g_cal_cap_h,
          (unsigned long long)g_buf_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     return true;
 }
@@ -375,12 +395,12 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
         return;
     uint32_t w = 0, h = 0;
     mv_desc_size(words[0][1], words[0][2], &w, &h);
-    if (w > CAL_MAX_W || h > CAL_MAX_H || w < 64u || h < 64u)
+    if (w > CAL_MAX_W || h > CAL_MAX_H || w < 64u || h < 64u || (size_t)w * h * 8u > g_cal_mv_bytes)
     {
         static uint32_t said_w = 0, said_h = 0;
         if (w != said_w || h != said_h)
-            flog("/data/ps5-fg/logs/ps5-worker.txt", "mvcalib: motion texture %ux%u is outside 64x64 .. %ux%u - not "
-                 "captured\n", w, h, CAL_MAX_W, CAL_MAX_H);
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "mvcalib: motion texture %ux%u is outside 64x64 .. %ux%u (the slots: "
+                 "%ux%u) - not captured\n", w, h, CAL_MAX_W, CAL_MAX_H, g_cal_cap_w, g_cal_cap_h);
         said_w = w;
         said_h = h;
         return;
@@ -450,7 +470,7 @@ static void cal_after_present(uint64_t seq, bool ran, const void *frame, bool hd
     uint32_t empty_mask = 0;
     for (uint32_t i = 0; ok && i < g_cal_n; i++)
     {
-        ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES);
+        ps5vk_flush_cpu_cache(g_cal_mv[i], g_cal_mv_bytes);
         const uint32_t *w = (const uint32_t *)g_cal_mv[i];
         const size_t n = (size_t)g_cal_w[i] * g_cal_h[i] * 2u; /* the words this frame's size filled */
         uint32_t nz = 0;
@@ -508,7 +528,7 @@ static void cal_save(void)
     const uint64_t t0 = tsc();
     for (int i = 0; i < (int)g_cal_n; i++)
     {
-        ps5vk_flush_cpu_cache(g_cal_mv[i], CAL_MV_BYTES); /* the GPU wrote it; its lines were clean */
+        ps5vk_flush_cpu_cache(g_cal_mv[i], g_cal_mv_bytes); /* the GPU wrote it; its lines were clean */
         char path[96];
         snprintf(path, sizeof(path), "/data/ps5-fg/captures/ps5-cal-mv-%d-%llu.bin", i, (unsigned long long)g_cal_seq[i]);
         cal_write_file(path, g_cal_mv[i], (size_t)g_cal_w[i] * g_cal_h[i] * 8u);
