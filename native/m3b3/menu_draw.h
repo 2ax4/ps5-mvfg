@@ -474,8 +474,9 @@ struct md_view
     int theme = 0; /* the style (MD_THEME_NAMES): 0 the classic one (md_render_classic), the rest menu_themes.h */
 };
 /* the menu's styles, in the order Triangle steps through them (Square: back). The pick is kept as
- * /data/ps5-fg/switches/menu-style-<slug> (none: CLASSIC; menu.inc) */
+ * /data/ps5-fg/switches/menu-style-<slug> (none: MD_THEME_DEFAULT; menu.inc) */
 #define MD_THEMES 11
+#define MD_THEME_DEFAULT 1 /* REFINED: a new install's style (owner, 2026-12-06) */
 static const char *const MD_THEME_NAMES[MD_THEMES] = {"CLASSIC", "REFINED", "TILES",    "NEON MAX", "SUNSET", "CYBER",
                                                       "CLEAN",   "LUXE",    "TERMINAL", "AURORA",   "RACING"};
 static const char *const MD_THEME_SLUGS[MD_THEMES] = {"classic", "refined", "tiles",    "neon-max", "sunset", "cyber",

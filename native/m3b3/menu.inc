@@ -49,9 +49,9 @@ static volatile int g_ival[IT_COUNT] = {}; /* every row's value (menu_draw.h IT_
 static volatile bool g_menu_open = false;
 static volatile int g_menu_page = 0;
 static volatile int g_menu_sel = 0;
-/* the menu's look (menu_draw.h MD_THEME_NAMES; 0 CLASSIC): Triangle / Square on the open menu. Kept as
- * /data/ps5-fg/switches/menu-style-<slug>, not in the presets (MP_KEYS) */
-static volatile int g_menu_style = 0;
+/* the menu's look (menu_draw.h MD_THEME_NAMES; MD_THEME_DEFAULT REFINED until one is picked): Triangle / Square on the
+ * open menu. Kept as /data/ps5-fg/switches/menu-style-<slug>, not in the presets (MP_KEYS) */
+static volatile int g_menu_style = MD_THEME_DEFAULT;
 static volatile uint32_t g_menu_style_req = 0; /* bumped on a style press: the worker writes the switches (menu_poll) */
 static uint32_t g_menu_style_done = 0;
 static volatile uint32_t g_menu_change = 1; /* bumped on every visible change (the menu is drawn again) */
@@ -1092,23 +1092,23 @@ static void menu_read_switches(void)
     g_out_pick = flag_on("output-4k") ? OUT_4K : OUT_1440;
     g_render_size = flag_on("render-720") ? 2 : flag_on("render-1080") ? 1 : 0; /* MD_RENDER_VALS */
     g_ival[IT_LODBIAS] = flag_on("lodbias-auto") ? 1 : 0; /* lod_bias.inc reads it live */
-    int style = 0; /* the first menu-style-* switch on; none: CLASSIC */
-    for (int k = 1; k < MD_THEMES && !style; k++)
+    int style = -1; /* the first menu-style-* switch on; none: MD_THEME_DEFAULT (REFINED) */
+    for (int k = 0; k < MD_THEMES && style < 0; k++)
     {
         char n[48];
         snprintf(n, sizeof(n), "menu-style-%s", MD_THEME_SLUGS[k]);
         if (flag_on(n))
             style = k;
     }
-    g_menu_style = style;
+    g_menu_style = style < 0 ? MD_THEME_DEFAULT : style;
     mp_load_user();
 }
-/* the worker: the menu's style (one switch a style but CLASSIC; none on for CLASSIC) - only these switches, so a
- * style press touches nothing else */
+/* the worker: the menu's style, one switch a style (CLASSIC's too: none on is the default, REFINED) - only these
+ * switches, so a style press touches nothing else */
 static void menu_write_style(void)
 {
     const int style = g_menu_style;
-    for (int k = 1; k < MD_THEMES; k++)
+    for (int k = 0; k < MD_THEMES; k++)
     {
         char n[48];
         snprintf(n, sizeof(n), "menu-style-%s", MD_THEME_SLUGS[k]);

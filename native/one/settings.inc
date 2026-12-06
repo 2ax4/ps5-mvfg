@@ -126,7 +126,8 @@ static const struct {
     {ST_G_OVERLAY, "stats", "the stats overlay"},
     {ST_G_OVERLAY, "graph", "Tuning > Frame time graph: time between frames on screen, live; each hitch logged to ps5-fg-hitches.txt"},
     /* the menu's look (m3b3/menu.inc menu_write_style): Triangle / Square on the open menu, one at a time */
-    {ST_G_OVERLAY, "menu-style-refined", "the in-game menu's look: REFINED (none of these on: CLASSIC)"},
+    {ST_G_OVERLAY, "menu-style-classic", "the in-game menu's look: CLASSIC (none of these on: REFINED)"},
+    {ST_G_OVERLAY, "menu-style-refined", "the in-game menu's look: REFINED"},
     {ST_G_OVERLAY, "menu-style-tiles", "the in-game menu's look: TILES"},
     {ST_G_OVERLAY, "menu-style-neon-max", "the in-game menu's look: NEON MAX"},
     {ST_G_OVERLAY, "menu-style-sunset", "the in-game menu's look: SUNSET"},
