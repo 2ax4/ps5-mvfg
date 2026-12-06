@@ -24,7 +24,7 @@ static const char *const FG_CLEANUP_NAMES[] = {
     "uimaskdebug", /* the UI masks drawn magenta / cyan: the menu's UI mask SHOW now lasts one session */
     "uidesc.txt",  /* a hand-written UI layer, which overrides the automatic search */
     /* captures and dumps */
-    "capture", "replay", "dcbdump", "dcbdump-deep", "dcbdump-noheap", "thunt.txt",
+    "capture", "hitchdump", "replay", "dcbdump", "dcbdump-deep", "dcbdump-noheap", "thunt.txt",
     "mv-calib",
     /* test overrides */
     "allow-weather-fix"};

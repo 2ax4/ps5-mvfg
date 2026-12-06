@@ -1350,6 +1350,7 @@ static uint32_t menu_pad_merge(int32_t handle, uint32_t b, uint64_t now)
 }
 static int32_t menu_pad_hook(int32_t handle, void *data)
 {
+    hitch_pad(tsc()); /* the game's frame starts (TEST 5C), before anti-lag's sleep */
     antilag_on_pad_pre(handle, g_menu_open);
     const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
     g_menu_pad_calls++;

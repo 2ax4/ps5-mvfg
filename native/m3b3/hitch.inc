@@ -60,6 +60,34 @@ static volatile uint8_t g_ht_kind = 255;
 static uint64_t g_ht_kseq = 0, g_ht_take = 0;
 static uint32_t g_ht_kgens = 0;
 
+/* TEST 5C (2026-12-06): owner, PSSR 35 % + Graphics PS5, 40 -> 120: EARLY looks "spastic", LATE fluid, 0 holds in
+ * both - every refresh got its new frame on time, and one capture set per timing (cap5b / cap5c, camera spun by the test
+ * pad) put the generated frames right (1/3, 2/3) and as sharp as LATE's. What a single set cannot show is the game's own
+ * frame time: it moves the camera by the time it measures between its frames, so frames that start unevenly move
+ * unevenly on an even screen. The game reads the controller once per simulation frame (antilag.inc: Sim(N+1) on its
+ * worker pool calls scePadReadState once a frame, beside Render(N)): menu_pad_hook stamps each read (reads within 5 ms
+ * of the last one are the same frame), and the second's line gets the spread of those intervals, of the hook's
+ * releases and of the real frames on screen. /data/ps5-fg/switches/hitchdump (made again for each dump): the last
+ * HT_DUMP_FRAMES frames, one line each, and the controller reads among them. */
+#define HT_PAD 512u
+#define HT_DUMP_FRAMES 100u
+static volatile uint64_t g_ht_pad_t[HT_PAD];
+static volatile uint64_t g_ht_pad_n = 0, g_ht_pad_last = 0;
+/* menu_pad_hook, before the game's read (and before anti-lag's sleep) */
+static void hitch_pad(uint64_t now)
+{
+    if (!g_ht_on || !g_tsc_hz)
+        return;
+    uint64_t last = __atomic_load_n(&g_ht_pad_last, __ATOMIC_ACQUIRE);
+    if (last && now >= last && now - last < g_tsc_hz / 200u) /* 5 ms: the same frame (another handle, a re-read) */
+        return;
+    if (!__atomic_compare_exchange_n(&g_ht_pad_last, &last, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return; /* another thread stamped this frame */
+    const uint64_t i = __atomic_load_n(&g_ht_pad_n, __ATOMIC_ACQUIRE);
+    g_ht_pad_t[i % HT_PAD] = now;
+    __atomic_store_n(&g_ht_pad_n, i + 1u, __ATOMIC_RELEASE);
+}
+
 /* the flip hook, frame seq released to the GPU */
 static inline void hitch_hook(uint64_t seq, uint64_t in, uint64_t due, uint64_t out)
 {
@@ -173,6 +201,106 @@ static int ht_block_line(char *o, size_t n, uint64_t seq, uint64_t ref, uint64_t
 static uint32_t g_ht_dumps = 0, g_ht_lines = 0;
 static uint64_t g_ht_next_line = 0, g_ht_sum_seq = 0, g_ht_sum_holds = 0;
 static bool g_ht_started = false;
+static uint64_t g_ht_pad_read = 0, g_ht_pad_prev = 0; /* the controller stamps taken into the lines so far */
+static bool g_ht_dump_seen = false;
+static uint32_t g_ht_frame_dumps = 0;
+
+/* intervals: count, mean, spread, extremes, and how many are more than 3 ms off the frame period */
+struct ht_ivl
+{
+    uint32_t n, off;
+    double sum, sq, mn, mx;
+};
+static inline void ht_ivl_add(ht_ivl &v, double d, double period)
+{
+    if (v.n == 0)
+        v.mn = v.mx = d;
+    v.n++, v.sum += d, v.sq += d * d;
+    if (d < v.mn)
+        v.mn = d;
+    if (d > v.mx)
+        v.mx = d;
+    if (d > period + 3.0 || d < period - 3.0)
+        v.off++;
+}
+static inline double ht_ivl_sd(const ht_ivl &v)
+{
+    if (v.n < 2)
+        return 0.0;
+    const double m = v.sum / v.n, var = v.sq / v.n - m * m;
+    return var > 0.0 ? __builtin_sqrt(var) : 0.0;
+}
+
+/* /data/ps5-fg/switches/hitchdump appeared: frames from..to, one line each (times in ms from the first one's release),
+ * then the controller reads in that span */
+static void hitch_frame_dump(uint64_t from, uint64_t to)
+{
+    const ht_hook &h0 = g_ht_hook[from % HT_BLK];
+    const uint64_t ref = h0.seq == from ? h0.out : 0;
+    if (!ref)
+    {
+        flog(HT_LOG, "FRAME DUMP: frame %llu not recorded\n", (unsigned long long)from);
+        return;
+    }
+    g_ht_frame_dumps++;
+    flog(HT_LOG, "FRAME DUMP %u at %.2f s (%s timing): frames %llu..%llu, ms from frame %llu's release | in = the game's "
+                 "CPU at its flip, due = its grid point, out = released, done = frame done on the GPU, gen1 / gen2 / real = "
+                 "shown (VideoOut), ivl = from the frame before\n",
+         g_ht_frame_dumps, (double)ev_ms() / 1000.0, g_early ? "early" : "late", (unsigned long long)from,
+         (unsigned long long)to, (unsigned long long)from);
+    uint64_t prev_out = 0, prev_real = 0;
+    for (uint64_t s = from; s <= to; s++)
+    {
+        const ht_hook &h = g_ht_hook[s % HT_BLK];
+        const ht_block &b = g_ht_blk[s % HT_BLK];
+        char line[400];
+        int k = snprintf(line, sizeof(line), "  %llu |", (unsigned long long)s);
+        if (h.seq == s)
+        {
+            k += snprintf(line + k, sizeof(line) - (size_t)k, " in %+.1f due %+.1f out %+.1f (ivl %.1f) |", ht_ms(h.in, ref),
+                          ht_ms(h.due, ref), ht_ms(h.out, ref), prev_out ? ht_ms(h.out, prev_out) : 0.0);
+            prev_out = h.out;
+        }
+        else
+            k += snprintf(line + k, sizeof(line) - (size_t)k, " hook - |"), prev_out = 0;
+        if (b.seq == s)
+        {
+            const uint64_t g1 = b.sent[0] ? ht_shown_at(b.cnt[0]) : 0, g2 = b.sent[1] ? ht_shown_at(b.cnt[1]) : 0,
+                           re = b.sent[2] ? ht_shown_at(b.cnt[2]) : 0;
+            k += snprintf(line + k, sizeof(line) - (size_t)k,
+                          " done %+.1f | gens %u | gen1 %+.1f gen2 %+.1f real %+.1f (ivl %.1f)", ht_ms(b.done, ref), b.gens,
+                          g1 ? ht_ms(g1, ref) : 0.0, g2 ? ht_ms(g2, ref) : 0.0, re ? ht_ms(re, ref) : 0.0,
+                          re && prev_real ? ht_ms(re, prev_real) : 0.0);
+            prev_real = re;
+        }
+        else
+            k += snprintf(line + k, sizeof(line) - (size_t)k, " block -"), prev_real = 0;
+        flog(HT_LOG, "%s\n", line);
+    }
+    /* the controller reads from the first frame's release on */
+    const uint64_t n = __atomic_load_n(&g_ht_pad_n, __ATOMIC_ACQUIRE);
+    uint64_t i = n > HT_PAD - 16u ? n - (HT_PAD - 16u) : 0;
+    while (i < n && g_ht_pad_t[i % HT_PAD] < ref)
+        i++;
+    char line[512];
+    int k = snprintf(line, sizeof(line), "  controller reads (ms from frame %llu's release, interval):",
+                     (unsigned long long)from);
+    uint64_t prev = 0;
+    uint32_t on_line = 0;
+    for (; i < n; i++)
+    {
+        const uint64_t t = g_ht_pad_t[i % HT_PAD];
+        k += snprintf(line + k, sizeof(line) - (size_t)k, " %+.1f (%.1f)", ht_ms(t, ref), prev ? ht_ms(t, prev) : 0.0);
+        prev = t;
+        if (++on_line == 10 || k > (int)sizeof(line) - 40)
+        {
+            flog(HT_LOG, "%s\n", line);
+            k = snprintf(line, sizeof(line), "   "), on_line = 0;
+        }
+    }
+    if (on_line)
+        flog(HT_LOG, "%s\n", line);
+}
 /* the housekeeping thread (every 20 ms) */
 static void hitch_poll(void)
 {
@@ -183,14 +311,19 @@ static void hitch_poll(void)
     {
         g_ht_started = true;
         (void)unlink(HT_LOG);
-        flog(HT_LOG, "hitch recorder (V0.10 TEST 5b): a hold = two of our flips shown >= 1.5 refreshes apart | refresh "
+        flog(HT_LOG, "hitch recorder (V0.10 TEST 5c): a hold = two of our flips shown >= 1.5 refreshes apart | refresh "
                      "%.3f ms | per second: holds, gen1 lead (sent -> shown) min/avg/max, frame (released -> done), block "
                      "(done -> block done), to gen1 (block done -> sent), q (VideoOut's queue after gen1), late (game CPU "
-                     "past its grid point) | times in ms\n",
-             (double)g_vblank_ticks * 1000.0 / (double)g_tsc_hz);
+                     "past its grid point), sim (the game's controller reads, once a frame: count, interval avg / sd / min "
+                     "/ max, off = more than 3 ms off the frame period), out (the hook's releases: interval sd / max), shown "
+                     "(the real frames on screen: interval sd / max) | times in ms | /data/ps5-fg/switches/hitchdump: the "
+                     "last %u frames, one line each\n",
+             (double)g_vblank_ticks * 1000.0 / (double)g_tsc_hz, HT_DUMP_FRAMES);
         g_ht_next_line = now + g_tsc_hz;
         g_ht_sum_seq = __atomic_load_n(&g_ht_last_seq, __ATOMIC_ACQUIRE);
         g_ht_sum_holds = __atomic_load_n(&g_ht_holds, __ATOMIC_ACQUIRE);
+        g_ht_pad_read = __atomic_load_n(&g_ht_pad_n, __ATOMIC_ACQUIRE), g_ht_pad_prev = 0;
+        g_ht_dump_seen = sw_on("/data/ps5-fg/switches/hitchdump");
     }
     /* a hold, 150 ms on (the block after it has been shown too): its dump */
     const uint64_t hc = __atomic_load_n(&g_ht_hold_cnt, __ATOMIC_ACQUIRE);
@@ -274,6 +407,45 @@ static void hitch_poll(void)
                 cp_max = c;
         }
     }
+    /* TEST 5C: the game's frame starts (controller reads), the hook's releases, the real frames on screen */
+    const double period = (double)g_period_ticks * 1000.0 / (double)g_tsc_hz;
+    ht_ivl sim = {}, rel = {}, shown = {};
+    {
+        const uint64_t n = __atomic_load_n(&g_ht_pad_n, __ATOMIC_ACQUIRE);
+        if (n - g_ht_pad_read > HT_PAD - 16u)
+            g_ht_pad_read = n - (HT_PAD - 16u), g_ht_pad_prev = 0;
+        for (; g_ht_pad_read < n; g_ht_pad_read++)
+        {
+            const uint64_t t = g_ht_pad_t[g_ht_pad_read % HT_PAD];
+            if (g_ht_pad_prev && t > g_ht_pad_prev)
+            {
+                const double d = ht_ms(t, g_ht_pad_prev);
+                if (d < 200.0)
+                    ht_ivl_add(sim, d, period);
+            }
+            g_ht_pad_prev = t;
+        }
+    }
+    for (uint64_t s = from; s <= to; s++)
+    {
+        const ht_hook &h = g_ht_hook[s % HT_BLK], &hp = g_ht_hook[(s - 1) % HT_BLK];
+        if (h.seq == s && hp.seq == s - 1 && h.out > hp.out)
+            ht_ivl_add(rel, ht_ms(h.out, hp.out), period);
+        const ht_block &b = g_ht_blk[s % HT_BLK], &bp = g_ht_blk[(s - 1) % HT_BLK];
+        if (b.seq == s && bp.seq == s - 1 && b.sent[2] && bp.sent[2])
+        {
+            const uint64_t r = ht_shown_at(b.cnt[2]), rp = ht_shown_at(bp.cnt[2]);
+            if (r > rp && rp)
+                ht_ivl_add(shown, ht_ms(r, rp), period);
+        }
+    }
+    /* the frame dump, once per appearance of the switch */
+    {
+        const bool d = sw_on("/data/ps5-fg/switches/hitchdump");
+        if (d && !g_ht_dump_seen && to >= HT_DUMP_FRAMES)
+            hitch_frame_dump(to - (HT_DUMP_FRAMES - 1u), to);
+        g_ht_dump_seen = d;
+    }
     g_ht_sum_seq = to;
     const uint64_t dh = holds - g_ht_sum_holds;
     g_ht_sum_holds = holds;
@@ -281,9 +453,11 @@ static void hitch_poll(void)
         return;
     g_ht_lines++;
     flog(HT_LOG, "%8.1f s | %2u blocks | holds %llu | gen1 lead %.1f / %.1f / %.1f | frame %.1f / %.1f | block %.1f / %.1f | "
-                 "to gen1 %.1f / %.1f | q %.2f | late %u%s\n",
+                 "to gen1 %.1f / %.1f | q %.2f | late %u | sim %u ivl %.1f sd %.2f min %.1f max %.1f off %u | out sd %.2f max "
+                 "%.1f | shown sd %.2f max %.1f%s\n",
          (double)ev_ms() / 1000.0, n_gen, (unsigned long long)dh, n_lead ? lead_min : 0.0,
          n_lead ? lead_sum / n_lead : 0.0, lead_max, n_fr ? fr_sum / n_fr : 0.0, fr_max, n_bl ? bl_sum / n_bl : 0.0,
-         bl_max, n_lead ? cp_sum / n_lead : 0.0, cp_max, n_lead ? q_sum / n_lead : 0.0, late,
-         g_early ? "" : " (late timing)");
+         bl_max, n_lead ? cp_sum / n_lead : 0.0, cp_max, n_lead ? q_sum / n_lead : 0.0, late, sim.n,
+         sim.n ? sim.sum / sim.n : 0.0, ht_ivl_sd(sim), sim.n ? sim.mn : 0.0, sim.n ? sim.mx : 0.0, sim.off, ht_ivl_sd(rel),
+         rel.n ? rel.mx : 0.0, ht_ivl_sd(shown), shown.n ? shown.mx : 0.0, g_early ? "" : " (late timing)");
 }

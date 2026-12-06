@@ -617,6 +617,7 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
 }
 
 #include "antilag.inc" /* Anti-Lag 2 / Reflex-style pre-input pacer (/data/ps5-fg/switches/antilag) */
+static void hitch_pad(uint64_t now); /* hitch.inc (TEST 5C): menu_pad_hook stamps the game's controller reads */
 #include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
 
 /* ---- spacing of the flips inside one block (VRR-safe, no switch) ----
