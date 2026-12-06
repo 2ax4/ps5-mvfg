@@ -1080,10 +1080,17 @@ void main()
         const ivec2 rhi = ivec2(pc.rw - 1u, pc.rh - 1u);
         /* screen-exit band (B's sample for this content is off-screen): the vector of the nearest scattered texel inward
          * along B's vector, so the band warps on with the field next to it (#182, capture fgcap-g4t) */
+        /* TEST 5O b (owner on 5O at speed: "still there... maybe not as prominent"): whether this content's B sample is
+         * off the screen, asked with B's own vector HERE, missed most of the band - B shows farther, slower road here
+         * (178 km/h: only below y ~1980 of a band from the seam at ~1870), and the band's upper part went to (1), A
+         * warped by A's own vectors, the frame before's motion: about half, so it lagged with the seam moved up. With
+         * the fix the band is every hole whose seam content (the scattered texel inward) would be off the screen in B. */
+        const bool exitFix = (pc.hud_mask & 2097152u) == 0u;
         if (hole && dot(mB0, mB0) > 64.0)
         {
             const vec2 qBt = c - (1.0 - pc.t) * mB0;
-            if (any(lessThan(qBt, vec2(0.0))) || any(greaterThanEqual(qBt, ofs)))
+            const bool offB = any(lessThan(qBt, vec2(0.0))) || any(greaterThanEqual(qBt, ofs));
+            if (offB || exitFix)
             {
                 const vec2 d = normalize(mB0) * 12.0;
                 vec2 q = c;
@@ -1096,15 +1103,16 @@ void main()
                     if (keys.k[pc.half_ * RN + uint(rq.y) * RW + uint(rq.x)] != 0u)
                     {
                         const vec4 gn = imageLoad(lvl0, rq);
-                        const vec2 qf = c + pc.t * gn.xy * pc.s;
-                        if (all(greaterThanEqual(qf, vec2(0.0))) && all(lessThan(qf, ofs)) &&
-                            dot(gn.xy, gn.xy) * pc.s * pc.s < 2560000.0)
+                        const vec2 me = gn.xy * pc.s;
+                        const vec2 qf = c + pc.t * me;
+                        const vec2 qBe = c - (1.0 - pc.t) * me;
+                        if ((offB || any(lessThan(qBe, vec2(0.0))) || any(greaterThanEqual(qBe, ofs))) &&
+                            all(greaterThanEqual(qf, vec2(0.0))) && all(lessThan(qf, ofs)) && dot(me, me) < 2560000.0)
                         {
                             v = gn;
                             exitBand = true;
                             aOwn = true;
-                            const vec2 me = gn.xy * pc.s;
-                            if ((pc.hud_mask & 2097152u) == 0u && dot(me, me) > 64.0)
+                            if (exitFix && dot(me, me) > 64.0)
                             {
                                 /* u: inward (B's sample of this content is off the screen the other way). The seam's
                                  * content (at q) is at be in B and at sa in A; each frame's own vectors 48 px further in
