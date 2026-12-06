@@ -97,6 +97,7 @@ const uint CUT = 0x40000000u;
 #define TAGS 256
 const uint OW = 3840u, OH = 2160u, MW = OW / 32u, MN = MW * OH;
 const uint UIM_TAG = 16u, UIS_STAMP = 21u, MVC_TAG = 224u, UIS_TAG = 32u;
+const uint STATS_TAG = 227u; /* TEST 5S: pass 7's sixth grid (FSR3 only), mvfg.inc FG_TAG_STATS */
 const uint TAG_SEEN = 240u; /* 240..243: the block the resolves (240, 241) and hole checks (242, 243) last ran for */
 const uint SAMP_OFF = 6u * MN, UIS_STAT = 64u;
 /* the self-check's grid point i (0..4095): 64 columns 60 px apart from x 30, 64 rows 33 px apart from y 16 */
@@ -858,7 +859,12 @@ void main()
          * a still edge. The scene has none while the camera moves; the HUD's text, bars and icons have many, in
          * both directions (a pan along a wire or a roof line gives still edges in one direction only). Offline on
          * seven real pairs: 0 and 0 with the HUD hidden, at least 21 and 8 with the element up. */
-        const ivec4 BOXES[5] = ivec4[5](ivec4(3495, 48, 3785, 205), BOX_BARS, BOX_POPUP, BOX_PHONE, BOX_NOTIF);
+        /* TEST 5S (Aznracer's PR #145): with FSR3 (ARC_HUD) a sixth grid, the upper part of the vehicle stats panel (name,
+         * speed, acceleration rows at 2940..3800 x 1100..1560, above the phone box) - its votes in tags.tag[STATS_TAG]
+         * (not 4 + 5: tag 9 is the NaN count), cleared with the others below, no hold counter; read by FSR3's resolve */
+        const ivec4 BOXES[6] = ivec4[6](ivec4(3495, 48, 3785, 205), BOX_BARS, BOX_POPUP, BOX_PHONE, BOX_NOTIF,
+                                        ivec4(2900, 1060, 3840, 1560));
+        const int nBoxes = (pc.hud_mask & ARC_HUD) != 0u ? 6 : 5;
         /* each box's grid: x from b.x + 4 while below b.z - 8 in steps of 12, y from b.y + 4 while below b.w - 8 in
          * steps of 10, numbered row by row and box after box; this invocation takes point i, i + stride, ... (one
          * point each with FG_HUD_GROUPS groups and today's boxes, more if the boxes ever outgrow it) */
@@ -869,7 +875,7 @@ void main()
         const uint stride = FG_HUD_GROUPS * 64u;
         uint i = gl_GlobalInvocationID.y * (FG_HUD_GROUPS * 8u) + gl_GlobalInvocationID.x;
         uint base = 0u;
-        for (int e = 0; e < 5; ++e)
+        for (int e = 0; e < nBoxes; ++e)
         {
             const ivec4 b = BOXES[e];
             const uint nx = uint(max((b.z - b.x - 12 + 11) / 12, 0)), ny = uint(max((b.w - b.y - 12 + 9) / 10, 0));
@@ -910,7 +916,7 @@ void main()
                     }
                 }
                 if (nv != 0u || nh != 0u) /* packed: horizontal in the low 16 bits, vertical in the high (<= ~4k each) */
-                    atomicAdd(tags.tag[4 + e], nv | (nh << 16));
+                    atomicAdd(tags.tag[e < 5 ? 4 + e : int(STATS_TAG)], nv | (nh << 16));
             }
             base += nx * ny;
         }
@@ -944,6 +950,7 @@ void main()
     }
     for (int i = 4; i < 9; ++i) /* 4..8 the packed votes (9 to 11: the motion-vector counts, kept) */
         tags.tag[i] = 0u;
+    tags.tag[STATS_TAG] = 0u; /* TEST 5S: the stats panel's votes (FSR3) */
     /* the boxes always on (bit 4, the default): no minimap / compass check - both count as up */
     if ((pc.hud_mask & 16u) != 0u)
     {

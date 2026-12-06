@@ -23,6 +23,7 @@ static const char *const FG_CLEANUP_NAMES[] = {
     "nominimapring", /* bsk193's car-edges */
     "fsr3-dbg", /* FSR3's generated pixels tinted by the branch that made them */
     "fsr3-noof", "fsr3-allbarriers", "fsr3-shadowmove", "lsfg-rawcheck",
+    "fsr3-noshadowhold", "fsr3-nocarrelight", "fsr3-nocarroad", "fsr3-nohudpanels", /* TEST 5S (PR #145) A/B */
     "uimaskdebug", /* the UI masks drawn magenta / cyan: the menu's UI mask SHOW now lasts one session */
     "uidesc.txt",  /* a hand-written UI layer, which overrides the automatic search */
     /* captures and dumps */

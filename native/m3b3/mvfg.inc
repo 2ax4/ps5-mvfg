@@ -60,6 +60,8 @@
 #define FG_TAG_UISTAT 64 /* 64..223: its brightness sums, 5 floats per invocation (HDR's check) */
 #define FG_TAG_MVC 224 /* 224..226: #153's 3-slot motion-corruption counters (PASS 0 / fi_mv_prep) - its 24..26 are
                        * UI motion's on main */
+#define FG_TAG_STATS 227 /* TEST 5S (PR #145): pass 7's sixth grid, the vehicle stats panel's votes (FSR3 only); cleared by
+                          * pass 7 half 0 with 4..8; read by fi_resolve.comp */
 
 struct fg_push
 {
@@ -2082,7 +2084,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                   (g_fg_no_edgetol ? 16777216u : 0u) /* bit 24: no edge tolerance for B's sample (TEST 5Q2) */ |
                   (g_fg_no_seamfeather ? 33554432u : 0u) /* bit 25: the exit band's seam not feathered (TEST 5Q3) */ |
                   (g_fg_no_bandgain ? 67108864u : 0u) /* bit 26: the exit band's brightness not matched (TEST 5Q5) */ |
-                  (g_fg_no_minimapring ? 134217728u : 0u) /* bit 27: r17/r18 skip nearhud's whole corner (23: bottom-boxes; 24-26: TEST 5Q5) */;
+                  (g_fg_no_minimapring ? 134217728u : 0u) /* bit 27: r17/r18 skip nearhud's whole corner (23 unused; 24-26: TEST 5Q5) */;
     /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
      * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
     if (!g_gen_early)

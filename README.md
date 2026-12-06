@@ -214,10 +214,12 @@ This project is built on its contributors' work. Thank you:
 - **[@unsuns06](https://github.com/unsuns06)**: base PS5 on 5.50 and the vblank fit (#100).
 - **[@iliyanpetevpetrov](https://github.com/iliyanpetevpetrov)**: firmware 13.40 and waiting for the hook's result
   (#130).
+- **[@Aznracer](https://github.com/Aznracer)**: 13.60 Pro tuning and packed HDR on 13.60 (#34); FSR3 on the 13.60 Pro
+  in HDR (#145): MOTION's shadow hold in FSR3, the re-light around the car, the road behind the car at speed, the
+  phone and vehicle stats panels, the compass bar and subtitles, and the SW HDR resolve built only when needed.
 - **[@JMUtechnologies](https://github.com/JMUtechnologies)** (4.50, #53), **[@Alez36](https://github.com/Alez36)**
-  (base PS5 13.60 report, #56), **[@Dreh42](https://github.com/Dreh42)** (base PS5 13.60 memory findings, #5),
-  **[@emrankha97](https://github.com/emrankha97)** (13.60 Pro with PSSR, #33) and
-  **[@Aznracer](https://github.com/Aznracer)** (13.60 Pro tuning and packed HDR on 13.60, #34).
+  (base PS5 13.60 report, #56), **[@Dreh42](https://github.com/Dreh42)** (base PS5 13.60 memory findings, #5) and
+  **[@emrankha97](https://github.com/emrankha97)** (13.60 Pro with PSSR, #33).
 - **[@Lilpez](https://github.com/Lilpez)** ([LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen), GPL-3.0): the
   motion-blur-off patch as applied there, the "Lighter shadows" patch sites (its GFX_FIX), the launch-time GPU-memory
   cut and its base PS5 13.60 results, the Guard method behind the character guard, and ideas this project adopted

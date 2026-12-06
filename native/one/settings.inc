@@ -184,6 +184,10 @@ static const struct {
     {ST_G_DIAG, "fsr3-dbg", "FSR3: each pixel tinted by the branch that made it (live)"},
     {ST_G_DIAG, "fsr3-shadowmove", "FSR3 A/B: shadows on moving ground (compiled out on the console: changes nothing)"},
     {ST_G_DIAG, "fsr3-nofillfix", "FSR3: the old hole fill, without the car bumper fix (live; the fix is on by default)"},
+    {ST_G_DIAG, "fsr3-noshadowhold", "FSR3: without MOTION's shadow hold (TEST 5S, PR #145; live)"},
+    {ST_G_DIAG, "fsr3-nocarrelight", "FSR3: without the re-light around the car (TEST 5S, PR #145; live)"},
+    {ST_G_DIAG, "fsr3-nocarroad", "FSR3: without the road-behind-the-car fill and re-lit one-warp bands (TEST 5S, PR #145; live)"},
+    {ST_G_DIAG, "fsr3-nohudpanels", "FSR3: without the phone / stats panel, compass bar and subtitle rules (TEST 5S, PR #145; live)"},
 };
 /* a switch found in /data that is not in the list: its group by how its name starts */
 static const struct {
