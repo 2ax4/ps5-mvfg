@@ -189,7 +189,7 @@ int main(void) {
                                        "nouiover",     "fsr3-dbg",      "fsr3-noof",
                                        "fsr3-allbarriers", "fsr3-shadowmove", "lsfg-rawcheck",
                                        "uimaskdebug",  "capture",       "dcbdump",
-                                       "mv-calib",        "allow-weather-fix", "test-copy",  "noshadowedge",
+                                       "mv-calib",        "allow-weather-fix", "test-copy",  "noshadowedge", "noshadowhold", "nostillmean", "motion-nofillfix", "notemporal",
                                        "test-stage3",  "test-cavemove", "profile-s30",
                                        "profile-s27"};
     static const char *const STAY[] = {"testpad",      "nopssr",        "keep-pssr",

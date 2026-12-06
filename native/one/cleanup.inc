@@ -19,6 +19,7 @@ static const char *const FG_CLEANUP_NAMES[] = {
     "x2",       /* one generated frame, whatever the mode */
     "blend2", "gate", "onecmd", "nobarrier", "noearlysnap", "noheadfix",
     "nohudextra", "nolivestep", "nouimotion", "nouiover", "noshadowedge",
+    "noshadowhold", "nostillmean", "motion-nofillfix", "notemporal", /* bsk193's shadow merge (PR #1) */
     "fsr3-dbg", /* FSR3's generated pixels tinted by the branch that made them */
     "fsr3-noof", "fsr3-allbarriers", "fsr3-shadowmove", "lsfg-rawcheck",
     "uimaskdebug", /* the UI masks drawn magenta / cyan: the menu's UI mask SHOW now lasts one session */
