@@ -152,9 +152,11 @@ showing only the rows that apply now (a row that cannot change anything at the m
 - **Upscaling:** Upscaler (`OFF` / `GAME TAA`; on a Pro with PSSR: `PSSR 35%` / `GAME TAA`), Output (`1440P` / `4K`),
   Render resolution (`1440P` / `1080P` / `720P`, from the launch render down), Texture detail (`OFF` / `AUTO`), Keep
   after restart (`OFF` / `ON`).
-- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Skip intro logos, Dynamic
-  weather, Field of view (`110 %` .. `140 %`: a wider third-person view, next launch), Auto-launch (`OFF`: the
-  auto-launcher lets launches run without frame generation until it is started again), Your XML patches.
+- **Game patches:** Overlay (`STATS`, the game's own FPS counter, or both), Motion blur, Lighter shadows (`AUTO` /
+  `ON` / `OFF`: simpler shadows and fog for GPU headroom; `AUTO` is on by itself on a base PS5, off on a Pro; next
+  launch), Skip intro logos, Dynamic weather, Field of view (`110 %` .. `140 %`: a wider third-person view, next
+  launch), Auto-launch (`OFF`: the auto-launcher lets launches run without frame generation until it is started
+  again), Your XML patches.
 
 **Menu styles:** Triangle / Square step through 11 looks for the menu (CLASSIC, REFINED, TILES, NEON MAX, SUNSET,
 CYBER, CLEAN, LUXE, TERMINAL, AURORA, RACING); the footer names the one shown. Same rows, values and help in each; the
@@ -212,6 +214,7 @@ generator=fsr3       # motion | lsfg | fsr3
 sharpness=med        # off | low | med | high
 color=cinema         # off | subtle | vivid | cinema
 blur=off             # on | off
+lightgfx=auto        # auto | on | off (Lighter shadows; the built-in presets leave it alone)
 hud=detect           # detect | always | soft
 scenes=real          # real | blend
 guard=on             # on | off
@@ -273,7 +276,10 @@ game process may not call them. No GPU-usage reading is exposed, so the GPU cloc
 **Game patches without the PS Patch System** (the menu's Mode row and **Game patches** page): frame rate (Mode:
 UNLOCKED / 40 LOCK / FULL), 120 Hz output (Mode), the launch render resolution (`/data/ps5-fg/switches/profile-balanced|fast|perf`:
 1260p / 1188p / 1116p instead of the game's 1440p, display buffers stay 4K; no menu row since V0.9:
-Render resolution sets the render live), motion blur, the game's FPS counter, skip
+Render resolution sets the render live), motion blur, lighter shadows and volumetrics (LPZ Framegen's GFX_FIX sites, by
+way of Roospi22's #170: the shadow map at tier 1, the volumetrics' raymarch and light at tier 0, for GPU headroom; on by
+itself on a base PS5 unless `/data/ps5-fg/switches/patch-lightgfx-off`, on a Pro only with
+`/data/ps5-fg/switches/patch-lightgfx`), the game's FPS counter, skip
 intro logos (ZiZc3's patch), dynamic weather (HSgod's `weather_fix` + 181-cycle fix, experimental: `/data/ps5-fg/switches/patch-weather`) or the
 Story Mode Weather Fix (VI-Patch's Weather fix 3.3 by ZiZc3, TaPiOn- and idarius: the season follows the story chapter with
 the game's own season setter, 506 bytes of code at 0x0936a400 hooked at 0x0191bf25; `/data/ps5-fg/switches/patch-weather-story`; one
