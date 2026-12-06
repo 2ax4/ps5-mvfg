@@ -220,7 +220,7 @@ static bool cap_alloc(void)
     }
     g_cap_n = n;
     flog(L, "live: capture staging: %d images of %llu bytes (%s)\n", n, (unsigned long long)g_buf_bytes,
-         n >= 4 ? "one or two generated frames" : "one generated frame: 30 -> 60 sets only");
+         n >= 4 ? "one or two generated frames" : "room for one generated frame: a 40 -> 120 set keeps the first of its two");
     return true;
 }
 

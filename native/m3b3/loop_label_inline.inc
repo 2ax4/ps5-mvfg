@@ -117,6 +117,7 @@ static int g_cap_have = 0;        /* images of the set so far: 1 = real j-1, 2/3
 static uint64_t g_cap_seq0 = 0;   /* j-1 */
 static uint64_t g_cap_set_seq = 0; /* the complete set handed to the writer thread: j, its gens and target */
 static uint32_t g_cap_set_gens = 0, g_cap_set_target = 0;
+static uint32_t g_cap_set_keep = 0; /* of them, staged (V0.10 TEST 5G: 1 of 2 when there is room for 3 images only) */
 static volatile int g_capture_left = 0;
 static volatile int g_ui_real_left = 0; /* uicap: real frames captured alongside /data/ps5-fg/switches/ui-capture */
 static bool g_capture_flag_seen = false;
@@ -1896,6 +1897,14 @@ static void capture_image(const void *image, uint64_t seq, const char *kind, uin
     g_capture_index++;
 }
 
+/* how many of a block's generated frames a set keeps: all that fit beside its two real frames. A Pro with PSSR, FSR3
+ * and sharpening has room for 3 images only (mvcalib.inc cap_alloc), and a 40 -> 120 set needs 4: until TEST 5G no
+ * set ever completed there ("capture gave up", 2026-12-06 auto-drive A/B); now it keeps the first generated frame */
+static inline uint32_t cap_keep(uint32_t gens)
+{
+    const int room = g_cap_n - 2;
+    return room <= 0 ? 0u : (gens < (uint32_t)room ? gens : (uint32_t)room);
+}
 static void present_now(const present_job &j)
 {
     const uint64_t t0 = tsc();
@@ -1951,7 +1960,7 @@ static void present_now(const present_job &j)
         else
             g_last_rc = -1;
         /* after show(): its copy flushed the output's CPU cache lines, so these bytes are fresh */
-        if (capture && (int)j.gens + 2 <= g_cap_n && g_cap_have == 1 + (int)g && j.seq == g_cap_seq0 + 1)
+        if (capture && g < cap_keep(j.gens) && g_cap_have == 1 + (int)g && j.seq == g_cap_seq0 + 1)
         {
             memcpy(g_cap_img[1 + g], out, (size_t)g_buf_bytes);
             g_cap_have = 2 + (int)g;
@@ -2000,16 +2009,16 @@ static void present_now(const present_job &j)
         }
         if (capture)
         {
-            if (j.gens >= 1 && (int)j.gens + 2 <= g_cap_n && g_cap_have == 1 + (int)j.gens && j.seq == g_cap_seq0 + 1)
+            if (j.gens >= 1 && cap_keep(j.gens) >= 1 && g_cap_have == 1 + (int)cap_keep(j.gens) && j.seq == g_cap_seq0 + 1)
             {
-                memcpy(g_cap_img[1 + j.gens], j.real, (size_t)g_buf_bytes);
+                memcpy(g_cap_img[1 + cap_keep(j.gens)], j.real, (size_t)g_buf_bytes);
                 g_cap_have = CAP_COMPLETE;
             }
             /* this real frame may be the j-1 of the next block - only out of a block that had all its generated
              * frames itself: the block after a real-only one shows its real frame three times (seen in two captured
              * sets: both generated frames equal to real j), which says nothing about the picture in normal running.
              * 2026-12-03: one generated frame (30 -> 60) as well as two */
-            else if (j.gens >= 1 && shown == j.gens && (int)j.gens + 2 <= g_cap_n)
+            else if (j.gens >= 1 && shown == j.gens && cap_keep(j.gens) >= 1)
             {
                 memcpy(g_cap_img[0], j.real, (size_t)g_buf_bytes);
                 g_cap_seq0 = j.seq;
@@ -2044,6 +2053,7 @@ static void present_now(const present_job &j)
         g_cap_have = 0;
         g_cap_set_seq = j.seq;
         g_cap_set_gens = j.gens;
+        g_cap_set_keep = cap_keep(j.gens);
         g_cap_set_target = j.target;
         __atomic_store_n(&g_capture_left, 0, __ATOMIC_RELEASE); /* no further copies into the buffers being written */
         if (g_mv_writer_ok)
@@ -2068,11 +2078,12 @@ static void cap_write_set(void)
     if (g_cap_set_gens >= 2)
     {
         capture_image(g_cap_img[1], g_cap_set_seq, "gen1of3", g_cap_set_gens, g_cap_set_target);
-        capture_image(g_cap_img[2], g_cap_set_seq, "gen2of3", g_cap_set_gens, g_cap_set_target);
+        if (g_cap_set_keep >= 2) /* 3 images of room: the first generated frame only */
+            capture_image(g_cap_img[2], g_cap_set_seq, "gen2of3", g_cap_set_gens, g_cap_set_target);
     }
     else
         capture_image(g_cap_img[1], g_cap_set_seq, "gen1of2", g_cap_set_gens, g_cap_set_target);
-    capture_image(g_cap_img[1 + g_cap_set_gens], g_cap_set_seq, "real", g_cap_set_gens, g_cap_set_target);
+    capture_image(g_cap_img[1 + g_cap_set_keep], g_cap_set_seq, "real", g_cap_set_gens, g_cap_set_target);
     flog("/data/ps5-fg/logs/ps5-worker.txt", "live: capture done (%llu images, written in %llu ms off the present thread)\n",
          (unsigned long long)g_capture_index, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
 }

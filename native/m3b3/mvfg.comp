@@ -39,7 +39,7 @@
 #endif
 #ifndef MVFG_R6_EDGE
 #define MVFG_R6_EDGE 1
-/* r17: the temporal check (resolve below; /data/ps5-fg/switches/notemporal, bit 16, leaves it out; r18 is the same
+/* r17: the temporal check (resolve below; /data/ps5-fg/switches/notemporal, bit 20, leaves it out; r18 is the same
  * check for pixels with one visible sample, /data/ps5-fg/switches/noshadowhold, bit 17) */
 #define MVFG_R17_TEMPORAL 1
 #endif
@@ -69,7 +69,8 @@ layout(push_constant) uniform PC
                    //   the UI masks (phase 2) use bits 9..11 (5..8 are other PRs': #107, #75): bit 9 = the exact
                    //   masks, bit 10 = their debug tint, bit 11 = HDR output (pass 7's self-check), bit 12 = UI that moves with
                    //   the world is moved (PASS 11; /data/ps5-fg-nouimotion turns it off); bit 15 = #153's HUD
-                   //   rules (ARC_HUD, FSR3 only); bit 16 = no r17 temporal check, bit 17 = no r18 (the resolve)
+                   //   rules (ARC_HUD, FSR3 only); bit 16 = TEST 5J's shadow edge (on), bit 17 = no r18, bit 18 = no still-pixel
+                   //   mean, bit 19 = no fill_fix, bit 20 = no r17 temporal check (the resolve)
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
     uint rw;     // the render size of the slot this pass reads (pass 0: the one it writes), at most RW x RH;
@@ -1495,8 +1496,8 @@ void main()
      * this pass, frame k rebuilt from k-1 and k+1, ten daylight chase-camera sets, 720p render): the error under the
      * bumper 8.1 -> 4.3 (exact UI masks; 8.4 -> 5.3 on the alpha rules), its pixels off by more than 40 4.9 -> 1.2 %,
      * the car's box 2.6 -> 2.2; four older driving sets unchanged (5.69 -> 5.68). /data/ps5-fg/switches/noshadowhold
-     * (bit 17) leaves it out; notemporal (bit 16) leaves out r17's two-sample test. */
-    const bool r17on = (pc.hud_mask & 65536u) == 0u && visA && visB;
+     * (bit 17) leaves it out; notemporal (bit 20) leaves out r17's two-sample test. */
+    const bool r17on = (pc.hud_mask & 1048576u) == 0u && visA && visB; /* bit 20 (16 is TEST 5J's shadow edge) */
     const bool holdOn = (pc.hud_mask & 131072u) == 0u; /* r18 and its rounds (noshadowhold) */
     const bool r18on = holdOn && visA != visB;
     if ((r17on || r18on || (holdOn && visA && visB)) && !hudBoth && !rejA && !rejB && !nearhud && length(m) > 2.0)
@@ -1640,13 +1641,29 @@ void main()
     {
         const vec3 dwv = ad3(cA, cB);
         const float dw = mx3(dwv);
+        /* V0.10 TEST 5J (bit 16, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed (owner,
+         * 2026-12-06). A car's shadow stays put on the screen while the road runs under it. Near its edge one warped
+         * sample is in the shadow and the other in the light - in a band as wide as the road moves in a frame, and at
+         * the band's far side, where one sample lands on the shadow's soft edge (captures edge5-motion-071453: a dotted
+         * line 12-18 px behind the shadow, an echo of its outline that moves out with speed). The rules below held the
+         * same place there (the road's texture stood still in the band) or let the soft edge through (the echo). The
+         * same place barely changes: its brightness is the light the point arriving here has at time t. The warped
+         * sample whose brightness is clearly the nearer to it shows that point of the road under that light: it alone,
+         * moving with the road. (TEST 5H mixed the two to the same place's brightness per pixel: that froze the
+         * road's fine detail with it, and it left the echo.) */
+        const vec3 Y = vec3(0.299, 0.587, 0.114);
+        const float lU = dot((a0 * (1.0 - pc.t) + b0 * pc.t).rgb, Y);
+        const float eA = abs(dot(cA.rgb, Y) - lU), eB = abs(dot(cB.rgb, Y) - lU);
+        if (all(bvec4((pc.hud_mask & 65536u) != 0u, !hudBoth, du < 24.0, dw > 20.0)) &&
+            all(bvec2(max(eA, eB) > 20.0, min(eA, eB) < 0.4 * max(eA, eB))))
+            o = eA < eB ? cA : cB;
         /* r5: 0.5 / 24 (was 0.25 / 48): a vehicle's shadow stays put on the screen while the road runs under it, and
          * its edge is only 25-40 units darker - it was warped with the road and came out ragged. Offline on two
          * driving sets and one on foot the frame's error falls (5.3-6.3 % of the pixels take this rule). */
 #if MVFG_R5_RELAX
-        if (du < 0.5 * dw && du < 24.0 && dw > 24.0)
+        else if (du < 0.5 * dw && du < 24.0 && dw > 24.0)
 #else
-        if (du < 0.25 * dw && du < 24.0 && dw > 48.0 && !uiKnown)
+        else if (du < 0.25 * dw && du < 24.0 && dw > 48.0 && !uiKnown)
 #endif
             o = a0 * (1.0 - pc.t) + b0 * pc.t;
         /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,

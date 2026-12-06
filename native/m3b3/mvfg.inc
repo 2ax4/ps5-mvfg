@@ -88,6 +88,11 @@ static volatile bool g_fg_guard_on = true;
  * LSFG only. On unless /data/ps5-fg/switches/noheadfix (live, for A/B) */
 static volatile bool g_fg_headfix_on = true;
 #define FG_GUARD_HEADFIX (1u << 14)
+/* V0.10 TEST 5H / 5J: the shadow's edge (the box around the car at speed, owner 2026-12-06): near a screen-still shadow's
+ * edge (MOTION's r5 hold, its soft-edge echo; FSR3's branch 3) the warped sample whose brightness is clearly the nearer
+ * to the same place's (TEST 5H mixed the two). MOTION hud_mask bit 16, FSR3 flags bit 21. On unless
+ * /data/ps5-fg/switches/noshadowedge */
+static volatile bool g_fg_shadow_edge = true;
 static uint64_t g_fg_guard_blocks = 0;
 /* the hybrid (FSR3's picture with LSFG's UI pixels) is gone (owner, 2026-12-03): the exact UI masks keep every
  * generator's UI; mvfg.comp pass 9 is the LSFG Guard (#153) now */
@@ -204,8 +209,8 @@ static volatile bool g_fg_blend2 = false; /* /data/ps5-fg/switches/blend2: both-
 /* /data/ps5-fg/switches/motion-nofillfix: MOTION without #182's fill_fix (Arctco's FSR3 rules ported to mvfg.comp's resolve:
  * holes by A's own vectors, samples of another object thrown out, still places kept; hud_mask bit 19) */
 static volatile bool g_fg_no_fillfix = false;
-/* /data/ps5-fg/switches/notemporal: without the temporal check (mvfg.comp r17, hud_mask bit 16 - it was bit 15, which is
- * also ARC_HUD, #153's FSR3-only HUD rules: the switch turned those on in MOTION's pass 7) */
+/* /data/ps5-fg/switches/notemporal: without the temporal check (mvfg.comp r17, hud_mask bit 20 - it was bit 15, which is
+ * also ARC_HUD, #153's FSR3-only HUD rules, then bit 16, which TEST 5J's shadow edge took) */
 static volatile bool g_fg_no_temporal = false;
 /* /data/ps5-fg/switches/noshadowhold: without r18, the same check where one sample alone is visible (the chase camera's
  * shadow under the bumper; mvfg.comp, hud_mask bit 17) - its round 2 (the 4-tap means, the UI-over rule left out where
@@ -1291,6 +1296,18 @@ static void mvfg_poll(void)
         }
     }
     {
+        const bool edge = !sw_on("/data/ps5-fg/switches/noshadowedge");
+        static bool logged = false;
+        if (edge != g_fg_shadow_edge || !logged)
+        {
+            g_fg_shadow_edge = edge;
+            logged = true;
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "live: shadow edge fix %s\n",
+                 edge ? "on, TEST 5J (MOTION and FSR3: the road moves under a still shadow's edge; /data/ps5-fg/switches/noshadowedge = off)"
+                      : "off: the old hold (/data/ps5-fg/switches/noshadowedge)");
+        }
+    }
+    {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
         uint64_t fmt = 0;
@@ -1981,10 +1998,11 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (boxes ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
                   (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) | (g_fg_test_novis ? 256u : 0u) |
                   (g_fg_no_uiover ? 8192u : 0u) /* bit 13 (#164 had 9; #138 uses 9 for its masks) */ | (g_fg_blend2 ? 32u : 0u) |
-                  (g_fg_no_temporal ? 65536u : 0u) /* bit 16: no temporal check (r17); bit 15 is ARC_HUD (FSR3) */ |
+                  (g_fg_shadow_edge ? 65536u : 0u) /* bit 16: TEST 5H / 5J, the shadow's edge (r5) */ |
                   (g_fg_no_shadowhold ? 131072u : 0u) /* bit 17: no r18 (one visible sample) */ |
                   (g_fg_no_still_mean ? 262144u : 0u) /* bit 18: no still-pixel mean / r5 blend where the UI is known */ |
-                  (g_fg_no_fillfix ? 524288u : 0u) /* bit 19: no fill_fix (#182); 14 = Guard head fix, 15 = ARC_HUD (FSR3) */;
+                  (g_fg_no_fillfix ? 524288u : 0u) /* bit 19: no fill_fix (#182); 14 = Guard head fix, 15 = ARC_HUD (FSR3) */ |
+                  (g_fg_no_temporal ? 1048576u : 0u) /* bit 20: no temporal check (r17; was 16 before TEST 5J took it) */;
     /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
      * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
     if (!g_gen_early)
