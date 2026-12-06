@@ -23,7 +23,9 @@ layout(push_constant) uniform PC
                      // bit 4 = first, bit 5 = hud_extra, bit 6 = hud_always, bit 7 = is_10bit_display,
                      // bit 8 = disable OF fusion (live A/B), bit 12 = the exact UI masks, bit 13 = their debug tint,
                      // bit 14 = UI motion (mvfg.comp PASS 12 ran this block: its tiles and lists are in Masks),
-                     // bit 20 = B was prepped in this block (early timing): B's frame tag is pc.seq
+                     // bit 20 = B was prepped in this block (early timing): B's frame tag is pc.seq; exit band: bit 21 =
+                     // shadow_edge(), 22 = no carry, 23 = its tint, 24 = no edge tolerance for B, 25 = no seam feather /
+                     // brightness match, 26 = no brightness match alone (TEST 5R)
     uint level;
     uint num_levels;
     uint dir;        // generation index (0 or 1)
@@ -556,6 +558,7 @@ void main()
      * (bit 22) leaves it out; exitdebug (bit 23) tints the holes. */
     bool exitX = false;
     vec2 mAx = vec2(0.0); /* exitX: A's own vector predicted for this content, 4K px */
+    vec2 seamB = vec2(0.0), seamA = vec2(0.0), seamM = vec2(0.0), seamA0 = vec2(0.0); /* exitX: the seam's content in B / A, its vector, A's own there (TEST 5R) */
     const bool exitFix = (pc.flags & 4194304u) == 0u;
     if (fill_fix() && hole && hasPrevDepth && !mvCorruptPrv && dot(dmB0.xy, dmB0.xy) > 64.0)
     {
@@ -618,6 +621,7 @@ void main()
                                         m2 = dot(mx, mx);
                                         zP = to_z(texelFetch(dmPrev, to_m720(qx, hiM), 0).z);
                                         exitX = true;
+                                        seamB = be; seamA = sa; seamM = me; seamA0 = a0;
                                     }
                                 }
                             }
@@ -711,7 +715,12 @@ void main()
     vec2 qA = c + t * mGame;
     vec2 qB = c - (1.0 - t) * mGame;
     bool inA = (qA.x >= 0.0 && qA.y >= 0.0 && qA.x < fsz.x && qA.y < fsz.y);
-    bool inB = (qB.x >= 0.0 && qB.y >= 0.0 && qB.x < fsz.x && qB.y < fsz.y);
+    /* TEST 5R (MOTION's TEST 5Q2): a pixel a B texel was scattered to (not a hole) whose B sample lands just past the
+     * screen's edge - B's last rows at the exit band's top at speed - reads B's edge row (the read clamps); off the
+     * screen it was visible in neither frame and showed A or the held colour: a 1 px line along the band's top.
+     * 4 px. /data/ps5-fg/switches/noedgetol (bit 24) turns it off. */
+    const float tolB = (!hole && (pc.flags & 16777216u) == 0u) ? 4.0 : 0.0;
+    bool inB = (qB.x >= -tolB && qB.y >= -tolB && qB.x < fsz.x + tolB && qB.y < fsz.y + tolB);
 
     bool visA = inA;
     bool haloA = false;
@@ -1087,6 +1096,46 @@ void main()
             outRgb = holdCol;
             dbg = 12;
         }
+    }
+
+    /* TEST 5R (MOTION's TEST 5Q5 + 5Q3): the exit band's brightness matched and its seam feathered. The band is A's
+     * sample, from higher up the screen than the rows above it take theirs (B's from lower, or a mix), and the road
+     * there gets brighter towards the bottom: MOTION's band ran 2-4 luma darker than the rows above it (owner: "both
+     * the horizontal and vertical parts have slightly different brightness"; on the fix: "Gone"). The band adds what
+     * the rows at its seam add over A: the seam's content in B minus in A, weighted by the B share this resolve gives
+     * those rows (the plain blend's t up to blendThr, towards the nearer frame up to snapThr), over 10 taps along and
+     * into the seam (taps whose own vector says another object left out; at least 4; each channel within 12). Then
+     * over 12 px inside the band B's edge row comes in, up to half at the seam. Only where the band shows A's sample
+     * (debug ids 6 and 11). /data/ps5-fg/switches/noseamfeather (bit 25) turns both off, nobandgain (bit 26) the
+     * brightness match alone. */
+    if ((pc.flags & 33554432u) == 0u && exitX && hole && !hudBoth && (dbg == 6 || dbg == 11))
+    {
+        if ((pc.flags & 67108864u) == 0u && dot(seamM, seamM) > 64.0)
+        {
+            const vec2 u = normalize(seamM); /* inward */
+            const vec2 tn = vec2(-u.y, u.x);
+            const float lm = length(seamM), la0 = length(seamA0);
+            vec3 acc = vec3(0.0);
+            float n = 0.0;
+            for (int i = 0; i < 10; ++i)
+            {
+                const vec2 d = tn * (6.0 * float(i % 5) - 12.0) + u * (8.0 * float(i / 5));
+                const vec2 pb = clamp(seamB + d, vec2(0.5), fsz - 0.5), pa = clamp(seamA + d, vec2(0.5), fsz - 0.5);
+                if (length(texelFetch(dmCurr, to_m720(pb, hiM), 0).xy - seamM) > 0.25 * lm + 6.0 ||
+                    length(texelFetch(dmPrev, to_m720(pa, hiM), 0).xy - seamA0) > 0.35 * la0 + 8.0)
+                    continue;
+                const vec3 a = sample_col(frameA, pa, invFsz, hiPx).rgb, b = sample_col(frameB, pb, invFsz, hiPx).rgb;
+                const float k = clamp((max3(abs(a - b)) - blendThr) * (1.0 / (snapThr - blendThr)), 0.0, 1.0);
+                acc += mix(t, (t < 0.5) ? 0.0 : 1.0, k) * (b - a);
+                n += 1.0;
+            }
+            if (n >= 4.0)
+                outRgb = max(outRgb + clamp(acc / n, vec3(-12.0), vec3(12.0)), vec3(0.0));
+        }
+        const vec2 off = max(-qB, qB - (fsz - 1.0)); /* how far B's sample is past the edge, per axis */
+        const float w = 0.5 * clamp(1.0 - max(max(off.x, off.y), 0.0) / 12.0, 0.0, 1.0);
+        if (w > 0.0)
+            outRgb = mix(outRgb, sample_col(frameB, clamp(qB, vec2(0.5), fsz - 0.5), invFsz, hiPx).rgb, w);
     }
 
     /* bit 17: the ground warped (above), its shadow - the local mean - from the pixel's own screen place */

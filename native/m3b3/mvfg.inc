@@ -219,8 +219,14 @@ static volatile bool g_fg_no_temporal = false;
 static volatile bool g_fg_no_exitfix = false;
 /* /data/ps5-fg/switches/exitdebug: TEST 5O's exit band tinted by the rule that drew it (mvfg.comp, hud_mask bit 22) */
 static volatile bool g_fg_exit_debug = false;
+/* /data/ps5-fg/switches/noedgetol: TEST 5Q2's edge tolerance for B's sample off (mvfg.comp, hud_mask bit 24; FSR3: fsr3.inc, flags bit 24) */
+static volatile bool g_fg_no_edgetol = false;
+/* /data/ps5-fg/switches/noseamfeather: TEST 5Q3/5Q5's exit-band seam off - feather and brightness match (mvfg.comp, hud_mask bit 25; FSR3: flags bit 25) */
+static volatile bool g_fg_no_seamfeather = false;
+/* /data/ps5-fg/switches/nobandgain: TEST 5Q5's exit-band brightness match alone off (mvfg.comp, hud_mask bit 26; FSR3: flags bit 26) */
+static volatile bool g_fg_no_bandgain = false;
 /* /data/ps5-fg/switches/nominimapring: r17/r18 skip nearhud's whole bottom-left corner again (x < 850, y > 1600), not only the
- * minimap panel and 40 px around it (car-edges: a box beside the minimap at speed; mvfg.comp, hud_mask bit 26) */
+ * minimap panel and 40 px around it (car-edges: a box beside the minimap at speed; mvfg.comp, hud_mask bit 27) */
 static volatile bool g_fg_no_minimapring = false;
 /* /data/ps5-fg/switches/noshadowhold: without r18, the same check where one sample alone is visible (the chase camera's
  * shadow under the bumper; mvfg.comp, hud_mask bit 17) - its round 2 (the 4-tap means, the UI-over rule left out where
@@ -1515,6 +1521,15 @@ static void mvfg_poll(void)
                 g_fg_no_exitfix = x;
             }
             g_fg_exit_debug = sw_on("/data/ps5-fg/switches/exitdebug");
+            {
+                const bool x = sw_on("/data/ps5-fg/switches/noedgetol");
+                if (x != g_fg_no_edgetol)
+                    flog("/data/ps5-fg/logs/ps5-worker.txt", "live: MOTION edge tolerance %s\n",
+                         x ? "OFF (/data/ps5-fg/switches/noedgetol)" : "on (B's sample up to 2 px past the edge)");
+                g_fg_no_edgetol = x;
+            }
+            g_fg_no_seamfeather = sw_on("/data/ps5-fg/switches/noseamfeather");
+            g_fg_no_bandgain = sw_on("/data/ps5-fg/switches/nobandgain");
             g_fg_no_minimapring = sw_on("/data/ps5-fg/switches/nominimapring");
             g_fg_no_shadowhold = sw_on("/data/ps5-fg/switches/noshadowhold");
             g_fg_no_still_mean = sw_on("/data/ps5-fg/switches/nostillmean");
@@ -2064,7 +2079,10 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                   (g_fg_no_temporal ? 1048576u : 0u) /* bit 20: no temporal check (r17; was 16 before TEST 5J took it) */ |
                   (g_fg_no_exitfix ? 2097152u : 0u) /* bit 21: no exit-band fix (TEST 5O) */ |
                   (g_fg_exit_debug ? 4194304u : 0u) /* bit 22: the exit band tinted (TEST 5O) */ |
-                  (g_fg_no_minimapring ? 67108864u : 0u) /* bit 26: r17/r18 skip nearhud's whole corner (23-25: bottom-boxes) */;
+                  (g_fg_no_edgetol ? 16777216u : 0u) /* bit 24: no edge tolerance for B's sample (TEST 5Q2) */ |
+                  (g_fg_no_seamfeather ? 33554432u : 0u) /* bit 25: the exit band's seam not feathered (TEST 5Q3) */ |
+                  (g_fg_no_bandgain ? 67108864u : 0u) /* bit 26: the exit band's brightness not matched (TEST 5Q5) */ |
+                  (g_fg_no_minimapring ? 134217728u : 0u) /* bit 27: r17/r18 skip nearhud's whole corner (23: bottom-boxes; 24-26: TEST 5Q5) */;
     /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
      * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
     if (!g_gen_early)

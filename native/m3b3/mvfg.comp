@@ -70,7 +70,9 @@ layout(push_constant) uniform PC
                    //   masks, bit 10 = their debug tint, bit 11 = HDR output (pass 7's self-check), bit 12 = UI that moves with
                    //   the world is moved (PASS 11; /data/ps5-fg-nouimotion turns it off); bit 15 = #153's HUD
                    //   rules (ARC_HUD, FSR3 only); bit 16 = TEST 5J's shadow edge (on), bit 17 = no r18, bit 18 = no still-pixel
-                   //   mean, bit 19 = no fill_fix, bit 20 = no r17 temporal check (the resolve)
+                   //   mean, bit 19 = no fill_fix, bit 20 = no r17 temporal check (the resolve); exit band (the resolve):
+                   //   bit 21 = no carry (TEST 5O), 22 = its tint, 24 = no edge tolerance for B (5Q2), 25 = no seam
+                   //   feather / brightness match (5Q3/5Q5), 26 = no brightness match alone (5Q5); bit 23 unused
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
     uint rw;     // the render size of the slot this pass reads (pass 0: the one it writes), at most RW x RH;
@@ -1071,6 +1073,7 @@ void main()
      * is in A, carried on with A's own gradient). /data/ps5-fg/switches/noexitfix (hud_mask bit 21) leaves it out. */
     bool exitX = false;
     vec2 mAx = vec2(0.0); /* exitX: A's own vector predicted for this content, 4K px */
+    vec2 seamB = vec2(0.0), seamA = vec2(0.0), seamM = vec2(0.0), seamA0 = vec2(0.0); /* exitX: the seam's content in B / A, its vector, A's own there (TEST 5Q5) */
     if (fillFix)
     {
         const uint ri = uint(r.y) * RW + uint(r.x);
@@ -1143,6 +1146,7 @@ void main()
                                             mAx = a0 + (a0 - own4k(prv, ai)) / la * clamp(dot(sa - qx, u), 0.0, 1.5 * lm);
                                             v = vec4(mx / pc.s, depth_at(prv, ivec2(qx / pc.s)), gn.w);
                                             exitX = true;
+                                            seamB = be; seamA = sa; seamM = me; seamA0 = a0;
                                         }
                                     }
                                 }
@@ -1223,7 +1227,14 @@ void main()
     const vec4 cB = bilinear(frameB, rqB, fsz);
     const vec2 lim = vec2(osz);
     const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
-    const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
+    /* TEST 5Q2: a pixel a B texel was scattered to (not a hole) whose B sample lands just past the screen's edge - B's
+     * last rows at the exit band's top at speed, the texel's own footprint (1.5 px at 1440p) - reads B's edge row (the
+     * read clamps). Off the screen, it was visible in neither frame and r6 gave it the nearer real frame unwarped: a
+     * 1 px line along the band's top, darker or lighter than the road (bandrules captures, 140-170 km/h, HANDOFF
+     * item 238). TEST 5Q3: 4 px (at 2, 2-13 % of the seam's pixels still fell back: the resolve's dilated vector is
+     * not always the scattered one). /data/ps5-fg/switches/noedgetol (bit 24) turns it off. */
+    const vec2 tolB = vec2((!hole && (pc.hud_mask & 16777216u) == 0u) ? 4.0 : 0.0); /* 5Q3: 4 (5Q2's 2 left 2-13 %) */
+    const bool inB = all(greaterThanEqual(qB, -tolB)) && all(lessThan(qB, lim + tolB));
     /* r9: the two vehicle rules (the motion check below, the off-screen rule further down) stay away from where the HUD
      * is drawn: the top 300 rows (bars, compass, money) and the minimap's corner with its rim. With them there, still
      * HUD pixels came out wrong - automatic pan test, 11.60, 152-200 px/frame, three sets each: 1009-2523 wrong still
@@ -1569,8 +1580,8 @@ void main()
      * in the generated frames a dark box beside the minimap, its edge at x = 850): the shadow work skipped nearhud's whole corner (x < 850, y > 1600), so where it held road in the
      * bottom band the hold stopped on that straight line. Now it skips the minimap panel itself and 40 px around it
      * (its rounded outline, under the panel's own rim) and the top 300 rows; the UI masks / alpha mark hold the UI
-     * after it anyway. /data/ps5-fg/switches/nominimapring (bit 26) puts nearhud's corner back. */
-    const bool hudNearH = (pc.hud_mask & 67108864u) != 0u ? nearhud : (p.y < 300 || on_minimap(c, 40.0));
+     * after it anyway. /data/ps5-fg/switches/nominimapring (bit 27) puts nearhud's corner back. */
+    const bool hudNearH = (pc.hud_mask & 134217728u) != 0u ? nearhud : (p.y < 300 || on_minimap(c, 40.0));
     if ((r17on || r18on || (holdOn && visA && visB)) && !hudBoth && !rejA && !rejB && !hudNearH && length(m) > 2.0)
     {
         const vec4 pa = fetch(frameA, p), pb = fetch(frameB, p);
@@ -1647,6 +1658,7 @@ void main()
     }
 #endif
     vec4 o = cA * wA + cB * (1.0 - wA);
+    uint rule = 0u; /* which rule drew o last (0: the plain blend - the exit band's seam work below needs it) */
     if (stage == 256u)
     {
         imageStore(outImg, p, o / 255.0);
@@ -1657,13 +1669,13 @@ void main()
     const vec4 nr = pc.t < 0.5 ? a0 : b0; /* the nearer real frame at this pixel (once, not at every use) */
     const bool tHeld = tReject && (pc.hud_mask & 131072u) == 0u; /* held by r17 / r18 with r18's rounds on */
     if (hudBoth || tReject)
-        o = nr; /* both samples were HUD (the world here is unknown), or r17: the motion is not this pixel's */
+        { o = nr; rule = 1u; } /* both samples were HUD (the world here is unknown), or r17: the motion is not this pixel's */
     /* r18 round 5: a held pixel (the car's shadow) is taken from the nearer real frame where the player's car puts it
      * at time t, not where it was: the car's own vector, read where the Guard looks for the player (the nearest of
      * five points across the screen at 62 % of its height). Drifting, the car moves up to ~17 px a frame on the screen
      * and the held shadow lagged by a third of it. */
     if (tHeld && !hudBoth)
-        o = mix(a0, b0, pc.t); /* round 6 below: the crossfade (here unshifted: 10-bit buffers, or no sane vector) */
+        { o = mix(a0, b0, pc.t); rule = 2u; } /* round 6 below: the crossfade (here unshifted: 10-bit buffers, or no sane vector) */
     if (tHeld && !hudBoth && !hdr()) /* (8-bit buffers: the hardware's filtered read, as round 2) */
     {
         const vec2 mc = unpackHalf2x16(snap.px[carI].x) * pc.s;
@@ -1672,7 +1684,7 @@ void main()
          * road's grain under it jumping once in the middle, with whatever was warped beside it); now A, 2/3 A + 1/3 B,
          * 1/3 A + 2/3 B, B. */
         if (dot(mc, mc) < 4096.0) /* (a sane vector: not the sky's marker) */
-            o = 255.0 * mix(textureLod(frameA, (c + pc.t * mc) / fsz, 0.0), textureLod(frameB, (c - (1.0 - pc.t) * mc) / fsz, 0.0), pc.t);
+            { o = 255.0 * mix(textureLod(frameA, (c + pc.t * mc) / fsz, 0.0), textureLod(frameB, (c - (1.0 - pc.t) * mc) / fsz, 0.0), pc.t); rule = 3u; }
     }
     const vec3 dd = ad3(a0, b0);
     const float du = mx3(dd);
@@ -1701,7 +1713,7 @@ void main()
      * off by default (both rules as before); /data/ps5-fg/switches/nostillmean (bit 18) leaves them out. */
     const bool uiKnown = (exact || marks) && (pc.hud_mask & 262144u) != 0u;
     if (du < 3.0 && length(m) > 2.0 && !passing && !uiKnown)
-        o = (a0 + b0) * 0.5;
+        { o = (a0 + b0) * 0.5; rule = 4u; }
     /* overlays the game's vectors do not describe (the minimap's moving map, owner 2026-11-28; HUD markers): where
      * both warped samples are valid but clearly disagree while the same place barely changed, the same place wins.
      * Strict on purpose: offline (mvfg_proto.py --consistency 2) it fires on 2-3.5 % of world pixels and lowers the
@@ -1727,7 +1739,7 @@ void main()
         const float eA = abs(dot(cA.rgb, Y) - lU), eB = abs(dot(cB.rgb, Y) - lU);
         if (all(bvec4((pc.hud_mask & 65536u) != 0u, !hudBoth, du < 24.0, dw > 20.0)) &&
             all(bvec2(max(eA, eB) > 20.0, min(eA, eB) < 0.4 * max(eA, eB))))
-            o = eA < eB ? cA : cB;
+            { o = eA < eB ? cA : cB; rule = 5u; }
         /* r5: 0.5 / 24 (was 0.25 / 48): a vehicle's shadow stays put on the screen while the road runs under it, and
          * its edge is only 25-40 units darker - it was warped with the road and came out ragged. Offline on two
          * driving sets and one on foot the frame's error falls (5.3-6.3 % of the pixels take this rule). */
@@ -1736,14 +1748,14 @@ void main()
 #else
         else if (du < 0.25 * dw && du < 24.0 && dw > 48.0 && !uiKnown)
 #endif
-            o = a0 * (1.0 - pc.t) + b0 * pc.t;
+            { o = a0 * (1.0 - pc.t) + b0 * pc.t; rule = 6u; }
         /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,
          * a light, a reflection - things the motion vectors do not describe): blending them is the double image
          * (owner 2026-11-30: ghosting on lights and markers; a calibration set showed a floating marker twice, half
          * see-through). The sample nearer in time alone: one solid copy. */
         else if (dw > 40.0 && !hudBoth)
         {
-            o = pc.t < 0.5 ? cA : cB;
+            { o = pc.t < 0.5 ? cA : cB; rule = 7u; }
             /* bumper-holes r3 (console A/B of r2: a dark speckled rim along the shadow's outer and lower edge). Lit road
              * just outside the car's shadow: A's sample lands inside the shadow (the road came from under the car), B's
              * on lit road; the two differ by more than 40 and the first generated frame took A's - dark specks
@@ -1754,11 +1766,11 @@ void main()
              * bumper 4.44 -> 4.05, its pixels off by more than 40 1.30 -> 0.90 %; the older driving sets 5.69 -> 5.65.
              * Part of r18's switch (noshadowhold). */
             if (holdOn) /* round 4: whatever the pixel itself does (the 48 of round 3 still left specks) */
-                o = mx3(ad3(cA, nr)) <= mx3(ad3(cB, nr)) ? cA : cB;
+                { o = mx3(ad3(cA, nr)) <= mx3(ad3(cB, nr)) ? cA : cB; rule = 8u; }
         }
     }
     if (panelA && panelB)
-        o = nr;
+        { o = nr; rule = 9u; }
     if (stage == 384u)
     {
         imageStore(outImg, p, o / 255.0);
@@ -1780,7 +1792,7 @@ void main()
         const bool minimap = on_minimap(c, 0.0);
         const bool compass = p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
         if (minimap && map_up)
-            o = nr;
+            { o = nr; rule = 10u; }
         /* build 2: an element that is up (pass 7) - its whole box from the nearer real frame, like the minimap */
         /* build 24: not the whole box any more (the scene inside it was a frame behind: a faint rectangle around the
          * money, the bars and the popup in a fast pan) - only the HUD's own pixels, found as in the minimap's strip:
@@ -1815,7 +1827,7 @@ void main()
                 }
             }
             if (held)
-                o = n0;
+                { o = n0; rule = 11u; }
         }
         /* build 25: the compass box the same way (a post behind it was cut off at the box's edge) */
         else if ((hm & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up, phone_up, notif_up))
@@ -1832,7 +1844,7 @@ void main()
                 hudpx = mx3(e) < 3.0;
             }
             if (hudpx)
-                o = n0;
+                { o = n0; rule = 12u; }
         }
         /* build 14: the strip around the minimap where the blips on its rim stick out (owner 2026-11-30, 11.60: the
          * anchor and the N marker came out cut in half at the rim, with fragments beside them - the half on the
@@ -1848,7 +1860,7 @@ void main()
             const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
             const vec3 en = ad3(n0, other), dwr = ad3(cA, cB);
             if (mx3(en) > 40.0 || mx3(dwr) > 40.0)
-                o = n0;
+                { o = n0; rule = 13u; }
         }
         /* (build 24's rule for the strip out to 110 px is gone: with the game's UI mark a warped sample on a blip is
          * thrown out before it gets here) */
@@ -1937,11 +1949,11 @@ void main()
                 const float al = clamp((nr.a - ow.a) / (255.0 - ow.a), 0.0, 1.0);
                 const bool cleanA = inA && !rejA && !off_level(cA.a), cleanB = inB && !rejB && !off_level(cB.a); /* a warped sample free of UI */
                 if (al > 0.97 || !(cleanA || cleanB))
-                    o = nr;
+                    { o = nr; rule = 14u; }
                 else
                 {
                     const vec4 g = (cleanA && cleanB) ? cA * wA + cB * (1.0 - wA) : (cleanA ? cA : cB);
-                    o = vec4(clamp(nr.rgb + (1.0 - al) * (g.rgb - ow.rgb), vec3(0.0), vec3(255.0)), nr.a);
+                    { o = vec4(clamp(nr.rgb + (1.0 - al) * (g.rgb - ow.rgb), vec3(0.0), vec3(255.0)), nr.a); rule = 15u; }
                 }
                 ui_done = true;
             }
@@ -1951,7 +1963,7 @@ void main()
     {
     }
     else if ((strip || mapHold) && nr.a >= UI_A)
-        o = nr;
+        { o = nr; rule = 16u; }
     else if (marks && all(bvec4(length(m) > 2.0, a0.a >= UI_A, b0.a >= UI_A, du < 64.0)) && !(map_up && on_minimap(c, 34.0)))
     {
         /* Not where the mark is only an overexposed sky or wall and something crosses it between the two frames: both
@@ -1964,7 +1976,7 @@ void main()
          * sample carries the mark: both are world. Under a letterbox bar or beside a panel one of the two is marked. */
         const bool world_crosses = all(bvec4(inA, inB, !rejA, !rejB)) && max(cA.a, cB.a) < 200.0;
         if (!world_crosses || ui_edge_px(p, osz))
-            o = nr;
+            { o = nr; rule = 17u; }
     }
     else if (marks && (pc.hud_mask & 8192u) == 0u && length(m) > 2.0 && !(map_up && on_minimap(c, 34.0)) &&
              tch(a0.a) && tch(b0.a))
@@ -1977,15 +1989,15 @@ void main()
          * sky has none. Console captures, 156 px a frame: 4 % of the money's full-mark pixels and 6-17 % of its soft
          * edges were generated as scenery in such frames. */
         if (nr.a < UI_A || ui_edge_px(p, osz))
-            o = nr;
+            { o = nr; rule = 18u; }
     }
     /* phase 2: the UI itself - the nearer real frame's pixels wherever its mask has UI. Sharp, at the game's own rate,
      * appearing / leaving at the midpoint; the scene behind see-through UI is that frame's too (~0.1 % of pixels). */
     const bool held = exact && !gone && uim(pc.t < 0.5 ? pc.seq - 1u : pc.seq, p);
     if (held)
-        o = pc.t < 0.5 ? a0 : b0;
+        { o = pc.t < 0.5 ? a0 : b0; rule = 19u; }
     if (drawn)
-        o = drawn_c;
+        { o = drawn_c; rule = 20u; }
     /* the masks made visible (bit 10, /data/ps5-fg-uimaskdebug): the nearer real frame's UI pixels tinted magenta in the
      * generated frames - with the masks on or not, whenever both slots hold their frames; moved UI (bit 12) cyan */
     if ((pc.hud_mask & 1024u) != 0u && drawn)
@@ -1993,6 +2005,47 @@ void main()
     else if ((pc.hud_mask & 1024u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u) && !gone &&
         uim(pc.t < 0.5 ? pc.seq - 1u : pc.seq, p))
         o.rgb = mix(o.rgb, hdr() ? vec3(166.0, 0.0, 166.0) : vec3(255.0, 0.0, 255.0), 0.6); /* HDR: ~the UI's paper white, not 10000 nits */
+    /* TEST 5Q3: the exit band's seam feathered (owner's picture, 2026-12-06: a faint outline along the band's top and up
+     * the right side at speed, where the band's picture - the older frame's, carried - meets the newer frame's).
+     * TEST 5Q5: and the band's brightness matched (owner on 5Q3: "barely see it ... both the horizontal and vertical
+     * parts have slightly different brightness"). At t = 0.5 a pixel both frames see is B's sample alone (wBoth); near
+     * the bottom that comes from lower on the screen, the band's A sample from higher up, and the road there is ~3 luma
+     * brighter per 160 rows down: rows above the band ran +1..3 over the real frames, the band -1..2.5 under (bandrules
+     * captures, 2026-12-07). 5Q4 faded A in above the band instead - but A counts as hidden for ~85 % of those pixels
+     * and it could only reach the rest (speckled; owner: "still see it"). Now the band takes the seam's difference:
+     * the seam's content (the scattered texel the band carries on from) in B minus the same content in A, over 10
+     * taps along and into the seam (6 px apart; taps whose own vector says another object are left out; at least 4,
+     * each channel within 12) - added to the band's A sample, so it meets B's picture above it at the same level.
+     * Then over SEAM px inside the band B's edge row comes in, up to half at the seam (5Q3). Plain blends only (no
+     * UI, no held pixel). /data/ps5-fg/switches/noseamfeather (bit 25) turns both off, nobandgain (bit 26) the
+     * difference alone. */
+    if ((pc.hud_mask & 33554432u) == 0u && rule == 0u && !hudBoth && !nearhud && inA && exitX && hole)
+    {
+        if ((pc.hud_mask & 67108864u) == 0u && dot(seamM, seamM) > 64.0)
+        {
+            const vec2 u = normalize(seamM); /* inward */
+            const vec2 tn = vec2(-u.y, u.x);
+            const float lm = length(seamM), la0 = length(seamA0);
+            vec3 acc = vec3(0.0);
+            float n = 0.0;
+            for (int i = 0; i < 10; ++i)
+            {
+                const vec2 d = tn * (6.0 * float(i % 5) - 12.0) + u * (8.0 * float(i / 5));
+                const vec2 pb = clamp(seamB + d, vec2(0.5), lim - 0.5), pa = clamp(seamA + d, vec2(0.5), lim - 0.5);
+                if (length(own4k(pc.seq, pb) - seamM) > 0.25 * lm + 6.0 || length(own4k(prv, pa) - seamA0) > 0.35 * la0 + 8.0)
+                    continue;
+                acc += fetch(frameB, ivec2(pb)).rgb - fetch(frameA, ivec2(pa)).rgb;
+                n += 1.0;
+            }
+            if (n >= 4.0)
+                o.rgb = max(o.rgb + clamp(acc / n, vec3(-12.0), vec3(12.0)), vec3(0.0));
+        }
+        const float SEAM = 12.0;
+        const vec2 off = max(-qB, qB - (lim - 1.0)); /* how far B's sample is past the edge, per axis */
+        const float w = 0.5 * clamp(1.0 - max(max(off.x, off.y), 0.0) / SEAM, 0.0, 1.0);
+        if (w > 0.0)
+            o = mix(o, bilinear(frameB, clamp(qB, vec2(0.5), lim - 0.5), fsz), w);
+    }
     /* TEST 5O's exit band made visible (bit 22, /data/ps5-fg/switches/exitdebug), holes only: green - carried on past
      * the edge, A's sample kept; yellow - carried on, A's sample thrown out; orange - the band without the carry (it
      * was refused, or noexitfix); blue - another hole, warped by A's own vectors ((1)) or filled */
