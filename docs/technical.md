@@ -156,6 +156,10 @@ showing only the rows that apply now (a row that cannot change anything at the m
   weather, Field of view (`110 %` .. `140 %`: a wider third-person view, next launch), Auto-launch (`OFF`: the
   auto-launcher lets launches run without frame generation until it is started again), Your XML patches.
 
+**Menu styles:** Triangle / Square step through 11 looks for the menu (CLASSIC, REFINED, TILES, NEON MAX, SUNSET,
+CYBER, CLEAN, LUXE, TERMINAL, AURORA, RACING); the footer names the one shown. Same rows, values and help in each; the
+pick is `/data/ps5-fg/switches/menu-style-<name>` (none: CLASSIC), kept for the next launch and not part of the presets.
+
 A status banner in the top-right corner says FRAME GEN STARTING / ON and each live resolution change
 (`/data/ps5-fg/switches/quiet`: none).
 

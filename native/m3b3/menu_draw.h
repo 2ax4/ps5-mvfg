@@ -8,7 +8,9 @@
  *                  top byte) for SDR; packed 2:10:10:10 PQ BT.2020 (1.0 = 203 cd/m2) plus an alpha byte a texel for HDR.
  *   md_copy_frame: a whole frame copied into a display buffer (streaming stores), the region's tiles blended with the
  *                  menu on the way (dst = menu + frame * (1 - alpha)); the display buffer itself is never read.
- * The design follows the approved mock-up (a neon panel: magenta -> violet -> cyan border, glowing selection, pills).
+ * The design follows the approved mock-up (a neon panel: magenta -> violet -> cyan border, glowing selection, pills):
+ * the CLASSIC style (md_render_classic). V0.10 adds ten more (menu_themes.h, owner: "add like 4 more variations and
+ * have them all in there and the ability to switch between them"): Triangle / Square step through them (menu.inc).
  * Text: DejaVu Sans (menu_font.h, gen_menu_font.py; license third_party/dejavu-fonts/LICENSE). */
 #pragma once
 #include <immintrin.h>
@@ -469,7 +471,15 @@ struct md_view
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
+    int theme = 0; /* the style (MD_THEME_NAMES): 0 the classic one (md_render_classic), the rest menu_themes.h */
 };
+/* the menu's styles, in the order Triangle steps through them (Square: back). The pick is kept as
+ * /data/ps5-fg/switches/menu-style-<slug> (none: CLASSIC; menu.inc) */
+#define MD_THEMES 11
+static const char *const MD_THEME_NAMES[MD_THEMES] = {"CLASSIC", "REFINED", "TILES",    "NEON MAX", "SUNSET", "CYBER",
+                                                      "CLEAN",   "LUXE",    "TERMINAL", "AURORA",   "RACING"};
+static const char *const MD_THEME_SLUGS[MD_THEMES] = {"classic", "refined", "tiles",    "neon-max", "sunset", "cyber",
+                                                      "clean",   "luxe",    "terminal", "aurora",   "racing"};
 static inline const md_item *md_page_items(int page, int *count)
 {
     if (page == 3)
@@ -646,10 +656,16 @@ static const char *md_caps(const char *s, char *out, size_t cap)
 enum
 {
     MD_PLAIN,
-    MD_TITLE_GRAD /* white -> pink downwards (the title) */
+    MD_TITLE_GRAD, /* white -> pink downwards (the title) */
+    MD_HGRAD,      /* g_md_hk0 -> g_md_hk1 from x g_md_hx0 to g_md_hx1 (menu_themes.h) */
+    MD_VGRAD       /* g_md_vk0 -> g_md_vk1 from y g_md_vy0 to g_md_vy1 (menu_themes.h) */
 };
 static float g_md_text_a = 1.f; /* text opacity (md_stext's shadow) */
-static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rgb k, int style)
+static float g_md_hx0 = 0.f, g_md_hx1 = 1.f, g_md_vy0 = 0.f, g_md_vy1 = 1.f;
+static md_rgb g_md_hk0 = {255, 255, 255}, g_md_hk1 = {255, 255, 255}, g_md_vk0 = {255, 255, 255},
+              g_md_vk1 = {255, 255, 255};
+static float g_md_skew = 0.f; /* slanted text (menu_themes.h): px to the right a px above the baseline; 0 upright */
+static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rgb k, int style, float base)
 {
     for (int j = 0; j < g->h; j++)
     {
@@ -659,15 +675,36 @@ static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rg
         md_rgb kk = k;
         if (style == MD_TITLE_GRAD)
             kk = md_mix(MD_WHITE, md_rgb{255, 170, 235}, md_clip01(((float)y + 0.5f - (MD_INSET + 50)) / 80.f));
-        for (int i = 0; i < g->w; i++)
+        else if (style == MD_VGRAD)
+            kk = md_mix(g_md_vk0, g_md_vk1, md_clip01(((float)y + 0.5f - g_md_vy0) / (g_md_vy1 - g_md_vy0)));
+        /* slanted: the row moved right by a whole px and a fraction; each px gets its own coverage less the fraction
+         * plus the fraction of the one before it (added, then drawn once: no lighter seams inside the strokes) */
+        const float sh = g_md_skew != 0.f ? g_md_skew * (base - ((float)y + 0.5f)) : 0.f;
+        const int si = (int)(sh + 64.f) - 64;
+        const float sf = sh - (float)si;
+        float carry = 0.f;
+        md_rgb ck = kk;
+        for (int i = 0; i <= g->w; i++)
         {
-            const int x = ox + g->xoff + i;
-            if (x < 0 || x >= g_md_cw)
-                continue;
-            const uint32_t n = (uint32_t)(j * g->w + i);
-            const uint32_t v = (g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u;
-            if (v)
-                md_over(md_px(cv, x, y), kk, (float)v * (g_md_text_a / 15.f));
+            const int x = ox + g->xoff + i + si;
+            float a = 0.f;
+            md_rgb kc = ck;
+            if (i < g->w)
+            {
+                const uint32_t n = (uint32_t)(j * g->w + i);
+                const uint32_t v = (g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u;
+                if (v)
+                {
+                    a = (float)v * (g_md_text_a / 15.f);
+                    kc = style == MD_HGRAD ? md_mix(g_md_hk0, g_md_hk1,
+                                                    md_clip01(((float)x + 0.5f - g_md_hx0) / (g_md_hx1 - g_md_hx0)))
+                                           : kk;
+                }
+            }
+            const float o = a * (1.f - sf) + carry;
+            carry = a * sf, ck = kc;
+            if (o > 0.f && x >= 0 && x < g_md_cw)
+                md_over(md_px(cv, x, y), kc, o);
         }
     }
 }
@@ -675,13 +712,14 @@ static void md_glyph_blit(uint16_t *cv, const mf_glyph *g, int ox, int oy, md_rg
 static float md_text(uint16_t *cv, int font, float x, float y, const char *s, md_rgb k, float sp, int style = MD_PLAIN)
 {
     float pen = x;
+    const float base = y + (float)g_mf_fonts[font].px * 0.76f; /* about the baseline: where slanted text stays put */
     while (*s && *s != '\n')
     {
         const mf_glyph *g = md_glyph(font, md_utf8(s));
         if (!g)
             continue;
         if (g->w)
-            md_glyph_blit(cv, g, (int)(pen + 0.5f), (int)(y + 0.5f), k, style);
+            md_glyph_blit(cv, g, (int)(pen + 0.5f), (int)(y + 0.5f), k, style, base);
         pen += g->adv + sp;
     }
     return pen;
@@ -715,8 +753,10 @@ static void md_dot(uint16_t *cv, float cx, float cy, md_rgb k, float r)
             md_over(md_px(cv, x, y), k, md_clip01(r + 0.5f - md_sqrt(dx * dx + dy * dy)));
         }
 }
-/* a horizontal hairline at y (anti-aliased over w px), between x0 and x1 (exclusive, pixel centres) */
-static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb k, float amul, bool grad)
+/* a horizontal hairline at y (anti-aliased over w px), between x0 and x1 (exclusive, pixel centres); fade: its ends
+ * fade in and out over that many px */
+static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb k, float amul, bool grad,
+                     float fade = 0.f)
 {
     int x0 = (int)xa, y0 = (int)(yl - w - 1), x1 = (int)xb + 1, y1 = (int)(yl + w + 2);
     md_box(x0, y0, x1, y1);
@@ -728,8 +768,10 @@ static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb
         for (int x = x0; x < x1; x++)
         {
             const float px = (float)x + 0.5f;
-            if (px > xa && px < xb)
-                md_over(md_px(cv, x, y), grad ? md_grad(px, (float)y + 0.5f) : k, a);
+            if (!(px > xa && px < xb))
+                continue;
+            const float f = fade > 0.f ? md_clip01(md_min(px - xa, xb - px) / fade) : 1.f;
+            md_over(md_px(cv, x, y), grad ? md_grad(px, (float)y + 0.5f) : k, a * f * (2.f - f));
         }
     }
 }
@@ -754,8 +796,43 @@ static void md_capsule(uint16_t *cv, float cx, float cy, float hw, float hh, flo
         }
 }
 
+/* an outlined triangle pointing up (the Triangle button), r: from its centre to a corner */
+static void md_tri_ring(uint16_t *cv, float cx, float cy, float r, float th, md_rgb k, float amul)
+{
+    int x0 = (int)(cx - r - th - 2), y0 = (int)(cy - r - th - 2), x1 = (int)(cx + r + th + 3), y1 = (int)(cy + r + th + 3);
+    md_box(x0, y0, x1, y1);
+    const float k3 = 1.7320508f, s = r * 0.8660254f; /* s: half a side */
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+        {
+            /* an equilateral triangle's distance (y up, its centre at 0) */
+            float px = md_abs((float)x + 0.5f - cx) - s, py = (cy - ((float)y + 0.5f)) + s / k3;
+            if (px + k3 * py > 0.f)
+            {
+                const float nx = (px - k3 * py) * 0.5f, ny = (-k3 * px - py) * 0.5f;
+                px = nx, py = ny;
+            }
+            px -= px < -2.f * s ? -2.f * s : px > 0.f ? 0.f : px;
+            const float d = md_sqrt(px * px + py * py) * (py < 0.f ? 1.f : -1.f);
+            md_over(md_px(cv, x, y), k, md_clip01(th * 0.5f + 0.5f - md_abs(d)) * amul);
+        }
+}
+/* what Triangle does: the style's name after the button, right-aligned at xr (a capsule around it when cap_a > 0);
+ * returns its left edge */
+static float md_style_hint(uint16_t *cv, const md_view &v, float xr, float yf, md_rgb tri, md_rgb text, md_rgb cap,
+                           float cap_a)
+{
+    const char *name = MD_THEME_NAMES[v.theme >= 0 && v.theme < MD_THEMES ? v.theme : 0];
+    const float tw = md_text_w(MF_FOOT, name, 3.f), w = tw + 62.f, x0 = xr - w, cy = yf + 14.f;
+    if (cap_a > 0.f)
+        md_capsule(cv, x0 + w / 2.f, cy, w / 2.f, 22.f, 22.f, cap, 0.f, 1.f, 0.f, cap_a, 0.8f);
+    md_tri_ring(cv, x0 + 26.f, cy + 1.5f, 11.f, 2.6f, tri, 1.f);
+    md_text(cv, MF_FOOT, x0 + 46.f, yf, name, text, 3.f);
+    return x0;
+}
+
 /* ---- the menu ---- */
-static void md_render(uint16_t *cv, const md_view &v)
+static void md_render_classic(uint16_t *cv, const md_view &v)
 {
     /* the panel, in one pass from transparent: outer glow, translucent body, top sheen, gradient border */
     g_md_cw = MD_W, g_md_ch = MD_H;
@@ -810,13 +887,13 @@ static void md_render(uint16_t *cv, const md_view &v)
 
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
-    md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
+    md_text(cv, MF_TITLE, L, MD_INSET + 34, "PS5-MVFG", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == 4   ? "UPSCALING"
             : v.page == 3 ? "YOUR XML PATCHES"
             : v.page == 2 ? "GAME PATCHES"
             : v.page == 1 ? "TUNING"
-                          : "PS5-MVFG  ·  " MD_VERSION,
+                          : "FRAME GEN  ·  " MD_VERSION,
             MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
@@ -937,6 +1014,44 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float hw_ = md_text_w(MF_FOOT, hint, 2.f) + 36.f;
     md_capsule(cv, MD_W - L - hw_ / 2.f + 6.f, yf + 14.f, hw_ / 2.f, 22.f, 22.f, FOOT, 0.f, 1.f, 0.f, 0.8f, 0.8f);
     md_text(cv, MF_FOOT, MD_W - L - hw_ + 24.f, yf, hint, md_rgb{160, 168, 196}, 2.f);
+    md_style_hint(cv, v, MD_W - L - hw_ + 6.f - 14.f, yf, md_rgb{90, 226, 190}, md_rgb{160, 168, 196}, FOOT, 0.8f);
+}
+
+#include "menu_themes.h"
+/* the menu in the style picked (v.theme) */
+static void md_render(uint16_t *cv, const md_view &v)
+{
+    switch (v.theme)
+    {
+    case 1:
+    case 2:
+    case 3:
+        md_render_glass(cv, v, v.theme - 1); /* REFINED, TILES, NEON MAX */
+        break;
+    case 4:
+        md_render_sunset(cv, v);
+        break;
+    case 5:
+        md_render_cyber(cv, v);
+        break;
+    case 6:
+        md_render_clean(cv, v);
+        break;
+    case 7:
+        md_render_luxe(cv, v);
+        break;
+    case 8:
+        md_render_terminal(cv, v);
+        break;
+    case 9:
+        md_render_aurora(cv, v);
+        break;
+    case 10:
+        md_render_racing(cv, v);
+        break;
+    default:
+        md_render_classic(cv, v);
+    }
 }
 
 /* ---- the stats overlay (top left): small text only - real and total fps, CPU temperature and use, GPU temperature

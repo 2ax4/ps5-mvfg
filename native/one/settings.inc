@@ -125,6 +125,17 @@ static const struct {
     /* m3b3/menu.inc + one/sensors.inc, one/ps5fg.c, native/auto */
     {ST_G_OVERLAY, "stats", "the stats overlay"},
     {ST_G_OVERLAY, "graph", "Tuning > Frame time graph: time between frames on screen, live; each hitch logged to ps5-fg-hitches.txt"},
+    /* the menu's look (m3b3/menu.inc menu_write_style): Triangle / Square on the open menu, one at a time */
+    {ST_G_OVERLAY, "menu-style-refined", "the in-game menu's look: REFINED (none of these on: CLASSIC)"},
+    {ST_G_OVERLAY, "menu-style-tiles", "the in-game menu's look: TILES"},
+    {ST_G_OVERLAY, "menu-style-neon-max", "the in-game menu's look: NEON MAX"},
+    {ST_G_OVERLAY, "menu-style-sunset", "the in-game menu's look: SUNSET"},
+    {ST_G_OVERLAY, "menu-style-cyber", "the in-game menu's look: CYBER"},
+    {ST_G_OVERLAY, "menu-style-clean", "the in-game menu's look: CLEAN"},
+    {ST_G_OVERLAY, "menu-style-luxe", "the in-game menu's look: LUXE"},
+    {ST_G_OVERLAY, "menu-style-terminal", "the in-game menu's look: TERMINAL"},
+    {ST_G_OVERLAY, "menu-style-aurora", "the in-game menu's look: AURORA"},
+    {ST_G_OVERLAY, "menu-style-racing", "the in-game menu's look: RACING"},
     {ST_G_OVERLAY, "quiet", "no loading-step notifications on screen"},
     {ST_G_OVERLAY, "noauto", "Auto-launch OFF: launches run without frame generation until the launcher starts again"},
     {ST_G_OVERLAY, "nodbgwait", "frame generation loads at once even while a debugger payload (port 744) runs"},

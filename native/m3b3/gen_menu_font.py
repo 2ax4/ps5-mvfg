@@ -23,7 +23,7 @@ ICONS = ('⚡✦▣☰✂◉☀≋✕'  # the main page's icons
          '⇥⊗★✚')                                       # skip intro, close fix, preset, save preset
 # (enum name, ttf, px, characters) - the order is the MF_* enum in the header
 FACES = [
-    ('MF_TITLE', BOLD, 86, CAPS),
+    ('MF_TITLE', BOLD, 86, CAPS + '-'),  # '-': the title is PS5-MVFG (V0.10 menu styles)
     ('MF_SUB', BOLD, 30, CAPS + '-.·&'),
     ('MF_STAT', BOLD, 26, CAPS + '-./°%'),
     ('MF_ROW', REG, 42, ASCII + '’'),

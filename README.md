@@ -48,6 +48,7 @@ vectors at all.
 <p align="center"><img src="docs/readme/menu-pages.png" alt="The in-game menu's four pages: Main, Tuning, Upscaling and Game patches" width="88%"></p>
 
 Hold **L1 + R1 and click the touchpad** to open it. Up / Down select, Left / Right / Cross change, Circle goes back.
+Triangle / Square switch the menu's look between 11 styles (the footer names the one shown).
 Every change is saved at once and kept for the next launch.
 
 | Page | Rows |

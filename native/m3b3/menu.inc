@@ -2,8 +2,9 @@
  * this project. Its look and compositing are menu_draw.h (previewed on a PC with menu_preview.py).
  *
  * Open / close: hold L1 + R1 and click the touchpad. In the menu: Up / Down select, Left / Right / Cross change,
- * Circle goes back a page (closes the menu on the main page). While it is open (and while the shortcut's buttons stay
- * held) the game gets a neutral pad.
+ * Circle goes back a page (closes the menu on the main page), Triangle / Square step through the menu's styles
+ * (menu_draw.h MD_THEME_NAMES; kept as /data/ps5-fg/switches/menu-style-<slug>). While it is open (and while the
+ * shortcut's buttons stay held) the game gets a neutral pad.
  *
  * Input: the game's scePadReadState GOT slot (eboot+0xa3ea780, libScePad NID YndgXqQVV7c) points to menu_pad_hook,
  * which calls the original and runs the menu on the buttons - on the game's input thread, memory only. The menu only
@@ -39,6 +40,8 @@
 #define MB_CIRCLE 0x2000u
 #define MB_CROSS 0x4000u
 #define MB_TOUCHPAD 0x100000u
+#define MB_TRIANGLE 0x1000u /* the menu's style: the next one (V0.10) */
+#define MB_SQUARE 0x8000u   /* the one before */
 #define MENU_COMBO (MB_L1 | MB_R1 | MB_TOUCHPAD)
 #define MENU_FRAME_BYTES (3840ull * 2176ull * 4ull) /* the layout menu_draw.h places its region in */
 
@@ -46,6 +49,11 @@ static volatile int g_ival[IT_COUNT] = {}; /* every row's value (menu_draw.h IT_
 static volatile bool g_menu_open = false;
 static volatile int g_menu_page = 0;
 static volatile int g_menu_sel = 0;
+/* the menu's look (menu_draw.h MD_THEME_NAMES; 0 CLASSIC): Triangle / Square on the open menu. Kept as
+ * /data/ps5-fg/switches/menu-style-<slug>, not in the presets (MP_KEYS) */
+static volatile int g_menu_style = 0;
+static volatile uint32_t g_menu_style_req = 0; /* bumped on a style press: the worker writes the switches (menu_poll) */
+static uint32_t g_menu_style_done = 0;
 static volatile uint32_t g_menu_change = 1; /* bumped on every visible change (the menu is drawn again) */
 static volatile uint32_t g_menu_values = 0; /* bumped on every value change (the worker writes the switches) */
 static uint32_t g_menu_values_applied = 0;
@@ -1084,7 +1092,28 @@ static void menu_read_switches(void)
     g_out_pick = flag_on("output-4k") ? OUT_4K : OUT_1440;
     g_render_size = flag_on("render-720") ? 2 : flag_on("render-1080") ? 1 : 0; /* MD_RENDER_VALS */
     g_ival[IT_LODBIAS] = flag_on("lodbias-auto") ? 1 : 0; /* lod_bias.inc reads it live */
+    int style = 0; /* the first menu-style-* switch on; none: CLASSIC */
+    for (int k = 1; k < MD_THEMES && !style; k++)
+    {
+        char n[48];
+        snprintf(n, sizeof(n), "menu-style-%s", MD_THEME_SLUGS[k]);
+        if (flag_on(n))
+            style = k;
+    }
+    g_menu_style = style;
     mp_load_user();
+}
+/* the worker: the menu's style (one switch a style but CLASSIC; none on for CLASSIC) - only these switches, so a
+ * style press touches nothing else */
+static void menu_write_style(void)
+{
+    const int style = g_menu_style;
+    for (int k = 1; k < MD_THEMES; k++)
+    {
+        char n[48];
+        snprintf(n, sizeof(n), "menu-style-%s", MD_THEME_SLUGS[k]);
+        flag_set(n, style == k);
+    }
 }
 /* the worker: the switches from the rows' values (a row showing OTHER / MIXED leaves its switches alone) */
 static void menu_write_switches(void)
@@ -1308,6 +1337,13 @@ static void menu_input(uint32_t b, uint64_t now)
         g_mpad_hold = false;
     if (!g_menu_open || g_mpad_hold)
         return;
+    if (pressed & (MB_TRIANGLE | MB_SQUARE)) /* the menu's style: Triangle the next one, Square the one before */
+    {
+        const int st = g_menu_style >= 0 && g_menu_style < MD_THEMES ? g_menu_style : 0;
+        g_menu_style = (st + ((pressed & MB_TRIANGLE) ? 1 : MD_THEMES - 1)) % MD_THEMES;
+        g_menu_style_req++, g_menu_change++;
+        return;
+    }
     uint32_t nav = pressed;
     if (recent & (MB_UP | MB_DOWN)) /* held up / down repeats: after 250 ms, then every 70 ms (was 350 / 120) */
     {
@@ -1890,6 +1926,7 @@ static void *menu_thread(void *arg)
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
             v.hdr = hdr;
+            v.theme = g_menu_style;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
             const uint64_t t1 = tsc();
@@ -2168,6 +2205,14 @@ static void menu_poll(void)
         mpad_lock();
         menu_refresh();
         mpad_unlock();
+    }
+    const uint32_t sreq = g_menu_style_req;
+    if (sreq != g_menu_style_done)
+    {
+        g_menu_style_done = sreq;
+        menu_write_style();
+        const int st = g_menu_style;
+        flog("/data/ps5-fg/logs/ps5-worker.txt", "menu: style %s\n", MD_THEME_NAMES[st >= 0 && st < MD_THEMES ? st : 0]);
     }
     const uint32_t v = g_menu_values;
     if (v == g_menu_values_applied)

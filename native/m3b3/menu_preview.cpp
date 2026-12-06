@@ -9,7 +9,8 @@
  * payload's list, menu.inc), 4 the same page with no patches found, 5 upscaling (the menu's page 4: Upscaler digit 0 OFF
  * greys the Render resolution row, 1 GAME TAA). The Preset row lists the four built-in presets and
  * a sample of the players' own; its digit past them shows CUSTOM.
- * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format. */
+ * The raw frames are linear (row-major) 3840 x 2176 texels of 4 bytes, in the display format.
+ * MD_THEME=<n> (environment): the menu's style n (MD_THEME_NAMES; default 0, CLASSIC). */
 #include <chrono>
 #include <stdlib.h>
 
@@ -134,6 +135,7 @@ int main(int argc, char **argv)
     md_view v = {};
     v.sel = atoi(argv[1]);
     v.hdr = atoi(argv[2]) != 0;
+    v.theme = getenv("MD_THEME") ? atoi(getenv("MD_THEME")) : 0;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
     xml_samples(v.page == 4);
     if (v.page == 4)

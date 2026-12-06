@@ -6,7 +6,8 @@ numpy):
         [the render the game launched with: 0 1440p, 1 1080p, -1 no Render resolution row]
 Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size).
 MD_DEFS (environment) adds compiler definitions, e.g. MD_DEFS='-DMD_VERSION="V0.9"' for pictures without the TEST label;
-MD_PRO=1 / MD_PRO_TAA=1 draw a PS5 Pro's Upscaling page (menu_preview.cpp)."""
+MD_PRO=1 / MD_PRO_TAA=1 draw a PS5 Pro's Upscaling page (menu_preview.cpp); MD_THEME=<n> the menu's style n (menu_draw.h
+MD_THEME_NAMES: 0 CLASSIC .. 10 RACING)."""
 import os
 import subprocess
 import sys
