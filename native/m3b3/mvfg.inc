@@ -88,9 +88,10 @@ static volatile bool g_fg_guard_on = true;
  * LSFG only. On unless /data/ps5-fg/switches/noheadfix (live, for A/B) */
 static volatile bool g_fg_headfix_on = true;
 #define FG_GUARD_HEADFIX (1u << 14)
-/* V0.10 TEST 5H: the shadow's edge (the box around the car at speed, owner 2026-12-06): where a screen-still shadow's edge
- * would hold the road still in a band (MOTION's r5 rule, FSR3's branch 3), the two warped samples mixed to the same
- * place's brightness instead. MOTION hud_mask bit 16, FSR3 flags bit 21. On unless /data/ps5-fg/switches/noshadowedge */
+/* V0.10 TEST 5H / 5J: the shadow's edge (the box around the car at speed, owner 2026-12-06): near a screen-still shadow's
+ * edge (MOTION's r5 hold, its soft-edge echo; FSR3's branch 3) the warped sample whose brightness is clearly the nearer
+ * to the same place's (TEST 5H mixed the two). MOTION hud_mask bit 16, FSR3 flags bit 21. On unless
+ * /data/ps5-fg/switches/noshadowedge */
 static volatile bool g_fg_shadow_edge = true;
 static uint64_t g_fg_guard_blocks = 0;
 /* the hybrid (FSR3's picture with LSFG's UI pixels) is gone (owner, 2026-12-03): the exact UI masks keep every
@@ -1288,7 +1289,7 @@ static void mvfg_poll(void)
             g_fg_shadow_edge = edge;
             logged = true;
             flog("/data/ps5-fg/logs/ps5-worker.txt", "live: shadow edge fix %s\n",
-                 edge ? "on (MOTION and FSR3: the road moves under a still shadow's edge; /data/ps5-fg/switches/noshadowedge = off)"
+                 edge ? "on, TEST 5J (MOTION and FSR3: the road moves under a still shadow's edge; /data/ps5-fg/switches/noshadowedge = off)"
                       : "off: the old hold (/data/ps5-fg/switches/noshadowedge)");
         }
     }

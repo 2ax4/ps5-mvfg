@@ -298,7 +298,7 @@ bool shadow_move() { return FSR3_SHADOW_MOVE != 0 && (pc.flags & 131072u) != 0u;
  *    resort branch does not take it back). B: its vector is the one scattered here, so tight; A: the frame before's
  *    motion, so looser. */
 bool fill_fix() { return (pc.flags & 262144u) != 0u; }
-/* V0.10 TEST 5H, bit 21 (fsr3.inc; /data/ps5-fg/switches/noshadowedge turns it off): the shadow's edge in branch 3 */
+/* V0.10 TEST 5H / 5J, bit 21 (fsr3.inc; /data/ps5-fg/switches/noshadowedge turns it off): the shadow's edge */
 bool shadow_edge() { return (pc.flags & 2097152u) != 0u; }
 /* the snap-to-a-real-frame motion cap. 600 px was a guard from before the vectors were known to be exact; at speed the
  * near road moves more, so it snapped two bottom wedges to the unwarped B frame, hard-edged against the warped screen-exit
@@ -337,7 +337,7 @@ bool same_surface_z(float zA0, float zB0, float zP)
  * 10 red      neither: B               11 dark red neither: A
  * 12 violet   neither: held (unwarped) 13 sky blue HUD (nearer real frame)
  * 14 cream    shadow on moving ground: ground warped, shadow kept (bit 17, in place of 3 / 7 / 9 / 12)
- * 15 lime     the shadow's edge: both warped samples mixed to the same place's brightness (bit 21, in place of 3)
+ * 15 lime     the shadow's edge: the warped sample nearer the same place's brightness (bit 21, TEST 5J)
  * Holes (no forward-projected texel reached o) are striped darker. */
 bool dbg_on() { return (pc.flags & 2048u) != 0u; }
 /* branches, not a constant array: a dynamically indexed local array stays an OpVariable Function after spirv-opt,
@@ -875,7 +875,23 @@ void main()
     }
     else if (visA && visB)
     {
-        if (dw <= blendThr)
+        /* V0.10 TEST 5J (bit 21, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed (owner,
+         * 2026-12-06; captures guard5-fsr3-real-064853, debug view guard5-fsr3-dbg-065053: branch 3 in a band along
+         * the shadow's edge). The car's shadow stays put on the screen while the road runs under it; near its edge
+         * one warped sample is in the shadow and the other in the light - in a band as wide as the road moves in a
+         * frame, and at the band's far side on the shadow's soft edge (MOTION's captures edge5-motion-071453: a dotted
+         * echo of the outline behind the shadow). The same place barely changes: its brightness is the light the point
+         * arriving here has at time t; the warped sample whose brightness is clearly the nearer to it shows that point
+         * under that light - it alone, moving with the road (debug view: lime). */
+        const vec3 Y = vec3(0.299, 0.587, 0.114);
+        float lU = dot(u0, Y), eA = abs(dot(cA, Y) - lU), eB = abs(dot(cB, Y) - lU);
+        if (shadow_edge() && sameSurfO && du < 24.0 && dw > 20.0 && max(eA, eB) > 20.0 &&
+            min(eA, eB) < 0.4 * max(eA, eB))
+        {
+            outRgb = eA < eB ? cA : cB;
+            dbg = 15;
+        }
+        else if (dw <= blendThr)
         {
             outRgb = mix(cA, cB, t);
             dbg = 2;
@@ -893,23 +909,7 @@ void main()
             else if (min(dAu, dBu) < max(du * 1.5, 16.0))
                 outRgb = (dAu < dBu) ? cA : cB;
             else
-            {
                 outRgb = holdCol;
-                /* V0.10 TEST 5H (bit 21, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed
-                 * (owner, 2026-12-06; captures guard5-fsr3-real-064853, debug view guard5-fsr3-dbg-065053: this branch
-                 * in a band along the shadow's edge). There one warped sample is in the shadow and the other in the
-                 * light, neither close to the same place's colour (the road's texture differs), and the hold froze the
-                 * road in the band. Both show the same point of the road, lit and shaded: their mix whose brightness is
-                 * the same place's keeps the shadow's edge where the real frames have it and moves the texture with the
-                 * road. Only where the same place's brightness lies between theirs. */
-                if (shadow_edge())
-                {
-                    const vec3 Y = vec3(0.299, 0.587, 0.114);
-                    float lA = dot(cA, Y), lD = dot(cB, Y) - lA, s = (dot(u0, Y) - lA) / lD;
-                    if (abs(lD) > 12.0 && s > -0.15 && s < 1.15)
-                        outRgb = mix(cA, cB, clamp(s, 0.0, 1.0)), dbg = 15;
-                }
-            }
         }
         else
         {

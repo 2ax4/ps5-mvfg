@@ -1353,31 +1353,31 @@ void main()
     {
         const vec3 dwv = ad3(cA, cB);
         const float dw = mx3(dwv);
+        /* V0.10 TEST 5J (bit 16, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed (owner,
+         * 2026-12-06). A car's shadow stays put on the screen while the road runs under it. Near its edge one warped
+         * sample is in the shadow and the other in the light - in a band as wide as the road moves in a frame, and at
+         * the band's far side, where one sample lands on the shadow's soft edge (captures edge5-motion-071453: a dotted
+         * line 12-18 px behind the shadow, an echo of its outline that moves out with speed). The rules below held the
+         * same place there (the road's texture stood still in the band) or let the soft edge through (the echo). The
+         * same place barely changes: its brightness is the light the point arriving here has at time t. The warped
+         * sample whose brightness is clearly the nearer to it shows that point of the road under that light: it alone,
+         * moving with the road. (TEST 5H mixed the two to the same place's brightness per pixel: that froze the
+         * road's fine detail with it, and it left the echo.) */
+        const vec3 Y = vec3(0.299, 0.587, 0.114);
+        const float lU = dot((a0 * (1.0 - pc.t) + b0 * pc.t).rgb, Y);
+        const float eA = abs(dot(cA.rgb, Y) - lU), eB = abs(dot(cB.rgb, Y) - lU);
+        if (all(bvec4((pc.hud_mask & 65536u) != 0u, !hudBoth, du < 24.0, dw > 20.0)) &&
+            all(bvec2(max(eA, eB) > 20.0, min(eA, eB) < 0.4 * max(eA, eB))))
+            o = eA < eB ? cA : cB;
         /* r5: 0.5 / 24 (was 0.25 / 48): a vehicle's shadow stays put on the screen while the road runs under it, and
          * its edge is only 25-40 units darker - it was warped with the road and came out ragged. Offline on two
          * driving sets and one on foot the frame's error falls (5.3-6.3 % of the pixels take this rule). */
 #if MVFG_R5_RELAX
-        if (du < 0.5 * dw && du < 24.0 && dw > 24.0)
+        else if (du < 0.5 * dw && du < 24.0 && dw > 24.0)
 #else
-        if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
+        else if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
 #endif
-        {
             o = a0 * (1.0 - pc.t) + b0 * pc.t;
-            /* V0.10 TEST 5H (bit 16, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed (owner,
-             * 2026-12-06; captures guard5-fsr3-5g-064424). Along the shadow's edge, a band as wide as the road moves in
-             * a frame, one warped sample is in the shadow and the other in the light: the rule above held the same place,
-             * so the road's texture stood still in the band while it ran everywhere else - a dotted outline around the
-             * car that widens with speed. Both warped samples show the same point of the road (lit and shaded): their mix
-             * whose brightness is the same place's keeps the shadow's edge where the real frames have it and moves the
-             * texture with the road. Only where the same place's brightness lies between theirs; elsewhere the hold. */
-            if ((pc.hud_mask & 65536u) != 0u)
-            {
-                const vec3 Y = vec3(0.299, 0.587, 0.114);
-                const float lA = dot(cA.rgb, Y), lD = dot(cB.rgb, Y) - lA, s = (dot(o.rgb, Y) - lA) / lD;
-                if (all(bvec3(abs(lD) > 12.0, s > -0.15, s < 1.15)))
-                    o = mix(cA, cB, clamp(s, 0.0, 1.0));
-            }
-        }
         /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,
          * a light, a reflection - things the motion vectors do not describe): blending them is the double image
          * (owner 2026-11-30: ghosting on lights and markers; a calibration set showed a floating marker twice, half
