@@ -88,6 +88,10 @@ static volatile bool g_fg_guard_on = true;
  * LSFG only. On unless /data/ps5-fg/switches/noheadfix (live, for A/B) */
 static volatile bool g_fg_headfix_on = true;
 #define FG_GUARD_HEADFIX (1u << 14)
+/* V0.10 TEST 5H: the shadow's edge (the box around the car at speed, owner 2026-12-06): where a screen-still shadow's edge
+ * would hold the road still in a band (MOTION's r5 rule, FSR3's branch 3), the two warped samples mixed to the same
+ * place's brightness instead. MOTION hud_mask bit 16, FSR3 flags bit 21. On unless /data/ps5-fg/switches/noshadowedge */
+static volatile bool g_fg_shadow_edge = true;
 static uint64_t g_fg_guard_blocks = 0;
 /* the hybrid (FSR3's picture with LSFG's UI pixels) is gone (owner, 2026-12-03): the exact UI masks keep every
  * generator's UI; mvfg.comp pass 9 is the LSFG Guard (#153) now */
@@ -1277,6 +1281,18 @@ static void mvfg_poll(void)
         }
     }
     {
+        const bool edge = !sw_on("/data/ps5-fg/switches/noshadowedge");
+        static bool logged = false;
+        if (edge != g_fg_shadow_edge || !logged)
+        {
+            g_fg_shadow_edge = edge;
+            logged = true;
+            flog("/data/ps5-fg/logs/ps5-worker.txt", "live: shadow edge fix %s\n",
+                 edge ? "on (MOTION and FSR3: the road moves under a still shadow's edge; /data/ps5-fg/switches/noshadowedge = off)"
+                      : "off: the old hold (/data/ps5-fg/switches/noshadowedge)");
+        }
+    }
+    {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
         uint64_t fmt = 0;
@@ -1962,7 +1978,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     const bool boxes = g_fg_hud_extra && (g_fg_hdr || g_fg_no_uiover);
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (boxes ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u) |
                   (g_fg_test_nofill ? 64u : 0u) | (g_fg_test_lite ? 128u : 0u) | (g_fg_test_novis ? 256u : 0u) |
-                  (g_fg_no_uiover ? 8192u : 0u) /* bit 13 (#164 had 9; #138 uses 9 for its masks) */ | (g_fg_blend2 ? 32u : 0u);
+                  (g_fg_no_uiover ? 8192u : 0u) /* bit 13 (#164 had 9; #138 uses 9 for its masks) */ | (g_fg_blend2 ? 32u : 0u) |
+                  (g_fg_shadow_edge ? 65536u : 0u) /* bit 16: TEST 5H, the shadow's edge (r5) */;
     /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
      * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
     if (!g_gen_early)

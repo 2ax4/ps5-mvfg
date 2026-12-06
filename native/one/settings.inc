@@ -84,6 +84,7 @@ static const struct {
     {ST_G_PICTURE, "nohudextra", "the extra HUD rectangles (status bars, money, vehicle name) off"},
     {ST_G_PICTURE, "noguard", "Character guard off (the player from the real frame inside her outline)"},
     {ST_G_PICTURE, "noheadfix", "the guard's head fix off (LSFG only)"},
+    {ST_G_PICTURE, "noshadowedge", "the shadow edge fix off (MOTION and FSR3: the road held still in a band around a car's shadow)"},
     {ST_G_PICTURE, "nouimask", "UI masks off"},
     {ST_G_PICTURE, "uimaskdebug", "UI masks shown: masked pixels magenta in the generated frames"},
     {ST_G_PICTURE, "nouimotion", "UI motion off: all UI is held, none moved with the world"},

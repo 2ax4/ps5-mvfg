@@ -18,7 +18,7 @@ static const char *const FG_CLEANUP_NAMES[] = {
     "hidegens", /* only the real frames shown */
     "x2",       /* one generated frame, whatever the mode */
     "blend2", "gate", "onecmd", "nobarrier", "noearlysnap", "noheadfix",
-    "nohudextra", "nolivestep", "nouimotion", "nouiover",
+    "nohudextra", "nolivestep", "nouimotion", "nouiover", "noshadowedge",
     "fsr3-dbg", /* FSR3's generated pixels tinted by the branch that made them */
     "fsr3-noof", "fsr3-allbarriers", "fsr3-shadowmove", "lsfg-rawcheck",
     "uimaskdebug", /* the UI masks drawn magenta / cyan: the menu's UI mask SHOW now lasts one session */

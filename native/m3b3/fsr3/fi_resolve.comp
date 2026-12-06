@@ -298,6 +298,8 @@ bool shadow_move() { return FSR3_SHADOW_MOVE != 0 && (pc.flags & 131072u) != 0u;
  *    resort branch does not take it back). B: its vector is the one scattered here, so tight; A: the frame before's
  *    motion, so looser. */
 bool fill_fix() { return (pc.flags & 262144u) != 0u; }
+/* V0.10 TEST 5H, bit 21 (fsr3.inc; /data/ps5-fg/switches/noshadowedge turns it off): the shadow's edge in branch 3 */
+bool shadow_edge() { return (pc.flags & 2097152u) != 0u; }
 /* the snap-to-a-real-frame motion cap. 600 px was a guard from before the vectors were known to be exact; at speed the
  * near road moves more, so it snapped two bottom wedges to the unwarped B frame, hard-edged against the warped screen-exit
  * band below them (capture fgcap-g2, 2026-12-03: the seam at row 1932). With fill_fix(): 1600 px (a cut is far beyond). */
@@ -335,6 +337,7 @@ bool same_surface_z(float zA0, float zB0, float zP)
  * 10 red      neither: B               11 dark red neither: A
  * 12 violet   neither: held (unwarped) 13 sky blue HUD (nearer real frame)
  * 14 cream    shadow on moving ground: ground warped, shadow kept (bit 17, in place of 3 / 7 / 9 / 12)
+ * 15 lime     the shadow's edge: both warped samples mixed to the same place's brightness (bit 21, in place of 3)
  * Holes (no forward-projected texel reached o) are striped darker. */
 bool dbg_on() { return (pc.flags & 2048u) != 0u; }
 /* branches, not a constant array: a dynamically indexed local array stays an OpVariable Function after spirv-opt,
@@ -355,6 +358,7 @@ vec3 dbg_col(int b)
     if (b == 11) return vec3(128.0, 0.0, 0.0);
     if (b == 12) return vec3(160.0, 0.0, 160.0);
     if (b == 14) return vec3(255.0, 255.0, 160.0);
+    if (b == 15) return vec3(160.0, 255.0, 0.0);
     return vec3(128.0, 192.0, 255.0);
 }
 /* bit 19 with bit 11 (the PC replay only, native/tools/replay: never set on the console): the branch itself, exactly -
@@ -883,13 +887,29 @@ void main()
         {
             float dAu = max3(abs(cA - u0));
             float dBu = max3(abs(cB - u0));
+            dbg = 3;
             if (shadow_move())
                 outRgb = mix(cA, cB, t), shSrc = 2;
             else if (min(dAu, dBu) < max(du * 1.5, 16.0))
                 outRgb = (dAu < dBu) ? cA : cB;
             else
+            {
                 outRgb = holdCol;
-            dbg = 3;
+                /* V0.10 TEST 5H (bit 21, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed
+                 * (owner, 2026-12-06; captures guard5-fsr3-real-064853, debug view guard5-fsr3-dbg-065053: this branch
+                 * in a band along the shadow's edge). There one warped sample is in the shadow and the other in the
+                 * light, neither close to the same place's colour (the road's texture differs), and the hold froze the
+                 * road in the band. Both show the same point of the road, lit and shaded: their mix whose brightness is
+                 * the same place's keeps the shadow's edge where the real frames have it and moves the texture with the
+                 * road. Only where the same place's brightness lies between theirs. */
+                if (shadow_edge())
+                {
+                    const vec3 Y = vec3(0.299, 0.587, 0.114);
+                    float lA = dot(cA, Y), lD = dot(cB, Y) - lA, s = (dot(u0, Y) - lA) / lD;
+                    if (abs(lD) > 12.0 && s > -0.15 && s < 1.15)
+                        outRgb = mix(cA, cB, clamp(s, 0.0, 1.0)), dbg = 15;
+                }
+            }
         }
         else
         {

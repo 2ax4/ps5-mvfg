@@ -1361,7 +1361,23 @@ void main()
 #else
         if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
 #endif
+        {
             o = a0 * (1.0 - pc.t) + b0 * pc.t;
+            /* V0.10 TEST 5H (bit 16, /data/ps5-fg/switches/noshadowedge = off): the box around the car at speed (owner,
+             * 2026-12-06; captures guard5-fsr3-5g-064424). Along the shadow's edge, a band as wide as the road moves in
+             * a frame, one warped sample is in the shadow and the other in the light: the rule above held the same place,
+             * so the road's texture stood still in the band while it ran everywhere else - a dotted outline around the
+             * car that widens with speed. Both warped samples show the same point of the road (lit and shaded): their mix
+             * whose brightness is the same place's keeps the shadow's edge where the real frames have it and moves the
+             * texture with the road. Only where the same place's brightness lies between theirs; elsewhere the hold. */
+            if ((pc.hud_mask & 65536u) != 0u)
+            {
+                const vec3 Y = vec3(0.299, 0.587, 0.114);
+                const float lA = dot(cA.rgb, Y), lD = dot(cB.rgb, Y) - lA, s = (dot(o.rgb, Y) - lA) / lD;
+                if (all(bvec3(abs(lD) > 12.0, s > -0.15, s < 1.15)))
+                    o = mix(cA, cB, clamp(s, 0.0, 1.0));
+            }
+        }
         /* build 15: both samples count as visible but show clearly different things (a marker drawn over the world,
          * a light, a reflection - things the motion vectors do not describe): blending them is the double image
          * (owner 2026-11-30: ghosting on lights and markers; a calibration set showed a floating marker twice, half
