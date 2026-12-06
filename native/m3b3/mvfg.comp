@@ -447,6 +447,12 @@ float depth_at(uint frame, ivec2 r)
     r = clamp(r, ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
     return uintBitsToFloat(snap.px[slot_of(frame) * RN + uint(r.y) * RW + uint(r.x)].y);
 }
+/* a frame's own vector (its ring slot) at a 4K position, in 4K px */
+vec2 own4k(uint frame, vec2 x)
+{
+    const ivec2 r = clamp(ivec2(x / pc.s), ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
+    return unpackHalf2x16(snap.px[slot_of(frame) * RN + uint(r.y) * RW + uint(r.x)].x) * pc.s;
+}
 /* is q UI in `frame`'s mask? (its slot must hold that frame: the caller checks the tags) */
 bool uim(uint frame, ivec2 q)
 {
@@ -1053,6 +1059,18 @@ void main()
     const uint prv = pc.seq - 1u;
     const bool fillFix = (pc.hud_mask & 524288u) == 0u && (tags.tag[slot_of(prv)] & ~CUT) == prv;
     bool aOwn = false, exitBand = false;
+    /* exit-band fix (TEST 5O; tester Chris: "the UI seems to peel away the faster I drive" - the seam at the screen's
+     * bottom at speed, along the minimap too). The band (B's sample off the screen) took one vector, the scattered
+     * texel's next to it, but near road moves faster the lower it is (a ground plane: 178 km/h, Pro captures: 472 px
+     * a frame at the seam, ~705 at the screen's bottom), so the band was stretched; and its A samples were thrown out
+     * - the depth test against the seam's depth (the band is nearer), r5 and (2) against this frame's motion while A's
+     * own vectors are the frame before's (perspective: 209 px against 472 there) - so the band showed the nearer real
+     * frame, unwarped, with a seam where it began. Now (exitX): the motion is carried on past the edge with B's own
+     * gradient there (linear: ~9 px off at the bottom instead of ~116), the depth is A's at the sample, and r5 / (2)
+     * compare A's own vector with A's own motion predicted for this content (A's own vector where the seam's content
+     * is in A, carried on with A's own gradient). /data/ps5-fg/switches/noexitfix (hud_mask bit 21) leaves it out. */
+    bool exitX = false;
+    vec2 mAx = vec2(0.0); /* exitX: A's own vector predicted for this content, 4K px */
     if (fillFix)
     {
         const uint ri = uint(r.y) * RW + uint(r.x);
@@ -1085,6 +1103,42 @@ void main()
                             v = gn;
                             exitBand = true;
                             aOwn = true;
+                            const vec2 me = gn.xy * pc.s;
+                            if ((pc.hud_mask & 2097152u) == 0u && dot(me, me) > 64.0)
+                            {
+                                /* u: inward (B's sample of this content is off the screen the other way). The seam's
+                                 * content (at q) is at be in B and at sa in A; each frame's own vectors 48 px further in
+                                 * give that frame's gradient along u */
+                                const vec2 u = normalize(me);
+                                const vec2 be = clamp(q - (1.0 - pc.t) * me, vec2(0.5), ofs - 0.5);
+                                const vec2 bi = clamp(be + 48.0 * u, vec2(0.5), ofs - 0.5);
+                                const vec2 sa = clamp(q + pc.t * me, vec2(0.5), ofs - 0.5);
+                                const vec2 ai = clamp(sa + 48.0 * u, vec2(0.5), ofs - 0.5);
+                                const float lb = dot(bi - be, u), la = dot(ai - sa, u);
+                                if (lb > 24.0 && la > 24.0)
+                                {
+                                    /* B's vector grows by k a px outwards: this content's B position x solves
+                                     * x = c - (1 - t) (me + k s), s its distance out from be */
+                                    const vec2 k = (own4k(pc.seq, be) - own4k(pc.seq, bi)) / lb;
+                                    const float den = 1.0 - (1.0 - pc.t) * dot(k, u);
+                                    if (den > 0.35)
+                                    {
+                                        const float lm = length(me);
+                                        const float sx = clamp(dot(q - c, u) / den, 0.0, 1.5 * lm);
+                                        vec2 mx = me + k * sx;
+                                        if (dot(mx, mx) > 6.25 * lm * lm)
+                                            mx = me;
+                                        const vec2 qx = c + pc.t * mx;
+                                        if (all(greaterThanEqual(qx, vec2(0.0))) && all(lessThan(qx, ofs)))
+                                        {
+                                            const vec2 a0 = own4k(prv, sa);
+                                            mAx = a0 + (a0 - own4k(prv, ai)) / la * clamp(dot(sa - qx, u), 0.0, 1.5 * lm);
+                                            v = vec4(mx / pc.s, depth_at(prv, ivec2(qx / pc.s)), gn.w);
+                                            exitX = true;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         break;
                     }
@@ -1129,6 +1183,7 @@ void main()
                 v = vec4(mix(mA0, mB0, pc.t) / pc.s, max(dA0, dB0), 1.0);
                 hole = false;
                 exitBand = false;
+                exitX = false;
                 aOwn = true;
             }
         }
@@ -1210,7 +1265,8 @@ void main()
         {
             const ivec2 rc = clamp(ra, ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
             const vec2 mA = unpackHalf2x16(snap.px[slot_of(prev) * RN + uint(rc.y) * RW + uint(rc.x)].x);
-            visA = distance(mA, v.xy) <= max(4.0, 0.45 * length(v.xy));
+            const vec2 mr = exitX ? mAx / pc.s : v.xy; /* the exit-band fix: A's own motion predicted for this content */
+            visA = distance(mA, mr) <= max(4.0, 0.45 * length(mr));
         }
 #endif
         /* (2) fill_fix (#182): a sample whose own vector is not the one used belongs to another object (similar depth
@@ -1220,16 +1276,17 @@ void main()
         const float m2f = dot(m, m);
         if (fillFix && m2f > 16.0)
         {
-            const float lim = 0.35 * sqrt(m2f) + 8.0;
+            const vec2 mref = exitX ? mAx : m; /* the exit-band fix: A's own motion predicted for this content */
+            const float lim = 0.35 * length(mref) + 8.0;
             const ivec2 rc = clamp(ra, ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
             const uint sA = slot_of(prev) * RN;
             bool other = (visA && (!aOwn || exitBand)) || exitBand ?
-                length(unpackHalf2x16(snap.px[sA + uint(rc.y) * RW + uint(rc.x)].x) * pc.s - m) > lim : false;
+                length(unpackHalf2x16(snap.px[sA + uint(rc.y) * RW + uint(rc.x)].x) * pc.s - mref) > lim : false;
             for (int k = 0; k < 4 && exitBand && !other; ++k)
             {
                 const ivec2 q = clamp(rc + ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0)), ivec2(0),
                                       ivec2(pc.rw - 1u, pc.rh - 1u));
-                other = length(unpackHalf2x16(snap.px[sA + uint(q.y) * RW + uint(q.x)].x) * pc.s - m) > lim;
+                other = length(unpackHalf2x16(snap.px[sA + uint(q.y) * RW + uint(q.x)].x) * pc.s - mref) > lim;
             }
             if (other)
             {

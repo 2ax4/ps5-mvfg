@@ -213,6 +213,10 @@ static volatile bool g_fg_no_fillfix = false;
 /* /data/ps5-fg/switches/notemporal: without the temporal check (mvfg.comp r17, hud_mask bit 20 - it was bit 15, which is
  * also ARC_HUD, #153's FSR3-only HUD rules, then bit 16, which TEST 5J's shadow edge took) */
 static volatile bool g_fg_no_temporal = false;
+/* /data/ps5-fg/switches/noexitfix: without TEST 5O's exit-band fix (mvfg.comp, hud_mask bit 21): the band at the
+ * screen's edge whose B sample is off the screen - at speed the bottom of the screen - takes the scattered texel's vector
+ * again, the seam's depth, and r5 / fill_fix (2) against this frame's motion */
+static volatile bool g_fg_no_exitfix = false;
 /* /data/ps5-fg/switches/noshadowhold: without r18, the same check where one sample alone is visible (the chase camera's
  * shadow under the bumper; mvfg.comp, hud_mask bit 17) - its round 2 (the 4-tap means, the UI-over rule left out where
  * r17 / r18 held the pixel) included */
@@ -1498,6 +1502,13 @@ static void mvfg_poll(void)
             g_fg_test_nop8 = a, g_fg_test_nofill = b, g_fg_test_lite = c;
             g_fg_no_uiover = sw_on("/data/ps5-fg/switches/nouiover");
             g_fg_no_temporal = sw_on("/data/ps5-fg/switches/notemporal");
+            {
+                const bool x = sw_on("/data/ps5-fg/switches/noexitfix");
+                if (x != g_fg_no_exitfix)
+                    flog("/data/ps5-fg/logs/ps5-worker.txt", "live: MOTION exit-band fix %s\n",
+                         x ? "OFF (/data/ps5-fg/switches/noexitfix)" : "on (the band at speed warped on)");
+                g_fg_no_exitfix = x;
+            }
             g_fg_no_shadowhold = sw_on("/data/ps5-fg/switches/noshadowhold");
             g_fg_no_still_mean = sw_on("/data/ps5-fg/switches/nostillmean");
             g_fg_blend2 = sw_on("/data/ps5-fg/switches/blend2");
@@ -2043,7 +2054,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                   (g_fg_no_shadowhold ? 131072u : 0u) /* bit 17: no r18 (one visible sample) */ |
                   (g_fg_no_still_mean ? 262144u : 0u) /* bit 18: no still-pixel mean / r5 blend where the UI is known */ |
                   (g_fg_no_fillfix ? 524288u : 0u) /* bit 19: no fill_fix (#182); 14 = Guard head fix, 15 = ARC_HUD (FSR3) */ |
-                  (g_fg_no_temporal ? 1048576u : 0u) /* bit 20: no temporal check (r17; was 16 before TEST 5J took it) */;
+                  (g_fg_no_temporal ? 1048576u : 0u) /* bit 20: no temporal check (r17; was 16 before TEST 5J took it) */ |
+                  (g_fg_no_exitfix ? 2097152u : 0u) /* bit 21: no exit-band fix (TEST 5O) */;
     /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
      * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
     if (!g_gen_early)
