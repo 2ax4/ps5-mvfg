@@ -544,10 +544,24 @@ void main()
      * are the frame before's motion: at speed they differ from the scattered field, a hard line along the band's inner
      * edge (tinted capture fgcap-g4t, 2026-12-03: rows 1980+ "A only" against the warped road above). */
     bool exitBand = false;
+    /* TEST 5O (MOTION's exit-band fix, mvfg.comp, ported; tester Chris: "the UI seems to peel away the faster I drive" -
+     * the band at the screen's bottom at speed, along the minimap too). Near road moves faster the lower it is, so one
+     * vector stretched the band, and its A samples were thrown out (the depth test against the seam's depth; the A-side
+     * velocity tests against this frame's motion while A's own vectors are the frame before's: 209 px against 472 at
+     * 178 km/h): the band showed the nearer real frame, unwarped. And B's own vector HERE (farther, slower road) found
+     * only the band's lower part; its upper part went to A's own vectors below (about half the motion: a lagging strip).
+     * Now (exitX): the band is every hole whose seam content (the scattered texel inward) would be off the screen in B;
+     * its motion is carried on past the edge with B's own gradient there, its depth is A's at the sample, and the A-side
+     * tests compare A's own vector with A's own motion predicted for this content. /data/ps5-fg/switches/noexitfix
+     * (bit 22) leaves it out; exitdebug (bit 23) tints the holes. */
+    bool exitX = false;
+    vec2 mAx = vec2(0.0); /* exitX: A's own vector predicted for this content, 4K px */
+    const bool exitFix = (pc.flags & 4194304u) == 0u;
     if (fill_fix() && hole && hasPrevDepth && !mvCorruptPrv && dot(dmB0.xy, dmB0.xy) > 64.0)
     {
         const vec2 qBt = c - (1.0 - t) * dmB0.xy;
-        if (qBt.x < 0.0 || qBt.y < 0.0 || qBt.x >= fsz.x || qBt.y >= fsz.y)
+        const bool offB = qBt.x < 0.0 || qBt.y < 0.0 || qBt.x >= fsz.x || qBt.y >= fsz.y;
+        if (offB || exitFix)
         {
             const vec2 d = normalize(dmB0.xy) * 12.0;
             vec2 p = c;
@@ -559,14 +573,55 @@ void main()
                 const vec4 gn = texelFetch(gameMvField, to_m720(p, hiM), 0);
                 if (gn.w >= 1.5)
                 {
-                    const vec2 qf = c + t * gn.xy;
-                    if (qf.x >= 0.0 && qf.y >= 0.0 && qf.x < fsz.x && qf.y < fsz.y && dot(gn.xy, gn.xy) < mv_cap2())
+                    const vec2 me = gn.xy;
+                    const vec2 qf = c + t * me;
+                    const vec2 qBe = c - (1.0 - t) * me;
+                    if ((offB || qBe.x < 0.0 || qBe.y < 0.0 || qBe.x >= fsz.x || qBe.y >= fsz.y) &&
+                        qf.x >= 0.0 && qf.y >= 0.0 && qf.x < fsz.x && qf.y < fsz.y && dot(me, me) < mv_cap2())
                     {
-                        mGame = gn.xy;
+                        mGame = me;
                         m2 = dot(mGame, mGame);
                         zP = to_z(gn.z);
                         exitBand = true;
                         aOwn = true;
+                        if (exitFix && m2 > 64.0)
+                        {
+                            /* u: inward. The seam's content (at p) is at be in B and at sa in A; each frame's own
+                             * vectors 48 px further in give that frame's gradient along u */
+                            const vec2 u = normalize(me);
+                            const vec2 be = clamp(p - (1.0 - t) * me, vec2(0.5), fsz - 0.5);
+                            const vec2 bi = clamp(be + 48.0 * u, vec2(0.5), fsz - 0.5);
+                            const vec2 sa = clamp(p + t * me, vec2(0.5), fsz - 0.5);
+                            const vec2 ai = clamp(sa + 48.0 * u, vec2(0.5), fsz - 0.5);
+                            const float lb = dot(bi - be, u), la = dot(ai - sa, u);
+                            if (lb > 24.0 && la > 24.0)
+                            {
+                                /* B's vector grows by k a px outwards: this content's B position x solves
+                                 * x = c - (1 - t) (me + k s), s its distance out from be */
+                                const vec2 k = (texelFetch(dmCurr, to_m720(be, hiM), 0).xy -
+                                                texelFetch(dmCurr, to_m720(bi, hiM), 0).xy) / lb;
+                                const float den = 1.0 - (1.0 - t) * dot(k, u);
+                                if (den > 0.35)
+                                {
+                                    const float lm = sqrt(m2);
+                                    const float sx = clamp(dot(p - c, u) / den, 0.0, 1.5 * lm);
+                                    vec2 mx = me + k * sx;
+                                    if (dot(mx, mx) > 6.25 * m2)
+                                        mx = me;
+                                    const vec2 qx = c + t * mx;
+                                    if (qx.x >= 0.0 && qx.y >= 0.0 && qx.x < fsz.x && qx.y < fsz.y)
+                                    {
+                                        const vec2 a0 = texelFetch(dmPrev, to_m720(sa, hiM), 0).xy;
+                                        mAx = a0 + (a0 - texelFetch(dmPrev, to_m720(ai, hiM), 0).xy) / la *
+                                                       clamp(dot(sa - qx, u), 0.0, 1.5 * lm);
+                                        mGame = mx;
+                                        m2 = dot(mx, mx);
+                                        zP = to_z(texelFetch(dmPrev, to_m720(qx, hiM), 0).z);
+                                        exitX = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -606,6 +661,7 @@ void main()
         zP = min(zA0, zB0);
         hole = false;
         exitBand = false;
+        exitX = false;
         aOwn = true;
     }
     // 1. Bottom/side screen-exit hole recovery while driving fast (road exiting bottom strip)
@@ -677,13 +733,16 @@ void main()
         // 2026-12-01 (debug capture 13592..13594, police car at speed): evaluated whether or not the depth test above
         // passed. Where the bumper is 6-10 % nearer than the road, the depth test failed first, velRejA stayed false,
         // and the last-resort branch's looser 10 % test took the bumper back: a bumper-coloured slab on the road.
-        if (!mvCorruptPrv && m2 > 64.0 && dot(dmA0.xy, mGame) > 0.25 * m2 && dot(dmA.xy, mGame) < 0.20 * m2)
+        /* exitX (TEST 5O): A's own vectors are the frame before's - against A's own motion predicted for this content */
+        const vec2 mRef = exitX ? mAx : mGame;
+        const float r2 = dot(mRef, mRef);
+        if (!mvCorruptPrv && m2 > 64.0 && dot(dmA0.xy, mRef) > 0.25 * r2 && dot(dmA.xy, mRef) < 0.20 * r2)
         {
             visA = false;
             velRejA = true;
         }
         if (fill_fix() && visA && (!aOwn || exitBand) && !mvCorruptPrv && m2 > 16.0 &&
-            length(dmA.xy - mGame) > 0.35 * sqrt(m2) + 8.0)
+            length(dmA.xy - mRef) > 0.35 * sqrt(r2) + 8.0)
         {
             visA = false;
             velRejA = true;
@@ -694,12 +753,12 @@ void main()
          * passed, and against the 720p neighbours too (any one that is the car's throws the sample out) */
         if (fill_fix() && exitBand && !velRejA && !mvCorruptPrv && m2 > 16.0)
         {
-            const float lim = 0.35 * sqrt(m2) + 8.0;
-            bool other = length(dmA.xy - mGame) > lim;
+            const float lim = 0.35 * sqrt(r2) + 8.0;
+            bool other = length(dmA.xy - mRef) > lim;
             for (int k = 0; k < 4 && !other; ++k)
             {
                 const ivec2 dk = ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0));
-                other = length(texelFetch(dmPrev, clamp(ra + dk, ivec2(0), hiM), 0).xy - mGame) > lim;
+                other = length(texelFetch(dmPrev, clamp(ra + dk, ivec2(0), hiM), 0).xy - mRef) > lim;
             }
             if (other)
             {
@@ -1176,5 +1235,12 @@ void main()
             tint *= 0.45;
         outRgb = dbg_ids() ? vec3(float(dbg) * 16.0, hole ? 255.0 : 0.0, 0.0) : mix(outRgb, tint, 0.5);
     }
+    /* TEST 5O's exit band made visible (bit 23, /data/ps5-fg/switches/exitdebug, as MOTION's), holes only: green -
+     * carried on past the edge, A's sample kept; yellow - carried on, A's sample thrown out; orange - the band without
+     * the carry; blue - another hole */
+    if ((pc.flags & 8388608u) != 0u && hole)
+        outRgb = mix(outRgb, (exitX ? (visA ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 1.0, 0.0)) : exitBand ? vec3(1.0, 0.5, 0.0)
+                                                                                             : vec3(0.0, 0.4, 1.0)) *
+                                 (is_10bit() ? 166.0 : 255.0), 0.35);
     imageStore(outImg, o, encode_px(outRgb, pxB0.a));
 }
