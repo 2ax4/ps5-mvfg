@@ -132,6 +132,47 @@ static void out(const char *fmt, ...) {
         close(fd);
     }
 }
+/* THE REASON, SHORT (owner, 2026-12-06: the auto-launcher's "could not arm. See ...ps5-fg-loader.txt" told the player
+ * nothing). Each stop before the launch writes one "why: " line - a sentence for the screen - before its full report;
+ * the auto-launcher (auto/ps5fg_auto.c loader_reason) puts it in its notification. */
+static void why(const char *reason) { out("why: %s\n", reason); }
+/* the module loader's first warning or failure in this report (its "module:" lines, part_m3b3c.c): the cause, before
+ * what followed from it ("game gone", "marker NOT present"). Empty when there is none. */
+static __attribute__((unused)) void module_reason(char *res, size_t cap) { /* unused in a CONTROL build */
+    static char buf[1 << 17];
+    res[0] = 0;
+    const int fd = open(LOG_PATH, O_RDONLY);
+    if (fd < 0 || cap < 2)
+        return;
+    const ssize_t got = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    buf[got > 0 ? got : 0] = 0;
+    for (const char *l = buf; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0)) {
+        const size_t len = strcspn(l, "\n");
+        if (strncmp(l, "module:", 7) != 0)
+            continue;
+        static const char *const keys[] = {"WARNING", "FAILED", " failed"};
+        const char *e = l + len;
+        int hit = 0;
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+            const char *f = strstr(l, keys[i]);
+            hit |= f != NULL && f < e;
+        }
+        if (!hit)
+            continue;
+        const char *s = l + 7;
+        while (s < e && *s == ' ')
+            s++;
+        if (strncmp(s, "WARNING: ", 9) == 0)
+            s += 9;
+        size_t n = (size_t)(e - s);
+        if (n >= cap)
+            n = cap - 1;
+        memcpy(res, s, n);
+        res[n] = 0;
+        return;
+    }
+}
 /* m2inj's lines (part_m2inj.c, M2INJ_LOG): into the loader log as well, marked as m2inj's - they used to reach only
  * klog, so "see the m2inj lines" pointed at something most players cannot read */
 void one_log_line(const char *line);
@@ -654,6 +695,7 @@ int main(void) {
     }
 #endif
     if (find_game() > 0) {
+        why("the game was already running - close it, send this again, then launch it");
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
         return 1;
@@ -666,6 +708,7 @@ int main(void) {
     }
     pid_t other = 0;
     if (!take_armed_lock(&other)) {
+        why("another frame generation payload is already waiting for the launch");
         out("another ps5-fg payload (pid %d) is already waiting for the launch: nothing done\nps5-fg: done\n", (int)other);
         return 1;
     }
@@ -692,11 +735,13 @@ int main(void) {
         return 1;
     }
     if (m2 == 2) {
+        why("the game check refused this copy of the game (another version, or its code area is in use)");
         out("The game check refused it (the \"game check\" and \"code area\" lines above say why): nothing was written.\n"
             "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
         return 1;
     }
     if (m2 != 0) {
+        why("the launch hook did not complete - close the game and send this again");
         out("the launch hook did not complete (see the m2inj lines). Close the game and send this again.\n"
             "ps5-fg: done\n");
         return 1;
@@ -777,8 +822,23 @@ int main(void) {
         out("The module did not finish starting within 6 minutes: frame generation is not running.\n");
     else if (r != 0)
         out("The module was not started (see the module: lines above): frame generation is not running.\n");
-    if (r != 0 && r != 5)
-        step("Frame generation did not start.\nClose the game and try again; the log in /data/ps5-fg/logs says why.");
+    if (r != 0 && r != 5) {
+        /* the reason in words (owner, 2026-12-06), not only "the log says why" */
+        char reason[200] = "", msg[400];
+        if (r == 4)
+            snprintf(reason, sizeof(reason), "its start-up failed inside the game");
+        else if (r == 6)
+            snprintf(reason, sizeof(reason), "it did not finish starting within 6 minutes");
+        else
+            module_reason(reason, sizeof(reason));
+        if (reason[0])
+            snprintf(msg, sizeof(msg), "Frame generation did not start:\n%s.\nClose the game and try again (report: "
+                     LOG_PATH ").", reason);
+        else
+            snprintf(msg, sizeof(msg), "Frame generation did not start.\nClose the game and try again; the log in "
+                     "/data/ps5-fg/logs says why.");
+        step(msg);
+    }
 #if !ONE_60 /* the 30->60 module has no overlay */
     if (r == 0 || r == 5)
         sensors_start(pid);

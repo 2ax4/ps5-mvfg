@@ -164,6 +164,34 @@ static int file_has(const char *path, const char *needle) {
     static char buf[65536];
     return read_text(path, buf, sizeof(buf)) && strstr(buf, needle) != NULL;
 }
+/* why the payload stopped before the launch, for the notification (owner, 2026-12-06: "could not arm. See ..." said
+ * nothing): its last "why: " line (one/ps5fg.c why()), else - a payload from before that line existed - the line right
+ * before its "ps5-fg: done", which is where every stop writes what happened. Empty when neither is there. */
+static void loader_reason(char *res, size_t cap) {
+    static char buf[65536];
+    res[0] = 0;
+    if (cap < 2 || !read_text(LOADER_LOG, buf, sizeof(buf)))
+        return;
+    const char *w = NULL;
+    for (const char *p = buf; (p = strstr(p, "why: ")) != NULL; p += 5)
+        if (p == buf || p[-1] == '\n')
+            w = p + 5;
+    if (!w) {
+        const char *d = strstr(buf, "\nps5-fg: done");
+        if (!d)
+            return;
+        w = d;
+        while (w > buf && w[-1] != '\n')
+            w--;
+    }
+    size_t n = strcspn(w, "\r\n");
+    if (n >= cap)
+        n = cap - 1;
+    while (n > 0 && (w[n - 1] == '.' || w[n - 1] == ' '))
+        n--; /* the notification adds its own full stop */
+    memcpy(res, w, n);
+    res[n] = 0;
+}
 /* real frames the module handled so far ("flips=N" starts the run log's first line); -1 = not there yet */
 static long run_flips(void) {
     char buf[1024];
@@ -393,8 +421,16 @@ int main(void) {
             }
             if (!reported && file_has(LOADER_LOG, "ps5-fg: done")) {
                 reported = 1;
-                logf_("cycle %u: the payload stopped before the launch - see %s\n", cycle, LOADER_LOG);
-                notify("Frame generation could not arm.\nSee /data/ps5-fg/logs/ps5-fg-loader.txt.");
+                char reason[240], msg[400];
+                loader_reason(reason, sizeof(reason));
+                logf_("cycle %u: the payload stopped before the launch%s%s - see %s\n", cycle, reason[0] ? ": " : "",
+                      reason, LOADER_LOG);
+                if (reason[0])
+                    snprintf(msg, sizeof(msg), "Frame generation could not arm:\n%s.\n(Full report: %s)", reason,
+                             LOADER_LOG);
+                else
+                    snprintf(msg, sizeof(msg), "Frame generation could not arm.\nSee %s.", LOADER_LOG);
+                notify(msg);
             }
             nap(1);
         }
