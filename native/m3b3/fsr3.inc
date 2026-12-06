@@ -989,6 +989,15 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                                g_fg_slot_h[next_slot] != 0u;
         const int mv_pass = from_snap ? FSR3_P_MV_PREP_SNAP : FSR3_P_MV_PREP;
         const VkDescriptorSet mv_set = from_snap ? g_fsr3_set_mv_prep_snap[next_slot] : g_fsr3_set_mv_prep[next_slot];
+        /* V0.10 TEST 5D (owner's PS5 capture, 2026-12-06: EARLY "spastic", LATE fluid): fi_mv_prep.comp works on frame
+         * pc.seq + 1 - the snapshot slot it reads (pass 17), the frame tag and the vector-check counter it writes - as the
+         * late timing needs. The early timing preps frame seq itself (next_slot = seq % 3, checked above), but the pass
+         * was given pc.seq = seq: it read snapshot slot seq + 1, which in the early timing still holds frame seq - 2's
+         * motion + depth (frame seq + 1's copy runs in its own stream, after this block). A steady pan looks right with
+         * motion two frames old; any change of speed or direction made the generated frames carry on with the old
+         * motion: 4 jerks a second while turning in the owner's capture, 0.2 in LATE's half. The pass now gets seq - 1
+         * in the early timing, as mvfg_uimask_pass above does for the same reason. */
+        const uint32_t mv_seq = (uint32_t)(g_gen_early ? seq - 1ull : seq);
         if (from_snap)
         {
             pc.rw = g_fg_slot_w[next_slot];
@@ -1015,7 +1024,9 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.dir = gens;
             pc.w = FSR3_MW;
             pc.h = FSR3_MH;
+            pc.seq = mv_seq;
             fsr3_dispatch_ex(cmd, mv_pass, mv_set, pc, mv_gx, mv_gy, 1u, !run_of);
+            pc.seq = (uint32_t)seq;
             if (run_of)
             {
                 pc.level = 0u;
@@ -1042,7 +1053,9 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.dir = gens;
             pc.w = FSR3_MW;
             pc.h = FSR3_MH;
+            pc.seq = mv_seq;
             fsr3_dispatch_ex(cmd, mv_pass, mv_set, pc, mv_gx, mv_gy, 1u, !prime_luma);
+            pc.seq = (uint32_t)seq;
             if (prime_luma)
             {
                 pc.level = 0u;
@@ -1086,7 +1099,9 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.dir = gens;
         pc.w = FSR3_MW;
         pc.h = FSR3_MH;
+        pc.seq = mv_seq;
         fsr3_dispatch_ex(cmd, mv_pass, mv_set, pc, mv_gx, mv_gy, 1u, !run_of && !has_hud);
+        pc.seq = (uint32_t)seq;
         if (run_of)
         {
             pc.level = 0u;
