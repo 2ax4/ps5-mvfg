@@ -968,6 +968,12 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.flags |= 4194304u; /* bit 22: no exit-band fix (TEST 5O; mvfg.inc's noexitfix switch) */
         if (g_fg_exit_debug)
             pc.flags |= 8388608u; /* bit 23: the exit band tinted (mvfg.inc's exitdebug switch) */
+        if (g_fg_no_edgetol)
+            pc.flags |= 16777216u; /* bit 24: no edge tolerance for B (TEST 5R; mvfg.inc's noedgetol switch) */
+        if (g_fg_no_seamfeather)
+            pc.flags |= 33554432u; /* bit 25: the exit band's seam not feathered / matched (TEST 5R; noseamfeather) */
+        if (g_fg_no_bandgain)
+            pc.flags |= 67108864u; /* bit 26: the exit band's brightness not matched (TEST 5R; nobandgain) */
         /* bit 20 (V0.10 TEST 5E): the early timing preps B in this block, before the resolves (every path below) - the
          * resolve takes B's tag as this block's instead of reading back the prep's store in the same block, which on the
          * Pro could still return the slot's old frame (TEST 5D: every generated frame a copy of B) */

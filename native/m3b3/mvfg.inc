@@ -219,11 +219,11 @@ static volatile bool g_fg_no_temporal = false;
 static volatile bool g_fg_no_exitfix = false;
 /* /data/ps5-fg/switches/exitdebug: TEST 5O's exit band tinted by the rule that drew it (mvfg.comp, hud_mask bit 22) */
 static volatile bool g_fg_exit_debug = false;
-/* /data/ps5-fg/switches/noedgetol: TEST 5Q2's edge tolerance for B's sample off (mvfg.comp, hud_mask bit 24) */
+/* /data/ps5-fg/switches/noedgetol: TEST 5Q2's edge tolerance for B's sample off (mvfg.comp, hud_mask bit 24; FSR3: fsr3.inc, flags bit 24) */
 static volatile bool g_fg_no_edgetol = false;
-/* /data/ps5-fg/switches/noseamfeather: TEST 5Q3/5Q5's exit-band seam off - feather and brightness match (mvfg.comp, hud_mask bit 25) */
+/* /data/ps5-fg/switches/noseamfeather: TEST 5Q3/5Q5's exit-band seam off - feather and brightness match (mvfg.comp, hud_mask bit 25; FSR3: flags bit 25) */
 static volatile bool g_fg_no_seamfeather = false;
-/* /data/ps5-fg/switches/nobandgain: TEST 5Q5's exit-band brightness match alone off (mvfg.comp, hud_mask bit 26) */
+/* /data/ps5-fg/switches/nobandgain: TEST 5Q5's exit-band brightness match alone off (mvfg.comp, hud_mask bit 26; FSR3: flags bit 26) */
 static volatile bool g_fg_no_bandgain = false;
 /* /data/ps5-fg/switches/noshadowhold: without r18, the same check where one sample alone is visible (the chase camera's
  * shadow under the bumper; mvfg.comp, hud_mask bit 17) - its round 2 (the 4-tap means, the UI-over rule left out where
