@@ -347,19 +347,41 @@ static void mx_pad(int s, uint32_t pressed)
 }
 
 /* ---- presets ---- */
-#define MP_BUILTIN 3
+/* V0.10 TEST 5K (owner, from a player's suggestion): the built-in presets per console, and they set the Upscaling page
+ * too. A Pro: AUTO, QUALITY, BALANCED, PERFORMANCE; a base PS5: AUTO, BALANCED, PERFORMANCE (no QUALITY: it has no
+ * headroom past its own picture). The players' own presets follow them in the row. */
+#define MP_BUILTIN_MAX 4
 #define MP_USER_MAX 10
 #define MP_AUTO_VAL -2 /* a player's "key=auto": what AUTO picks on this console */
 #define MP_DIR "/data/ps5-fg/presets"
 #define MP_LIST "/data/ps5-fg/logs/ps5-fg-preset-list.txt"
+enum
+{
+    MPK_AUTO,
+    MPK_QUALITY,
+    MPK_BALANCED,
+    MPK_PERF,
+    MPK_USER
+};
 struct mp_preset
 {
     char name[16];      /* as the row shows it: capitals, digits, spaces, - . % */
     char file[48];      /* a player's: its file in MP_DIR */
-    int8_t v[IT_COUNT]; /* -1: the row is left as it is */
+    int8_t v[IT_COUNT]; /* -1: the row is left as it is. IT_OUTPUT: the Output picked (g_out_pick), IT_RENDER: the
+                           render size picked (g_render_size), not the rows' places */
 };
-static mp_preset g_mp[MP_BUILTIN + MP_USER_MAX];
-static volatile int g_mp_n = MP_BUILTIN;
+static mp_preset g_mp[MP_BUILTIN_MAX + MP_USER_MAX];
+static int g_mp_nb = 3; /* the built-in presets on this console (menu_install: 4 on a Pro) */
+static volatile int g_mp_n = 3;
+static int g_render_size = 0;     /* the Render resolution picked: MD_RENDER_VALS' index (0 1440P, 1 1080P, 2 720P) */
+static int g_out_pick = OUT_1440; /* the Output picked (OUT_1440 / OUT_4K) */
+/* the built-in preset in place k of the row */
+static int mp_kind(int k)
+{
+    if (k < 0 || k >= g_mp_nb)
+        return MPK_USER;
+    return g_mp_nb == 4 ? k : k == 0 ? MPK_AUTO : k + 1; /* a base PS5: no QUALITY */
+}
 static volatile int g_mp_pick = -1; /* the preset picked last: shown while the rows match it (presets can be alike) */
 static volatile uint32_t g_mp_save_req = 0;
 static uint32_t g_mp_save_done = 0;
@@ -393,9 +415,10 @@ static const mp_key MP_KEYS[] = {
 /* the built-in presets, worked out for this console, screen and output (memory only) */
 static void mp_builtin(int k, mp_preset &p)
 {
-    static const char *const NAMES[MP_BUILTIN] = {"AUTO", "QUALITY", "PERFORMANCE"};
+    static const char *const NAMES[MPK_USER] = {"AUTO", "QUALITY", "BALANCED", "PERFORMANCE"};
+    const int kind = mp_kind(k);
     const bool pro = g_menu_model == 2, hdr = menu_hdr_now();
-    snprintf(p.name, sizeof(p.name), "%s", NAMES[k]);
+    snprintf(p.name, sizeof(p.name), "%s", NAMES[kind < MPK_USER ? kind : MPK_AUTO]);
     p.file[0] = 0;
     memset(p.v, -1, sizeof(p.v));
     p.v[IT_MODE] = pro && menu_screen_120() ? MODE_40_120 : MODE_30_60; /* 60 -> 120 dips in busy places */
@@ -409,15 +432,30 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_GUARD] = GUARD_ON;
     p.v[IT_FLOW] = 0;
     /* 2026-12-03 (owner): by intent, now that MOTION (bsk's tuning, the UI masks) and FSR3 (#153) beat LSFG - LSFG
-     * stays in the Generator row, not in a preset. None of them touches PSSR or the render resolution (launch patches). */
-    if (k == 1) /* QUALITY: the best picture - sharper, and the cinema grade on a Pro (free with the sharpening) */
-        p.v[IT_RCAS] = pro ? 2 : 1, p.v[IT_COLOR] = pro ? 3 : 0;
-    else if (k == 2) /* PERFORMANCE: the most GPU headroom - FSR3 is the lightest generator, no sharpening pass */
+     * stays in the Generator row, not in a preset. AUTO leaves the Upscaling page as it is; since V0.10 TEST 5K the
+     * others set it too (a Pro: the upscaler and its graphics, next launch; a base PS5: the live upscaler, at once) */
+    if (kind == MPK_QUALITY) /* a Pro only: its own graphics with PSSR at the game's own size, 30 -> 60, sharper */
+    {
+        p.v[IT_MODE] = MODE_30_60;
+        p.v[IT_RCAS] = 2, p.v[IT_COLOR] = 3; /* the cinema grade: free with the sharpening */
+        p.v[IT_TAAMODE] = 3, p.v[IT_PROGFX] = 1; /* PSSR NATIVE, PS5 PRO graphics */
+    }
+    else if (kind == MPK_BALANCED && pro) /* the Pro's own graphics with PSSR 35%, MOTION */
+        p.v[IT_TAAMODE] = 0, p.v[IT_PROGFX] = 1;
+    else if (kind == MPK_BALANCED) /* a base PS5: the game's own 1440p (no upscaling), MOTION */
+        p.v[IT_UPSCALER] = UPS_OFF;
+    else if (kind == MPK_PERF) /* the most GPU headroom: FSR3 is the lightest generator, no sharpening pass */
+    {
         p.v[IT_GEN] = G6_FSR3 ? GEN_FSR3 : GEN_MOTION, p.v[IT_RCAS] = 0;
+        if (pro) /* the base PS5's graphics with PSSR 35% */
+            p.v[IT_TAAMODE] = 0, p.v[IT_PROGFX] = 0;
+        else /* the game's TAA from 1080p to its own 1440p, kept after a restart (each launch starts native without) */
+            p.v[IT_UPSCALER] = UPS_TAA, p.v[IT_RENDER] = 1, p.v[IT_OUTPUT] = OUT_1440, p.v[IT_ULKEEP] = 1;
+    }
 }
 static void mp_builtins(void)
 {
-    for (int k = 0; k < MP_BUILTIN; k++)
+    for (int k = 0; k < g_mp_nb; k++)
         mp_builtin(k, g_mp[k]);
 }
 /* the shipped defaults (no switches): shown as STOCK, never picked */
@@ -432,12 +470,26 @@ static int mp_val(const mp_preset &p, int id)
 {
     return p.v[id] == MP_AUTO_VAL ? g_mp[0].v[id] : p.v[id];
 }
+/* a row's value as a preset sets it: the Output and Render rows by the picks (their rows show what runs or a place) */
+static int mp_cur(int id)
+{
+    return id == IT_OUTPUT ? g_out_pick : id == IT_RENDER ? g_render_size : g_ival[id];
+}
 static bool mp_matches(const mp_preset &p)
 {
     for (int id = 0; id < IT_COUNT; id++)
-        if (p.v[id] != -1 && g_ival[id] != mp_val(p, id))
+        if (p.v[id] != -1 && mp_cur(id) != mp_val(p, id))
             return false;
     return true;
+}
+/* the rows a preset sets: of two that match, the Preset row shows the one that sets more (AUTO leaves the Upscaling
+ * page alone, so it matches wherever BALANCED does) */
+static int mp_nset(const mp_preset &p)
+{
+    int n = 0;
+    for (int id = 0; id < IT_COUNT; id++)
+        n += p.v[id] != -1;
+    return n;
 }
 /* a preset picked (the pad: memory only) */
 static void mp_apply(int k)
@@ -445,8 +497,17 @@ static void mp_apply(int k)
     mp_builtins();
     const mp_preset &p = g_mp[k];
     for (int id = 0; id < IT_COUNT; id++)
-        if (p.v[id] != -1)
-            g_ival[id] = mp_val(p, id);
+    {
+        if (p.v[id] == -1)
+            continue;
+        const int v = mp_val(p, id);
+        if (id == IT_OUTPUT)
+            g_out_pick = v == OUT_4K ? OUT_4K : OUT_1440;
+        else if (id == IT_RENDER)
+            g_render_size = v >= 0 && v < 3 ? v : 0;
+        else
+            g_ival[id] = v;
+    }
     g_mp_pick = k;
 }
 static const char *mp_vname(int id, int v)
@@ -481,17 +542,21 @@ static const char *mp_make_help(int shown, bool stock)
     char l1[200], l2[200], c1[200], c2[200], sum[160];
     if (shown >= 0)
         mp_summary(sum, sizeof(sum), g_mp[shown]);
-    if (shown == 0)
+    const int kind = shown >= 0 ? mp_kind(shown) : -1;
+    const bool pro = g_menu_model == 2;
+    if (kind == MPK_AUTO)
         snprintf(l1, sizeof(l1), "Recommended for this %s and %s:",
-                 g_menu_model == 2 ? "PS5 Pro" : g_menu_model == 1 ? "base PS5" : "console",
+                 pro ? "PS5 Pro" : g_menu_model == 1 ? "base PS5" : "console",
                  menu_screen_120() ? "its 120 Hz screen" : "a 60 Hz screen");
-    else if (shown == 1)
-        snprintf(l1, sizeof(l1), g_menu_model == 2 ? "The best picture: MOTION, sharper, the cinema grade:"
-                                                   : "The best picture: MOTION, sharpened:");
-    else if (shown == 2)
-        snprintf(l1, sizeof(l1), g_menu_model == 2 ? "The most GPU headroom: FSR3, no sharpening:"
-                                                   : "Most headroom: FSR3 (more: Game patches > resolution):");
-    else if (shown > 2)
+    else if (kind == MPK_QUALITY) /* TEST 5K: the Upscaling part first, the frame generation in the line below */
+        snprintf(l1, sizeof(l1), "Best picture: PRO graphics, PSSR NATIVE (next launch):");
+    else if (kind == MPK_BALANCED)
+        snprintf(l1, sizeof(l1), pro ? "PS5 PRO graphics, PSSR 35%% (next launch):"
+                                     : "The game’s own 1440p, Upscaler OFF (at once):");
+    else if (kind == MPK_PERF)
+        snprintf(l1, sizeof(l1), pro ? "Most headroom: PS5 graphics, PSSR 35%% (next launch):"
+                                     : "Most headroom: GAME TAA 1080p → 1440p (at once):");
+    else if (shown >= 0)
         snprintf(l1, sizeof(l1), "Yours, from /data/ps5-fg/presets/%s:", g_mp[shown].file);
     else if (stock)
         snprintf(l1, sizeof(l1), "The shipped defaults: nothing set yet. AUTO is the");
@@ -526,9 +591,8 @@ static bool g_taa_launched = false;
 static bool g_p50_launched = false;
 /* this launch runs PSSR at the game's own size on a Pro (/data/ps5-fg/switches/patch-pssr-35-off; V0.10 TEST 5I) */
 static bool g_pnat_launched = false;
-static int g_render_size = 0;       /* the Render resolution picked: MD_RENDER_VALS' index (0 1440P, 1 1080P, 2 720P) */
+/* g_render_size and g_out_pick, the Render and Output picks: with the presets (above) */
 static int g_render_top_shown = -1; /* the Render row's first value (MD_RENDER_VALS) when its row was last built */
-static int g_out_pick = OUT_1440;   /* the Output picked (OUT_1440 / OUT_4K) */
 /* the Upscaler row: OFF / GAME TAA from /data/ps5-fg/switches/upscaler-taa (upscale_live.inc puts its slot-10 hook in or
  * out); PSSR, when the game runs it (mvview.inc hooked its apply), is shown only */
 static int menu_upscaler_now(void)
@@ -652,10 +716,11 @@ static void menu_refresh(void)
     const int n = g_mp_n;
     int shown = -1;
     const int pick = g_mp_pick;
-    if (pick >= 0 && pick < n && mp_matches(g_mp[pick]))
+    const bool picked = pick >= 0 && pick < n && mp_matches(g_mp[pick]);
+    if (picked)
         shown = pick;
-    for (int k = 0; shown < 0 && k < n; k++)
-        if (mp_matches(g_mp[k]))
+    for (int k = 0; !picked && k < n; k++) /* none picked, or it no longer matches: the one that sets the most */
+        if (mp_matches(g_mp[k]) && (shown < 0 || mp_nset(g_mp[k]) > mp_nset(g_mp[shown])))
             shown = k;
     mp_preset stock;
     mp_stock(stock);
@@ -813,10 +878,10 @@ static bool mp_parse(const char *file, mp_preset &p)
 static void mp_load_user(void)
 {
     char buf[2048];
-    int n = MP_BUILTIN;
+    int n = g_mp_nb;
     const ssize_t got = menu_read_file(MP_LIST, buf, sizeof(buf));
     char *next = nullptr;
-    for (char *line = buf; got > 0 && line && *line && n < MP_BUILTIN + MP_USER_MAX; line = next)
+    for (char *line = buf; got > 0 && line && *line && n < g_mp_nb + MP_USER_MAX; line = next)
     {
         next = strchr(line, '\n');
         if (next)
@@ -826,13 +891,13 @@ static void mp_load_user(void)
             n++;
     }
     g_mp_n = n;
-    flog("/data/ps5-fg/logs/ps5-worker.txt", "presets: %d of yours from %s\n", n - MP_BUILTIN,
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "presets: %d of yours from %s\n", n - g_mp_nb,
          got >= 0 ? MP_LIST : "nowhere (no list: the payload writes it at launch)");
 }
 /* "Save as preset" (the worker): the rows a preset sets, to MP_DIR/my-preset-<n>.txt, and into the list at once */
 static void mp_save(void)
 {
-    if (g_mp_n >= MP_BUILTIN + MP_USER_MAX)
+    if (g_mp_n >= g_mp_nb + MP_USER_MAX)
     {
         snprintf(g_mp_save_help, sizeof(g_mp_save_help),
                  "The Preset row is full (%d of yours): take one out of\n/data/ps5-fg/presets/ first.", MP_USER_MAX);
@@ -1954,6 +2019,7 @@ static void menu_install(void)
     const int64_t dms = sceKernelGetDirectMemorySize();
     g_menu_dms_mib = dms >> 20;
     g_menu_model = dms < (INT64_C(8) << 30) ? 0 : dms < (INT64_C(13056) << 20) ? 1 : 2; /* as native/one/patches.inc */
+    g_mp_nb = g_mp_n = g_menu_model == 2 ? 4 : 3; /* TEST 5K: QUALITY on a Pro only (the players' presets follow) */
 #if G6_MVVIEW
     ul_start_native(); /* upscale_live.inc: the Upscaling rows start native each launch unless Keep after restart (before they are read) */
 #endif

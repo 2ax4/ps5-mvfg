@@ -52,7 +52,7 @@ Every change is saved at once and kept for the next launch.
 
 | Page | Rows |
 |---|---|
-| **Main** | Preset (`AUTO` / `QUALITY` / `PERFORMANCE` / yours), Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`), Generator, Sharpness, Color & contrast |
+| **Main** | Preset (`AUTO` / `QUALITY` (Pro) / `BALANCED` / `PERFORMANCE` / yours), Mode (`40→120`, `60→120`, `30→60`, `UNLOCKED`, `OFF`), Generator, Sharpness, Color & contrast |
 | **Tuning** | HUD, UI masks, Scene changes, Character guard, LSFG flow scale, LSFG in HDR, Anti-Lag, Save as preset |
 | **Upscaling** | Upscaler, Output (1440p / 4K), Render resolution, Texture detail, Keep after restart |
 | **Game patches** | Overlay, Motion blur, Skip intro logos, Dynamic weather, Story Mode Weather Fix, Field of view, Auto-launch, Your XML patches |
@@ -106,8 +106,15 @@ the payload writes is checked against the game's own bytes first and skipped if 
 
 ## Settings, presets and problems
 
-- **Presets:** `AUTO`, `QUALITY` and `PERFORMANCE` are built in and worked out for your console and screen. Save your
-  own from the Tuning page, or write them as text files in `/data/ps5-fg/presets/`:
+- **Presets:** built in and worked out for your console and screen. `AUTO` sets frame generation only. The others set
+  the Upscaling page too:
+  - PS5 Pro (upscaler and graphics apply at the next launch): `QUALITY` = PS5 PRO graphics, PSSR NATIVE, 30→60
+    MOTION, sharpness MED, CINEMA grade; `BALANCED` = PS5 PRO graphics, PSSR 35%, MOTION, sharpness LOW;
+    `PERFORMANCE` = PS5 graphics, PSSR 35%, FSR3, no sharpening (both 40→120 on a 120 Hz screen, else 30→60).
+  - Base PS5 (applies at once; no `QUALITY`): `BALANCED` = the game's own 1440p (Upscaler OFF), 30→60 MOTION;
+    `PERFORMANCE` = GAME TAA from 1080p to 1440p (Keep after restart ON), 30→60 FSR3. Neither sharpens.
+
+  Save your own from the Tuning page, or write them as text files in `/data/ps5-fg/presets/`:
   ```
   name=Night drive
   mode=40-120          # 40-120 | 60-120 | 30-60 | unlocked | off

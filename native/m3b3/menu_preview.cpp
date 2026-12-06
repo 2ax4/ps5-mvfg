@@ -60,18 +60,29 @@ static void page_samples(const int *v, bool hdr, int out_now, int render_top)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = v[id];
     s.hdr = hdr;
-    static const char *const NAMES[] = {"AUTO", "QUALITY", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
-    s.npresets = 4;
-    for (int k = 0; k < 5; k++)
-        s.preset_names[k] = NAMES[k];
-    static const char *const HELP[] = {
+    /* the built-in presets as menu.inc's mp_builtin makes them (V0.10 TEST 5K): a Pro has QUALITY, a base PS5 not */
+    const bool pro = getenv("MD_PRO") != nullptr;
+    static const char *const NAMES_PRO[] = {"AUTO", "QUALITY", "BALANCED", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
+    static const char *const NAMES_BASE[] = {"AUTO", "BALANCED", "PERFORMANCE", "NIGHT DRIVE", "CUSTOM"};
+    const int np = pro ? 5 : 4;
+    s.npresets = np;
+    for (int k = 0; k <= np; k++)
+        s.preset_names[k] = pro ? NAMES_PRO[k] : NAMES_BASE[k];
+    static const char *const HELP_PRO[] = {
         "Recommended for this PS5 Pro and its 120 Hz screen:\nSets 40→120 · MOTION · sharp LOW · blur OFF",
-        "The best picture: MOTION, sharper, the cinema grade:\nSets 40→120 · MOTION · sharp MED · color CINEMA · blur OFF",
-        "The most GPU headroom: FSR3, no sharpening:\nSets 40→120 · FSR3 · sharp OFF · blur OFF",
+        "Best picture: PRO graphics, PSSR NATIVE (next launch):\nSets 30→60 · MOTION · sharp MED · color CINEMA · blur OFF",
+        "PS5 PRO graphics, PSSR 35% (next launch):\nSets 40→120 · MOTION · sharp LOW · blur OFF",
+        "Most headroom: PS5 graphics, PSSR 35% (next launch):\nSets 40→120 · FSR3 · sharp OFF · blur OFF",
         "Yours, from /data/ps5-fg/presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
-    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 4 ? v[IT_PRESET] : 4;
-    s.preset_help = HELP[p];
+    static const char *const HELP_BASE[] = {
+        "Recommended for this base PS5 and a 60 Hz screen:\nSets 30→60 · MOTION · sharp OFF · blur OFF",
+        "The game’s own 1440p, Upscaler OFF (at once):\nSets 30→60 · MOTION · sharp OFF · blur OFF",
+        "Most headroom: GAME TAA 1080p → 1440p (at once):\nSets 30→60 · FSR3 · sharp OFF · blur OFF",
+        "Yours, from /data/ps5-fg/presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
+        "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
+    const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= np ? v[IT_PRESET] : np;
+    s.preset_help = pro ? HELP_PRO[p] : HELP_BASE[p];
     s.save_help = "Saves these settings as a .txt file in /data/ps5-fg/switches/\npresets/: it joins the Preset row. Share it with others.";
     s.out_now = out_now >= 0 ? out_now : v[IT_OUTPUT];
     s.render_top = render_top;

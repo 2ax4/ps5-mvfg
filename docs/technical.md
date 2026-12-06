@@ -215,7 +215,9 @@ antilag=on           # off | on
 ```
 
 A key left out leaves that row alone; `key=auto` takes what AUTO picks on that console. The Preset row shows the preset
-the rows match, CUSTOM when they match none, STOCK at the shipped defaults. Text: DejaVu Sans
+the rows match (of two that match, the one that sets more rows), CUSTOM when they match none, STOCK at the shipped
+defaults. The built-in BALANCED / PERFORMANCE / QUALITY (Pro) also set the Upscaling page (`menu.inc` `mp_builtin`);
+your own presets set only the keys above. Text: DejaVu Sans
 (`third_party/dejavu-fonts/LICENSE`). To see the menu on a PC with the console's own drawing code:
 `python3 native/m3b3/menu_preview.py <frame.png> <out-prefix>` (WSL; SDR and HDR).
 
