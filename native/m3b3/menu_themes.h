@@ -582,10 +582,10 @@ static void md_render_glass(uint16_t *cv, const md_view &v, int style)
     }
     md_hline(cv, MD_INSET + 246, 1.2f, L - 14, MD_W - L + 14, MD_WHITE, 0.8f, true, 160.f);
 
-    /* the rows (eight fit at 78 px a row, seven at 88, six at 98) */
+    /* the rows (nine fit at 69 px a row, eight at 78, seven at 88, six at 98) */
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float Y0 = MD_INSET + 262, row_h = count > 7 ? 78.f : count > 6 ? 88.f : (float)MD_ROW_H;
+    const float Y0 = MD_INSET + 262, row_h = count > 8 ? 69.f : count > 7 ? 78.f : count > 6 ? 88.f : (float)MD_ROW_H;
     const float rx_end = MD_W - L + 6, lx = L + 82, tcx = style == 1 ? L + 30 : L + 24;
     for (int i = 0; i < count; i++)
     {
@@ -847,7 +847,7 @@ static void md_render_sunset(uint16_t *cv, const md_view &v)
     }
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float row_h = count > 7 ? 74.f : count > 6 ? 84.f : 94.f, Y0 = 338.f;
+    const float row_h = count > 8 ? 65.f : count > 7 ? 74.f : count > 6 ? 84.f : 94.f, Y0 = 338.f;
     const float rx_end = MD_W - L + 6, lx = L + 74, icx = L + 22;
     for (int i = 0; i < count; i++)
     {
@@ -977,7 +977,7 @@ static void md_render_cyber(uint16_t *cv, const md_view &v)
         md_seg(cv, MD_W - L + 14.f - (float)k * 12.f, 255.f, MD_W - L + 14.f - (float)k * 12.f, 262.f, 2.f, CY, 0.8f);
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float row_h = count > 7 ? 78.f : count > 6 ? 88.f : 98.f, Y0 = 280.f;
+    const float row_h = count > 8 ? 69.f : count > 7 ? 78.f : count > 6 ? 88.f : 98.f, Y0 = 280.f;
     const float rx_end = MD_W - L + 6, lx = L + 74, icx = L + 22;
     for (int i = 0; i < count; i++)
     {
@@ -1203,7 +1203,7 @@ static void md_render_luxe(uint16_t *cv, const md_view &v)
     md_diamond(cv, MD_W / 2.f, 256.f, 13.f, GOLD, 0.6f, 1.f);
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : 98.f, Y0 = 280.f;
+    const float row_h = count > 8 ? 71.f : count > 7 ? 80.f : count > 6 ? 90.f : 98.f, Y0 = 280.f;
     const float rx_end = MD_W - L + 6, lx = L + 74, icx = L + 22;
     for (int i = 0; i < count; i++)
     {
@@ -1294,7 +1294,7 @@ static void md_render_terminal(uint16_t *cv, const md_view &v)
         md_hline(cv, 258.f, 1.2f, x, md_min(x + 12.f, MD_W - L + 14.f), GREEN, 0.5f, false);
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : 98.f, Y0 = 278.f;
+    const float row_h = count > 8 ? 71.f : count > 7 ? 80.f : count > 6 ? 90.f : 98.f, Y0 = 278.f;
     const float rx_end = MD_W - L + 6, lx = L + 74, icx = L + 22;
     for (int i = 0; i < count; i++)
     {
@@ -1397,7 +1397,7 @@ static void md_render_aurora(uint16_t *cv, const md_view &v)
     md_hline(cv, 268.f, 1.f, L - 14.f, MD_W - L + 14.f, md_rgb{110, 116, 160}, 0.30f, false, 200.f);
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float row_h = count > 7 ? 78.f : count > 6 ? 88.f : 98.f, Y0 = 284.f;
+    const float row_h = count > 8 ? 69.f : count > 7 ? 78.f : count > 6 ? 88.f : 98.f, Y0 = 284.f;
     const float rx_end = MD_W - L + 6, lx = L + 74, icx = L + 22;
     for (int i = 0; i < count; i++)
     {
@@ -1534,7 +1534,7 @@ static void md_render_racing(uint16_t *cv, const md_view &v)
     md_hline(cv, 266.f, 1.f, L + 132.f, MD_W - L + 14.f, DIM, 0.35f, false, 160.f);
     int count = 0;
     const md_item *items = mt_items(v, &count);
-    const float row_h = count > 7 ? 78.f : count > 6 ? 88.f : 98.f, Y0 = 284.f;
+    const float row_h = count > 8 ? 69.f : count > 7 ? 78.f : count > 6 ? 88.f : 98.f, Y0 = 284.f;
     const float rx_end = MD_W - L + 6, lx = L + 74, icx = L + 22;
     for (int i = 0; i < count; i++)
     {
