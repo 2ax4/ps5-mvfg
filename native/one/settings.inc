@@ -78,7 +78,7 @@ static const struct {
     {ST_G_MODE, "nosuspend", "driver speed switch: no suspend point after each submission step"},
     {ST_G_MODE, "nolivestep", "the frame-rate lock no longer follows a Mode changed during play"},
     /* m3b3/mvfg.inc, post_rcas.inc */
-    {ST_G_PICTURE, "hudalways", "HUD boxes (minimap, compass) always on, the minimap's full rectangle"},
+    {ST_G_PICTURE, "hudalways", "HUD boxes (minimap, compass) always on, the minimap's own panel shape"},
     {ST_G_PICTURE, "huddetect", "old opt-in, the default now: HUD boxes only while the minimap / compass is seen"},
     {ST_G_PICTURE, "nohudmask", "the fixed HUD rectangles (minimap, compass) off"},
     {ST_G_PICTURE, "nohudextra", "the extra HUD rectangles (status bars, money, vehicle name) off"},

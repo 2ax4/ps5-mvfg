@@ -427,7 +427,10 @@ void main()
     bool phone_up   = hudExtra && element_up(3u, hudFresh);
     bool notif_up   = hudExtra && element_up(4u, hudFresh);
 
-    if (map_up && (hudAlways ? (o.x >= 40 && o.x < 720 && o.y >= 1720 && o.y < 2150) : on_minimap(c, 0.0)))
+    /* TEST 5N: always on holds the panel's own rounded rectangle as well (its rim icons get the strip rules below);
+     * the old 40..720 x 1720..2150 rectangle held a 680x430 box of the road at the game's rate (a tester's video at
+     * speed, 2026-12-06) */
+    if (map_up && on_minimap(c, 0.0))
     {
         vec4 hold = t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0);
         imageStore(outImg, o, dbg_on() ? dbg_px(hold, 1) : hold);

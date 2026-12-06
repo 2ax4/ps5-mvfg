@@ -763,6 +763,8 @@ static void dcbp_apply_after(void)
  * shader descriptor tables for the unique 3840x2160 fmt 56 UI T# (w[1] & ~0xff == 0xc3800000, w[2] == 0x021bc3bf,
  * w[3] == 0x91b00fac). Once found (state 1 -> 2 in mvfg_poll), both hooks short-circuit on one atomic load. */
 static volatile int g_uiauto_state = 0; /* 0 = scanning, 1 = found (ready for mvfg_poll), 2 = done / manual override */
+/* /data/ps5-fg/switches/uidesc.txt named the layer (mvview.inc): TEST 5N's scan every UIM_RESCAN_POLLS leaves it alone */
+static volatile bool g_uiauto_manual = false;
 static volatile int g_uiauto_lock = 0;
 static uint32_t g_uiauto_words[8] = {};
 static uint64_t g_uiauto_us = 0;

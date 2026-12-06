@@ -410,6 +410,7 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
             if (ok)
             {
                 memcpy(g_mv_ui_words, w, sizeof(w));
+                g_uiauto_manual = true;
                 __atomic_store_n(&g_uiauto_state, 2, __ATOMIC_RELEASE); /* manual file overrides auto-discovery */
             }
             flog(L, "mvview: /data/ps5-fg/switches/uidesc.txt %s (UI layer %#llx)\n",

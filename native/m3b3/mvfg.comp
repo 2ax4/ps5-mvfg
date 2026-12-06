@@ -1701,9 +1701,12 @@ void main()
      * capture-20261128-183039 and calib-20261128-182035: its bar is see-through, so it covers the letters and blips. */
     if ((hm & 1u) != 0u)
     {
-        /* always on: the full rectangle, so the icons on the panel's rim stay in it (the panel's own shape cut them
-         * in half: the outside half was warped with the world) */
-        const bool minimap = always ? (p.x >= 40 && p.x < 720 && p.y >= 1720 && p.y < 2150) : on_minimap(c, 0.0);
+        /* TEST 5N: always on = the panel's own rounded rectangle too, the minimap only counted as up without the
+         * check. The full 40..720 x 1720..2150 rectangle it used held a 680x430 box of the scene from the nearer
+         * real frame - the road in it moved at the game's rate beside the generated road (a tester's video at speed,
+         * 2026-12-06: "the UI peels away the faster I drive"; the owner on 2026-11-29 about the same box). The icons
+         * on the rim get the strip rule below, as with the check. */
+        const bool minimap = on_minimap(c, 0.0);
         const bool compass = p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170;
         if (minimap && map_up)
             o = nr;

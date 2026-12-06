@@ -75,7 +75,8 @@ struct fg_push
 static volatile bool g_fg_hud_mask = true;
 /* The HUD boxes only while the minimap / compass is seen on screen (#27's check): the default again since the owner's
  * test of main with #92 (2026-11-30, Pro 13.00 SDR: DETECT judged best). /data/ps5-fg/switches/hudalways (live) keeps them always
- * on with the minimap's full rectangle (the earlier default: one test saw #27's check miss the minimap in a moving
+ * on with the minimap's own panel shape (TEST 5N; before: the full 40..720 x 1720..2150 rectangle, which held a box of the
+ * road at the game's rate; the earlier default: one test saw #27's check miss the minimap in a moving
  * scene). The old opt-in /data/ps5-fg/switches/huddetect now means the default. */
 static volatile bool g_fg_hud_always = false;
 /* the extra HUD rectangles (mvfg.comp, hud_mask bit 2): status bars, money, vehicle-name popup. On unless
@@ -329,6 +330,11 @@ static uint64_t g_fg_uim_none = 0;
  * the last one there (unless /data/ps5-fg/switches/uidesc.txt names one). */
 #define UIM_SEARCH_AFTER 120u /* ~3 s of generated blocks */
 #define UIM_SEARCHES 3
+/* TEST 5N: the chain scan (dcbprobe.inc uiauto_*, ~0.2-0.3 ms on one flip) again every 20 polls (~10 s), not once a
+ * session: whatever made the game remake its images - our Upscaling rows, its own reset, a 120 Hz or HDR change - the
+ * layer in use is checked against the one its UI compose draw reads, and a move is followed (the masks off meanwhile,
+ * as for the first find). Before, only our own upscaler's resets (g_ul_resets_done) looked again. */
+#define UIM_RESCAN_POLLS 20u
 static volatile bool g_fg_uim_search_want = false;
 static volatile bool g_fg_uim_newlayer = false; /* the worker took another layer: the present thread starts its streaks over */
 static uint32_t g_fg_uim_fail_run = 0;          /* present thread: checks in a row that did not agree */
@@ -355,28 +361,39 @@ static uint8_t uim_okmodes(uint64_t base)
             m |= g_fg_uim_okmode[i];
     return m;
 }
-/* present thread: a check that did not agree (too little UI, or disagreeing). Masks off: after UIM_SEARCH_AFTER in a
- * row, ask the worker to look for the game's UI layer. Masks on from FG_UIMASK_OK_FILE and not confirmed this session:
- * after UIM_SEARCH_AFTER in a row, back to the HUD rules until a check agrees - a remembered layer that is not the UI
- * this launch (PSSR switched, another setup) and holds no opaque UI would never disagree, and the masks would stay on
- * empty with the HUD rules off. */
+/* present thread: a check that did not agree (too little UI, or disagreeing), UIM_SEARCH_AFTER in a row:
+ *  - the layer in use is the one the game's own draws read (g_fg_uim_layer_found: the chain scan, every
+ *    UIM_RESCAN_POLLS, or a search named it since the last reset): nothing. "Too little UI" is the HUD hidden - a
+ *    cutscene, the phone, a menu, the world still loading - and says nothing against the layer; only checks that
+ *    disagree (3 in a row, mvfg_after_chain) turn it off.
+ *  - not named yet: ask the worker to look (at most UIM_SEARCHES a session) - a remembered layer that is not the UI
+ *    this launch (PSSR switched, another setup) holds no opaque UI and never disagrees;
+ *  - not named, the searches used up, masks on from FG_UIMASK_OK_FILE and not confirmed this session: back to the HUD
+ *    rules until a check agrees, as before.
+ * TEST 5N (tester Chris, 2026-12-06: "the UI seems to peel away the faster I drive ... all settings end in the same";
+ * the owner: the UI mask breaks after a resolution or 120 Hz change until SHOW -> ON): before, 120 checks of too little
+ * UI turned the remembered masks off whatever the layer - in nearly every session we have a log of (v0.10 TEST 3 on the
+ * Pro: 2555 of 2555 checks too little, the masks off all session; after a render change on v0.9 TEST 7: off for 2900
+ * blocks) - and with them off the HUD rules held the minimap's box from the real frames (HUD ALWAYS: a 680 x 430
+ * rectangle, the road in it a real frame behind at speed). */
 static void uim_no_agreement(void)
 {
     if (++g_fg_uim_fail_run < UIM_SEARCH_AFTER)
         return;
     g_fg_uim_fail_run = 0;
-    if (!g_fg_uimask_on)
+    if (g_fg_uim_layer_found)
+        return; /* the game's own layer: no UI on screen, nothing to search and nothing against it */
+    if (g_fg_uim_searches < UIM_SEARCHES)
     {
-        if (!g_fg_uim_layer_found) /* else: the layer is the game's - no UI on screen, nothing to search */
-            g_fg_uim_search_want = true;
+        g_fg_uim_search_want = true; /* the game's draws decide first */
         return;
     }
-    if (g_fg_uim_confirmed)
+    if (!g_fg_uimask_on || g_fg_uim_confirmed)
         return;
     g_fg_uimask_on = false;
     g_fg_uim_distrust = true; /* the remembered word is not enough again this session: an agreeing check first */
-    flog("/data/ps5-fg/logs/ps5-worker.txt", "uimask: OFF - the remembered layer gave no agreeing check in %u: "
-         "back to the HUD rules until one agrees\n", UIM_SEARCH_AFTER);
+    flog("/data/ps5-fg/logs/ps5-worker.txt", "uimask: OFF - the remembered layer gave no agreeing check in %u and the "
+         "game's draws never named it: back to the HUD rules until one agrees\n", UIM_SEARCH_AFTER);
 }
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 
@@ -1150,15 +1167,22 @@ static void mvfg_poll(void)
          * use; the checks then decide, as for the search's layer. The mapping walk below checks it before a mask pass. */
         static bool logged = false;
         static uint64_t logged_base = 0;
+        static uint64_t scan_said = ~0ull; /* TEST 5N: the last scan answer logged (the scan repeats every ~10 s) */
+        static uint32_t scans = 0;
         if (__atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 1)
         {
             const uint64_t ab = uim_base(g_uiauto_words), cur = uim_base(g_mv_ui_words);
             const bool sig = dcbp_is_ui_tsharp(g_uiauto_words);
             __atomic_store_n(&g_uiauto_state, 2, __ATOMIC_RELEASE);
-            flog("/data/ps5-fg/logs/ps5-worker.txt", "uimask: the chain scan found UI layer %#llx (%llu us, %u links, try %u)%s\n",
-                 (unsigned long long)ab, (unsigned long long)g_uiauto_us, g_uiauto_links, g_uiauto_tries,
-                 !sig ? " - not the UI layer's whole descriptor, ignored"
-                      : ab == cur ? " - the one in use" : " - in use now, the checks decide");
+            scans++;
+            const uint64_t said = sig ? ab : 1ull;
+            if (said != scan_said || ab != cur || !g_fg_uim_layer_found)
+                flog("/data/ps5-fg/logs/ps5-worker.txt", "uimask: the chain scan found UI layer %#llx (%llu us, %u links, try %u, "
+                                                         "scan %u)%s\n",
+                     (unsigned long long)ab, (unsigned long long)g_uiauto_us, g_uiauto_links, g_uiauto_tries, scans,
+                     !sig ? " - not the UI layer's whole descriptor, ignored"
+                          : ab == cur ? " - the one in use" : " - in use now, the checks decide");
+            scan_said = said;
             if (sig)
                 g_fg_uim_relocate = false;
             if (sig && ab == cur)
@@ -1173,6 +1197,23 @@ static void mvfg_poll(void)
                 g_fg_uim_layer_found = true;
                 g_fg_uimask_reset = true;
                 g_fg_uim_newlayer = true;
+            }
+        }
+        /* TEST 5N: the scan again every UIM_RESCAN_POLLS polls (above), from fresh kicks (kseq 0: the flip hook waits for
+         * two new ones), unless uidesc.txt named the layer; a scan still trying is left alone, one that gave up (120
+         * tries) starts over */
+        {
+            static uint32_t polls = 0;
+            const int st = __atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE);
+            if (!g_uiauto_manual && ++polls >= UIM_RESCAN_POLLS && (st == 2 || (st == 0 && g_uiauto_tries >= 120u)) &&
+                __atomic_exchange_n(&g_uiauto_lock, 1, __ATOMIC_ACQUIRE) == 0)
+            {
+                polls = 0;
+                g_uiauto_kseq = 0;
+                g_uiauto_flips = 0;
+                g_uiauto_tries = 0;
+                __atomic_store_n(&g_uiauto_state, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_uiauto_lock, 0, __ATOMIC_RELEASE);
             }
         }
         const bool want = !sw_on("/data/ps5-fg/switches/nouimask");
@@ -1259,7 +1300,7 @@ static void mvfg_poll(void)
         g_fg_hud_always = always;
         hud_logged = true;
         flog("/data/ps5-fg/logs/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
-             always ? "always on, the minimap's full rectangle (/data/ps5-fg/switches/hudalways)"
+             always ? "always on, the minimap's own panel shape (/data/ps5-fg/switches/hudalways)"
                     : "only while the minimap / compass is seen on screen (the default)");
     }
     {
