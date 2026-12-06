@@ -136,9 +136,31 @@ static void test_repo_xml(const char *path) {
         }
         n++;
     }
-    CHECK(n == 22, "%d entries in the repo's XML (22 expected: with pssr-35, pssr-50, its jitter and texture bias, both ps5-presets, fx-lifetime, both weather patches and the four Field of view)", n);
+    CHECK(n == 23, "%d entries in the repo's XML (23 expected: with pssr-35, pssr-50, its jitter and texture bias, both ps5-presets, fx-lifetime, both weather patches, the four Field of view and lightgfx)", n);
     /* every built-in patch is one of the repo XML's entries, line for line (make_xml.py made both) */
     free(b);
+    /* lighter shadows: on by default on a base PS5, so combined with everything - it shares no byte with frame
+     * generation's own sites (UP_KEEP), the game check's regions, or another built-in patch */
+    int lg = -1;
+    for (int i = 0; i < GP_COUNT; i++)
+        if (strcmp(GP_PATCHES[i].id, "lightgfx") == 0)
+            lg = i;
+    CHECK(lg >= 0 && GP_PATCHES[lg].nlines == 3, "lightgfx: %d", lg);
+    for (uint32_t j = 0; lg >= 0 && j < GP_PATCHES[lg].nlines; j++) {
+        const struct gp_line *x = &GP_PATCHES[lg].lines[j];
+        const uint32_t va = x->addr - GP_BASE;
+        CHECK(va < 0x8f692dcu, "lightgfx line %u (%#x) is not in the game's code", j, x->addr);
+        for (size_t k = 0; k < sizeof(UP_KEEP) / sizeof(UP_KEEP[0]); k++)
+            CHECK(!up_overlaps(va, x->len, UP_KEEP[k].va, UP_KEEP[k].len), "lightgfx line %u overlaps %s", j,
+                  UP_KEEP[k].what);
+        for (size_t k = 0; k < sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]); k++)
+            CHECK(!up_overlaps(va, x->len, FP_REGIONS[k].va, FP_REGIONS[k].len), "lightgfx line %u in fingerprint %zu",
+                  j, k);
+        for (int i = 0; i < GP_COUNT; i++)
+            for (uint32_t m = 0; i != lg && m < GP_PATCHES[i].nlines; m++)
+                CHECK(!up_overlaps(x->addr, x->len, GP_PATCHES[i].lines[m].addr, GP_PATCHES[i].lines[m].len),
+                      "lightgfx line %u overlaps \"%s\"", j, GP_PATCHES[i].name);
+    }
     printf("repo XML: %d entries\n", n);
 }
 
@@ -373,7 +395,7 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 22 + 14, "entries %d (22 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
+    CHECK(up_n == 23 + 14, "entries %d (23 + 14: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
     /* V0.10 TEST 2: the repo's own Story Mode Weather Fix entry hooks 0x0191bf25 too - on this page it points to the
      * built-in row like any XML Weather fix */
     CHECK(find("Story Mode Weather Fix") && find("Story Mode Weather Fix")->state == UP_NA &&

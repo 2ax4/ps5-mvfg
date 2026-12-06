@@ -236,4 +236,11 @@
       <Line Type="bytes" Address="0x0a2c9f08" Value="8c000000" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Lighter shadows and volumetrics (base PS5 headroom)" Note="Shadow map at tier 1 (1280, as LPZ Framegen names it) and the volumetrics (raymarch and light) at tier 0: GPU time back for frame generation on a base PS5. The frame generation payload puts it on by itself on a base PS5 (its menu: Game patches, Lighter shadows). Sites and values from LPZ Framegen (Lilpez). Can be combined with the other patches." Author="LPZ Framegen (Lilpez)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04374417" Value="b80100000090" />
+      <Line Type="bytes" Address="0x043741b9" Value="31c090909090" />
+      <Line Type="bytes" Address="0x043741c5" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
 </Patch>

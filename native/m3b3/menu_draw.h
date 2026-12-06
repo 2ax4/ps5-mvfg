@@ -82,6 +82,8 @@ enum
     IT_WSTORY,   /* game patches: Story Mode Weather Fix (VI-Patch's Weather fix 3.3: the season follows the story
                   * chapter; /data/ps5-fg/switches/patch-weather-story, next launch; one weather patch at a time with
                   * IT_WEATHER) */
+    IT_LIGHTGFX, /* game patches: lighter shadows and volumetrics (LGFX_*: /data/ps5-fg/switches/patch-lightgfx,
+                  * /data/ps5-fg/switches/patch-lightgfx-off; native/one/patches.inc, next launch) */
     IT_TIMING,   /* tuning: each block right after its own frame, or a frame later (early.inc, /data/ps5-fg/switches/late) */
     IT_GRAPH,    /* tuning: the live frame time graph in the stats overlay's place (/data/ps5-fg/switches/graph, at once) */
     IT_PROGFX,   /* upscaling, a Pro (PSSR or, since V0.10 TEST 5I, GAME TAA): the base PS5's graphics preset (the default) or
@@ -134,6 +136,12 @@ enum
 {
     BLUR_ON,
     BLUR_OFF
+};
+enum /* Lighter shadows (native/one/patches.inc): AUTO = on for a base PS5 by itself, off on a Pro */
+{
+    LGFX_AUTO,
+    LGFX_ON,  /* /data/ps5-fg/switches/patch-lightgfx */
+    LGFX_OFF  /* /data/ps5-fg/switches/patch-lightgfx-off */
 };
 enum
 {
@@ -191,7 +199,7 @@ static const char *const MD_UPS_STUCK_HELP =
 static const char *const MD_RENDER_OFF_HELP =
     "Upscaler OFF: the game renders as it launched. Pick\nGAME TAA above to change the render resolution.";
 #define MD_PAGES 5     /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 upscaling */
-#define MD_MAX_ITEMS 8 /* rows on a page, at most */
+#define MD_MAX_ITEMS 9 /* rows on a page, at most (game patches) */
 #define MD_MAX_VALS 16
 struct md_item
 {
@@ -212,7 +220,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, Anti-Lag, scene changes, character guard, LSFG\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "Overlay, blur, intro, weather, view, auto-launch and\nyour own XML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "Overlay, blur, shadows, intro, weather, view, auto-launch\nand your own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
@@ -254,6 +262,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Wider third-person view (ZiZc3’s VI-Patch FOV);\nfirst person as shipped. Applies at the next launch."},
     {"☀", "Story Mode Weather Fix", 2, {"OFF", "ON"},
      "The season follows the story chapter, not winter all\ngame (VI-Patch’s fix). Next launch; Dynamic weather off."},
+    {"▤", "Lighter shadows", 3, {"AUTO", "ON", "OFF"},
+     "Simpler shadows & fog: GPU time for frame generation.\nAUTO: on for a base PS5, off on a Pro. Next launch."},
     {"◷", "Frame timing", 2, {"EARLY", "LATE"},
      "EARLY: one frame less lag. LATE: a frame of buffer that\nsmooths dips. MOTION and FSR3. Applies at once."},
     {"▤", "Frame time graph", 2, {"OFF", "ON"},
@@ -413,7 +423,7 @@ static void md_build_pages(const md_state &s)
      * picks the render live - live changes only go down from the launch size, so a lower launch only took sizes
      * away. /data/ps5-fg/switches/profile-balanced / -fast / -perf set by hand still work (patches.inc); the menu clears them
      * when it writes the settings. */
-    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO, IT_XML};
+    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_LIGHTGFX, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO, IT_XML};
     const int npatches = (int)(sizeof(PATCHES) / sizeof(PATCHES[0]));
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
@@ -431,8 +441,8 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_TIMING;
     tuning[n++] = IT_ANTILAG;
     /* the frame time graph: on every page but LSFG in HDR (experimental), whose eight rows fill it - the switch still
-     * works there (/data/ps5-fg/switches/graph) */
-    if (n < MD_MAX_ITEMS - 1)
+     * works there (/data/ps5-fg/switches/graph). Eight rows at most here, as before the Game patches page took nine */
+    if (n < 7)
         tuning[n++] = IT_GRAPH;
     tuning[n++] = IT_SAVE;
     md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
@@ -921,12 +931,12 @@ static void md_render_classic(uint16_t *cv, const md_view &v)
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
 
-    /* the rows (eight fit at 80 px a row, seven at 90, six at the mock-up's 98) */
+    /* the rows (nine fit at 71 px a row, eight at 80, seven at 90, six at the mock-up's 98) */
     int count = 0;
     const md_item *items = md_page_items(v.page, &count);
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
-    const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
+    const float row_h = count > 8 ? 71.f : count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
