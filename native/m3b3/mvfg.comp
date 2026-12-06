@@ -1565,7 +1565,13 @@ void main()
     const bool r17on = (pc.hud_mask & 1048576u) == 0u && visA && visB; /* bit 20 (16 is TEST 5J's shadow edge) */
     const bool holdOn = (pc.hud_mask & 131072u) == 0u; /* r18 and its rounds (noshadowhold) */
     const bool r18on = holdOn && visA != visB;
-    if ((r17on || r18on || (holdOn && visA && visB)) && !hudBoth && !rejA && !rejB && !nearhud && length(m) > 2.0)
+    /* car-edges (the minimap "getting messed up" at speed; owner's video 20261206_192109, 26.05-26.12 s, 30.0 s, 45.0 s:
+     * in the generated frames a dark box beside the minimap, its edge at x = 850): the shadow work skipped nearhud's whole corner (x < 850, y > 1600), so where it held road in the
+     * bottom band the hold stopped on that straight line. Now it skips the minimap panel itself and 40 px around it
+     * (its rounded outline, under the panel's own rim) and the top 300 rows; the UI masks / alpha mark hold the UI
+     * after it anyway. /data/ps5-fg/switches/nominimapring (bit 26) puts nearhud's corner back. */
+    const bool hudNearH = (pc.hud_mask & 67108864u) != 0u ? nearhud : (p.y < 300 || on_minimap(c, 40.0));
+    if ((r17on || r18on || (holdOn && visA && visB)) && !hudBoth && !rejA && !rejB && !hudNearH && length(m) > 2.0)
     {
         const vec4 pa = fetch(frameA, p), pb = fetch(frameB, p);
         const vec4 lone = visA ? cA : cB;
@@ -1619,7 +1625,7 @@ void main()
      * samples half way (A at c + m/2, B at c - m/2), the 4-tap means of round 2 - either sample's mean unlike the
      * other, or both unlike the place's own while the place is still. Near the player only (within twice the car's
      * distance: the shadow is on the ground beside it). */
-    if (holdOn && !tReject && !hdr() && !hudBoth && !rejA && !rejB && !nearhud)
+    if (holdOn && !tReject && !hdr() && !hudBoth && !rejA && !rejB && !hudNearH)
     {
         const uint ri = slot_of(pc.seq) * RN + uint(r.y) * RW + uint(r.x);
         const vec2 m5 = unpackHalf2x16(snap.px[ri].x) * pc.s;
