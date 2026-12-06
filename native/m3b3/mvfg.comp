@@ -1038,10 +1038,97 @@ void main()
     }
     const vec2 fsz = vec2(textureSize(frameA, 0));
     const ivec2 r = clamp(ivec2(vec2(p) / pc.s), ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
-    const vec4 v = imageLoad(lvl0, r);
-    const vec2 m = v.xy * pc.s;
-    const bool hole = keys.k[pc.half_ * RN + uint(r.y) * RW + uint(r.x)] == 0u;
+    vec4 v = imageLoad(lvl0, r);
+    bool hole = keys.k[pc.half_ * RN + uint(r.y) * RW + uint(r.x)] == 0u;
     const vec2 c = vec2(p) + 0.5;
+    /* fill_fix, ported from FSR3 (#182 by Arctco, fsr3/fi_resolve.comp fill_fix(); on by default since hadobedo's
+     * base-ps5-test31 / V0.10 TEST 3). MOTION's vectors here: v (the scatter's field at time t, holes filled), and each
+     * frame's own vectors in its snapshot slot - A's (frame j-1) and B's (frame j), render px, x pc.s for 4K.
+     * /data/ps5-fg/switches/motion-nofillfix (hud_mask bit 19) leaves all of it out. */
+    const uint prv = pc.seq - 1u;
+    const bool fillFix = (pc.hud_mask & 524288u) == 0u && (tags.tag[slot_of(prv)] & ~CUT) == prv;
+    bool aOwn = false, exitBand = false;
+    if (fillFix)
+    {
+        const uint ri = uint(r.y) * RW + uint(r.x);
+        const vec2 mA0 = unpackHalf2x16(snap.px[slot_of(prv) * RN + ri].x) * pc.s;
+        const vec2 mB0 = unpackHalf2x16(snap.px[slot_of(pc.seq) * RN + ri].x) * pc.s;
+        const vec2 ofs = vec2(osz);
+        const ivec2 rhi = ivec2(pc.rw - 1u, pc.rh - 1u);
+        /* screen-exit band (B's sample for this content is off-screen): the vector of the nearest scattered texel inward
+         * along B's vector, so the band warps on with the field next to it (#182, capture fgcap-g4t) */
+        if (hole && dot(mB0, mB0) > 64.0)
+        {
+            const vec2 qBt = c - (1.0 - pc.t) * mB0;
+            if (any(lessThan(qBt, vec2(0.0))) || any(greaterThanEqual(qBt, ofs)))
+            {
+                const vec2 d = normalize(mB0) * 12.0;
+                vec2 q = c;
+                for (int i = 0; i < 48; ++i)
+                {
+                    q += d;
+                    if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, ofs)))
+                        break;
+                    const ivec2 rq = clamp(ivec2(q / pc.s), ivec2(0), rhi);
+                    if (keys.k[pc.half_ * RN + uint(rq.y) * RW + uint(rq.x)] != 0u)
+                    {
+                        const vec4 gn = imageLoad(lvl0, rq);
+                        const vec2 qf = c + pc.t * gn.xy * pc.s;
+                        if (all(greaterThanEqual(qf, vec2(0.0))) && all(lessThan(qf, ofs)) &&
+                            dot(gn.xy, gn.xy) * pc.s * pc.s < 2560000.0)
+                        {
+                            v = gn;
+                            exitBand = true;
+                            aOwn = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        /* (1) a hole (what is here at time t only A shows): warped by A's own vectors - the A pixel that lands here,
+         * q = c + t * mA(q), three steps - not by a vector filled in from its neighbours (#182, capture fgcap-g1) */
+        if (hole && !exitBand)
+        {
+            vec2 mm = mA0;
+            bool inside = true;
+            for (int i = 0; i < 3 && inside; ++i)
+            {
+                const vec2 q = c + pc.t * mm;
+                inside = all(greaterThanEqual(q, vec2(0.0))) && all(lessThan(q, ofs));
+                if (inside)
+                {
+                    const ivec2 rq = clamp(ivec2(q / pc.s), ivec2(0), rhi);
+                    mm = unpackHalf2x16(snap.px[slot_of(prv) * RN + uint(rq.y) * RW + uint(rq.x)].x) * pc.s;
+                }
+            }
+            const vec2 qf = c + pc.t * mm;
+            if (inside && all(greaterThanEqual(qf, vec2(0.0))) && all(lessThan(qf, ofs)) && dot(mm, mm) < 2560000.0)
+            {
+                v = vec4(mm / pc.s, depth_at(prv, ivec2(qf / pc.s)), v.w);
+                aOwn = true;
+            }
+        }
+        /* (3) capture fgcap-g7 (#182): the player's car's bumper and plate came out with road spots and a second, shifted
+         * plate - the road just below the car in B is scattered up onto it. Where A and B both show the same thing at
+         * this place, still on the screen in both (their own vectors tiny against the motion used, depths close),
+         * nothing that only passes over between them is drawn: the place keeps its own (still) vector. */
+        const float m2 = dot(v.xy, v.xy) * pc.s * pc.s;
+        if (m2 > 64.0 && dot(mA0, mA0) < 0.02 * m2 && dot(mB0, mB0) < 0.02 * m2)
+        {
+            const float dA0 = depth_at(prv, r), dB0 = depth_at(pc.seq, r);
+            const float zA0 = metres(dA0), zB0 = metres(dB0);
+            if (mx3(ad3(fetch(frameA, p), fetch(frameB, p))) < (hdr() ? 6.0 : 10.0) &&
+                abs(zA0 - zB0) < 0.08 * min(zA0, zB0) + 0.10)
+            {
+                v = vec4(mix(mA0, mB0, pc.t) / pc.s, max(dA0, dB0), 1.0);
+                hole = false;
+                exitBand = false;
+                aOwn = true;
+            }
+        }
+    }
+    const vec2 m = v.xy * pc.s;
     const vec2 qA = c + pc.t * m;
     const vec2 qB = c - (1.0 - pc.t) * m;
     /* 2026-12-02: a sharper read. A sample between four texels is their mean, and on fine grain (asphalt, foliage)
@@ -1083,6 +1170,7 @@ void main()
         return;
     }
     bool visA = inA;
+    bool velRejA = false, mvRejB = false; /* fill_fix (2): a sample thrown out for good */
     const uint prev = pc.seq - 1u;
     if (visA && (tags.tag[slot_of(prev)] & ~CUT) == prev)
     {
@@ -1120,8 +1208,42 @@ void main()
             visA = distance(mA, v.xy) <= max(4.0, 0.45 * length(v.xy));
         }
 #endif
+        /* (2) fill_fix (#182): a sample whose own vector is not the one used belongs to another object (similar depth
+         * passes the depth test: a second exhaust beside the car's) - thrown out for good. A's: the frame before's
+         * motion, so looser than B's; in the exit band also against its neighbours (the diffuser's fins, fgcap-g6),
+         * whether or not the depth test passed */
+        const float m2f = dot(m, m);
+        if (fillFix && m2f > 16.0)
+        {
+            const float lim = 0.35 * sqrt(m2f) + 8.0;
+            const ivec2 rc = clamp(ra, ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
+            const uint sA = slot_of(prev) * RN;
+            bool other = (visA && (!aOwn || exitBand)) || exitBand ?
+                length(unpackHalf2x16(snap.px[sA + uint(rc.y) * RW + uint(rc.x)].x) * pc.s - m) > lim : false;
+            for (int k = 0; k < 4 && exitBand && !other; ++k)
+            {
+                const ivec2 q = clamp(rc + ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0)), ivec2(0),
+                                      ivec2(pc.rw - 1u, pc.rh - 1u));
+                other = length(unpackHalf2x16(snap.px[sA + uint(q.y) * RW + uint(q.x)].x) * pc.s - m) > lim;
+            }
+            if (other)
+            {
+                visA = false;
+                velRejA = true;
+            }
+        }
     }
     bool visB = !hole && inB;
+    if (fillFix && visB && dot(m, m) > 16.0)
+    {
+        const ivec2 rb = clamp(ivec2(qB / pc.s), ivec2(0), ivec2(pc.rw - 1u, pc.rh - 1u));
+        const vec2 mB = unpackHalf2x16(snap.px[slot_of(pc.seq) * RN + uint(rb.y) * RW + uint(rb.x)].x) * pc.s;
+        if (length(mB - m) > 0.25 * length(m) + 6.0) /* B's: its vector is the one scattered here, so tight */
+        {
+            visB = false;
+            mvRejB = true;
+        }
+    }
     /* the world next to the minimap (owner 2026-11-29 videos: white speckles, then a second panel offset down-left,
      * along its edges once the box shrank to the panel): a warped sample that lands on the panel carries the panel's
      * colours, so it gets no weight even when the other sample is a hole or hidden; when both land there, the nearer
@@ -1300,9 +1422,21 @@ void main()
     if (!visA && !visB && !(inA && inB) && !nearhud)
         hudBoth = true;
 #endif
-    if (!visA && !visB && inA && inB && tags.tag[slot_of(prev)] == prev)
+    /* fill_fix (2): "for good" - the fallbacks below never take a thrown-out sample back: the other one, else the
+     * nearer real frame */
+    const bool rejFill = !visA && !visB && (velRejA || mvRejB);
+    if (!visA && !visB && inA && inB && tags.tag[slot_of(prev)] == prev && !rejFill)
     {
         wA = depth_at(prev, ivec2(qA / pc.s)) <= depth_at(pc.seq, ivec2(qB / pc.s)) ? 1.0 : 0.0; /* reversed-Z: smaller = farther */
+    }
+    if (rejFill)
+    {
+        if (!velRejA && inA)
+            wA = 1.0;
+        else if (!mvRejB && inB && !hole)
+            wA = 0.0;
+        else
+            hudBoth = true;
     }
     if (panelA != panelB)
         wA = panelA ? 0.0 : 1.0;
