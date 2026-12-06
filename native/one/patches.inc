@@ -5,7 +5,9 @@
  *   the two: the story fix wins), gpumem (base PS5),
  *   fov-110 | fov-120 | fov-130 | fov-140 (one of the four: the menu's Field of view), pssr-50 (a Pro with PSSR: in
  *   place of pssr-35, the menu's Upscaler row PSSR 50%); closefix is on unless
- *   /data/ps5-fg/switches/patch-closefix-off (v0.7: no menu row).
+ *   /data/ps5-fg/switches/patch-closefix-off (v0.7: no menu row); lightgfx is on by itself on a base PS5 unless
+ *   /data/ps5-fg/switches/patch-lightgfx-off, on a Pro (or a console not known) only with
+ *   /data/ps5-fg/switches/patch-lightgfx (the menu's Lighter shadows: AUTO / ON / OFF).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -428,6 +430,22 @@ int one_patch_game(int pid) {
                 out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
                     model != GP_MODEL_PRO ? "this is not a PS5 Pro" : "PSSR is still live");
             want[i] = 0;
+        }
+        /* lighter shadows and volumetrics (LPZ Framegen's GFX_FIX, from #170): GPU time back for frame generation on a
+         * base PS5, where 40 -> 120 has the least room - on there by itself, unless /data/ps5-fg/switches/patch-lightgfx-off
+         * (the menu's Game patches page, Lighter shadows OFF). A Pro, or a console not known, keeps the game's graphics
+         * unless /data/ps5-fg/switches/patch-lightgfx (the row's ON). The -off switch wins. */
+        if (strcmp(id, "lightgfx") == 0) {
+            if (gp_on("lightgfx-off")) {
+                if (!said)
+                    out("game patches: \"%s\" off (/data/ps5-fg/switches/patch-lightgfx-off)\n", GP_PATCHES[i].name);
+                want[i] = 0;
+            } else if (!want[i] && model == GP_MODEL_BASE) {
+                want[i] = 1;
+                if (!said)
+                    out("game patches: base PS5: \"%s\" on by default - GPU time for frame generation "
+                        "(/data/ps5-fg/switches/patch-lightgfx-off turns it off)\n", GP_PATCHES[i].name);
+            }
         }
         /* the close game fix: on unless /data/ps5-fg/switches/patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
