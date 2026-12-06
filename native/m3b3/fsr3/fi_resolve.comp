@@ -22,7 +22,8 @@ layout(push_constant) uniform PC
     uint flags;      // bit 0 = SW 2:10:10:10, bit 1 = copy, bit 2 = hud_mask, bit 3 = cut/stale,
                      // bit 4 = first, bit 5 = hud_extra, bit 6 = hud_always, bit 7 = is_10bit_display,
                      // bit 8 = disable OF fusion (live A/B), bit 12 = the exact UI masks, bit 13 = their debug tint,
-                     // bit 14 = UI motion (mvfg.comp PASS 12 ran this block: its tiles and lists are in Masks)
+                     // bit 14 = UI motion (mvfg.comp PASS 12 ran this block: its tiles and lists are in Masks),
+                     // bit 20 = B was prepped in this block (early timing): B's frame tag is pc.seq
     uint level;
     uint num_levels;
     uint dir;        // generation index (0 or 1)
@@ -375,6 +376,13 @@ void main()
     int dbg = 13;
 
     uint tCur = tags.tag[12u + slot_of(pc.seq)];
+    /* bit 20 (V0.10 TEST 5E, the early timing): B's motion was prepped by THIS block's fi_mv_prep (fsr3.inc next_slot ==
+     * curr_slot), its frame tag a store a few dispatches back - in the same 64-byte line as the HUD words pass 7 reads
+     * beside the prep, so this read can still return the slot's old frame (owner's Pro, TEST 5D: EARLY without the
+     * stale-motion jerks, but every generated frame a copy of B - "basically no fg on early"). The late timing and the
+     * early one before TEST 5D read a tag the block before wrote. The CPU knows the prep ran: B's tag is this block's. */
+    if ((pc.flags & 1048576u) != 0u)
+        tCur = pc.seq;
     uint tPrv = tags.tag[12u + slot_of(pc.seq - 1u)];
     bool mvCorruptCur = (tags.tag[224u + slot_of(pc.seq)] >= 64u);
     bool mvCorruptPrv = (tags.tag[224u + slot_of(pc.seq - 1u)] >= 64u);

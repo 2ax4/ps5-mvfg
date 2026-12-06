@@ -962,6 +962,11 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.flags |= 131072u; /* bit 17: fi_resolve's shadow_move() */
         if (g_fsr3_fillfix)
             pc.flags |= 262144u; /* bit 18: fi_resolve's fill_fix() */
+        /* bit 20 (V0.10 TEST 5E): the early timing preps B in this block, before the resolves (every path below) - the
+         * resolve takes B's tag as this block's instead of reading back the prep's store in the same block, which on the
+         * Pro could still return the slot's old frame (TEST 5D: every generated frame a copy of B) */
+        if (g_gen_early)
+            pc.flags |= 1048576u;
 
         /* the slot MV_PREP fills: the live motion is frame seq+1's (late timing: the block runs after the game's next
          * frame) or frame seq's own (early timing), and the rest of the block reads dm[curr_slot] either way */
