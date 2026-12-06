@@ -173,6 +173,7 @@ cp "$M3/copyin.inc" /tmp/copyin.inc       # the frame copy-in on the GPU (includ
 cp "$M3/copyin_spv.h" /tmp/copyin_spv.h   # its shader (gen_copyin_spv_h.sh from copyin.comp)
 cp "$M3/early.inc" /tmp/early.inc         # the early timing: each block right after its own frame (inline loop)
 cp "$M3/timeline.inc" /tmp/timeline.inc   # one line a minute in ps5-fg-timeline.txt (inline loop)
+cp "$M3/hitch.inc" /tmp/hitch.inc         # the hitch recorder: ps5-fg-hitches.txt while the flip-time sampler runs (inline loop)
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)
 cp "$M3/upscale_live.inc" /tmp/upscale_live.inc # the live render resolution (included by mvview.inc)
 cp "$M3/lod_bias.inc" /tmp/lod_bias.inc # the texture LOD bias (included by mvview.inc)

@@ -242,6 +242,7 @@ static void sw_set(const char *path, bool on)
 static volatile bool g_hk_counters = false; /* the worker asks for the counters file */
 static volatile uint64_t g_hk_rounds = 0, g_hk_max_ns = 0;
 static void write_counters(const char *why);
+static void hitch_poll(void); /* hitch.inc: ps5-fg-hitches.txt, written here */
 static void *hk_thread(void *arg)
 {
     (void)arg;
@@ -271,6 +272,7 @@ static void *hk_thread(void *arg)
         }
         if (__atomic_exchange_n(&g_hk_counters, false, __ATOMIC_ACQ_REL))
             write_counters("running");
+        hitch_poll();
         const uint64_t d = TSC_NS(now, tsc());
         if (d > g_hk_max_ns)
             g_hk_max_ns = d;
@@ -682,6 +684,8 @@ static volatile bool g_even_off = false;       /* the opt-out switch (poll_live_
  * as before this change - for an A/B on one build, and a way back if a fixed-refresh TV ever shows repeated frames */
 static volatile bool g_space_off = false;
 
+#include "hitch.inc" /* the hitch recorder (V0.10 TEST 5b): ps5-fg-hitches.txt while the sampler below runs */
+
 /* test aid (2026-12-05): when each frame reached the screen. /data/ps5-fg/switches/fliptimes (live) starts a sampler thread that
  * reads VideoOut's flip status every 0.5 ms: word 0 counts the flips shown, word 2 is the TSC of the latest one. Two
  * consecutive ones (count + 1) give the time between two frames on screen, in 0.5 ms bins (the last: 40 ms and over).
@@ -702,9 +706,11 @@ static void *ft_thread(void *)
         if ((!hist && !graph) || g_handle < 0 || g_tsc_hz == 0)
         {
             last_count = 0;
+            g_ht_on = false; /* the hitch recorder (hitch.inc) runs with the sampler */
             usleep(100000);
             continue;
         }
+        g_ht_on = true;
         uint64_t st[16] = {0};
         if (sceVideoOutGetFlipStatus((int32_t)g_handle, st) == 0)
         {
@@ -742,6 +748,8 @@ static void *ft_thread(void *)
             }
             if (c != last_count)
             {
+                /* the hitch recorder: when count c was shown, and a hold if it came 1.5 refreshes after the one before */
+                hitch_shown(c, t, last_count != 0 && c == last_count + 1 ? last_tsc : 0);
                 last_count = c;
                 last_tsc = t;
             }
@@ -885,6 +893,7 @@ static void pace_before_flip(void)
 /* our buffer b, flipped (already filled); true when VideoOut took it */
 static bool show_filled(int32_t handle, uint32_t b, int32_t mode, int64_t arg, int tries, int32_t *rc_out)
 {
+    const uint64_t filled = tsc(); /* the hitch recorder: the copy into it is over */
     pace_before_flip(); /* a flip after the first of its block goes out one slot after the last */
     const int32_t rc = flip_retry(handle, (int32_t)(g_our_start + b), mode, arg, tries);
     if (rc_out)
@@ -895,6 +904,7 @@ static bool show_filled(int32_t handle, uint32_t b, int32_t mode, int64_t arg, i
     g_buf_res[b] = false;
     g_vo_flips++;
     g_pace_prev = tsc();
+    hitch_flip(handle, filled);
     return true;
 }
 /* our buffer b, filled from src, flipped; true when VideoOut took it */
@@ -1922,11 +1932,13 @@ static void present_now(const present_job &j)
         else
             s_late_over = 0;
     }
+    hitch_block(j.seq, j.t_ready, t0, gens); /* the hitch recorder: this block's times (hitch.inc) */
     for (uint32_t g = 0; g < gens; g++)
     {
         void *out = g_backend->OutputMapped(g, j.target);
         if (!out)
             break;
+        hitch_next(j.seq, (uint8_t)(g < 2 ? g : 1), gens);
         const uint32_t b = take_buffer(h);
         /* a generated frame is worth 2 vblanks of retrying, no more; the output is GPU-written */
         g_submitted++;
@@ -1952,6 +1964,7 @@ static void present_now(const present_job &j)
     if (j.real)
     {
         int32_t rc = 0;
+        hitch_next(j.seq, 2, gens);
         if (j.pre_buf >= 0)
             (void)show_filled(h, (uint32_t)j.pre_buf, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
         else
@@ -2850,6 +2863,8 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
          * lose its flip - so check again, and let the game flip it itself */
         if (g_stopped)
             return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
+        /* the hitch recorder (hitch.inc): this frame's arrival, its grid point, its release to the GPU */
+        hitch_hook(g_flip_seq + 1, now, al_due_prev, tsc());
         /* the label instead of the flip, unless the worker is too far behind to take more */
         const uint64_t n = g_flip_seq + 1;
         if (n - g_worker_done < FLIP_RING - 2)
