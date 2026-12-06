@@ -217,6 +217,8 @@ static volatile bool g_fg_no_temporal = false;
  * screen's edge whose B sample is off the screen - at speed the bottom of the screen - takes the scattered texel's vector
  * again, the seam's depth, and r5 / fill_fix (2) against this frame's motion */
 static volatile bool g_fg_no_exitfix = false;
+/* /data/ps5-fg/switches/exitdebug: TEST 5O's exit band tinted by the rule that drew it (mvfg.comp, hud_mask bit 22) */
+static volatile bool g_fg_exit_debug = false;
 /* /data/ps5-fg/switches/noshadowhold: without r18, the same check where one sample alone is visible (the chase camera's
  * shadow under the bumper; mvfg.comp, hud_mask bit 17) - its round 2 (the 4-tap means, the UI-over rule left out where
  * r17 / r18 held the pixel) included */
@@ -1509,6 +1511,7 @@ static void mvfg_poll(void)
                          x ? "OFF (/data/ps5-fg/switches/noexitfix)" : "on (the band at speed warped on)");
                 g_fg_no_exitfix = x;
             }
+            g_fg_exit_debug = sw_on("/data/ps5-fg/switches/exitdebug");
             g_fg_no_shadowhold = sw_on("/data/ps5-fg/switches/noshadowhold");
             g_fg_no_still_mean = sw_on("/data/ps5-fg/switches/nostillmean");
             g_fg_blend2 = sw_on("/data/ps5-fg/switches/blend2");
@@ -2055,7 +2058,8 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                   (g_fg_no_still_mean ? 262144u : 0u) /* bit 18: no still-pixel mean / r5 blend where the UI is known */ |
                   (g_fg_no_fillfix ? 524288u : 0u) /* bit 19: no fill_fix (#182); 14 = Guard head fix, 15 = ARC_HUD (FSR3) */ |
                   (g_fg_no_temporal ? 1048576u : 0u) /* bit 20: no temporal check (r17; was 16 before TEST 5J took it) */ |
-                  (g_fg_no_exitfix ? 2097152u : 0u) /* bit 21: no exit-band fix (TEST 5O) */;
+                  (g_fg_no_exitfix ? 2097152u : 0u) /* bit 21: no exit-band fix (TEST 5O) */ |
+                  (g_fg_exit_debug ? 4194304u : 0u) /* bit 22: the exit band tinted (TEST 5O) */;
     /* did the game run its upscaler (new motion) since the last block? The early timing's hook answers it instead
      * (fg_hook_flags) and does not run the block of a menu or a cut frame at all (early.inc) */
     if (!g_gen_early)

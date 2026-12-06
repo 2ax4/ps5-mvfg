@@ -90,6 +90,7 @@ static const struct {
     {ST_G_PICTURE, "motion-nofillfix", "MOTION without #182's fill_fix (holes by frame A's own vectors)"},
     {ST_G_PICTURE, "notemporal", "MOTION without r17's temporal check"},
     {ST_G_PICTURE, "noexitfix", "MOTION without TEST 5O's exit-band fix (the screen's bottom edge at speed)"},
+    {ST_G_PICTURE, "exitdebug", "MOTION: the exit band tinted (green kept, yellow thrown out, orange old band, blue other holes)"},
     {ST_G_PICTURE, "nouimask", "UI masks off"},
     {ST_G_PICTURE, "uimaskdebug", "UI masks shown: masked pixels magenta in the generated frames"},
     {ST_G_PICTURE, "nouimotion", "UI motion off: all UI is held, none moved with the world"},
