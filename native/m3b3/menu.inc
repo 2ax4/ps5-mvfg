@@ -1050,10 +1050,9 @@ static bool menu_hz_wanted(void)
     const int m = g_ival[IT_MODE];
     return m == MODE_OTHER ? flag_on("patch-120hz") : m == MODE_40_120 || m == MODE_60_120;
 }
-/* the rows' values from the switches as they are */
-static void menu_read_switches(void)
+/* the rows' values from the switches as they are (at launch, and each time the menu opens: menu_poll) */
+static void menu_read_values(void)
 {
-    mx_load();
     g_ival[IT_MODE] = menu_mode_from_switches();
 #if G6_FSR3
     g_ival[IT_GEN] = flag_on("fsr3") ? GEN_FSR3 : flag_on("lsfg") ? GEN_LSFG : GEN_MOTION;
@@ -1104,6 +1103,12 @@ static void menu_read_switches(void)
             style = k;
     }
     g_menu_style = style < 0 ? MD_THEME_DEFAULT : style;
+}
+/* at launch: the XML patch list, the rows' values, the player's own presets */
+static void menu_read_switches(void)
+{
+    mx_load();
+    menu_read_values();
     mp_load_user();
 }
 /* the worker: the menu's style, one switch a style (CLASSIC's too: none on is the default, REFINED) - only these
@@ -2166,6 +2171,20 @@ static void menu_poll(void)
              "menu: %s (opens %llu, pad reads %llu, masked %llu, pictures %llu, frames %llu; handle:reads%s)\n",
              open ? "opened" : "closed", (unsigned long long)g_menu_opens, (unsigned long long)g_menu_pad_calls,
              (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends, pads);
+        /* TEST 5S: opened - the rows from the switches as they are now. Before, the menu kept what it read at launch,
+         * and its next save put that back over a switch changed from outside it (2026-12-07: FSR3 set over FTP, then a
+         * Sharpness change in the menu - its save wrote generator MOTION and turned FSR3 off). Under the pad hook's
+         * lock, and not while a press is still on its way to the switches (that one wins, as before). */
+        if (open)
+        {
+            mpad_lock();
+            if (g_menu_values == g_menu_values_applied && g_menu_style_req == g_menu_style_done)
+            {
+                menu_read_values();
+                menu_refresh();
+            }
+            mpad_unlock();
+        }
     }
     /* 120 Hz output switched on from the menu: the call at once, the refresh measured again 2 s later (the generated
      * frames per real one follow it). Back to AUTO: the output stays as it is until the next launch. */
