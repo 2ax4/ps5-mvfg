@@ -36,7 +36,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.10 TEST 5S"
+#define MD_VERSION "V0.10 TEST 5T"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -1356,6 +1356,64 @@ static void md_convert(const uint16_t *cv, uint32_t *col, uint8_t *alpha, bool h
             col[idx] = last_col = pq[0] | (pq[1] << 10) | (pq[2] << 20);
             alpha[idx] = last_a = (uint8_t)a8;
         }
+    }
+}
+
+/* the FM radio mod's picture (fmradio.inc) -> our display format, texel for texel (both in the display buffers' tile
+ * order). Its texels: premultiplied 8-bit sRGB, either widened to 10 bits in a 2:10:10:10 word (src_wide; the radio's
+ * "HDR", which is still sRGB codes) or RGBA8, with the alpha in its own byte array. Out as md_convert's: RGBA8 with
+ * the alpha on top (SDR), or PQ BT.2020 premultiplied + an alpha byte (HDR) - so it shows at our menu's brightness. */
+static void md_convert_fm(const uint32_t *src, const uint8_t *src_a, size_t texels, bool src_wide, uint32_t *col,
+                          uint8_t *alpha, bool hdr)
+{
+    uint32_t last_key = 0, last_col = 0;
+    uint8_t last_ka = 0;
+    bool have_last = false;
+    for (size_t i = 0; i < texels; i++)
+    {
+        const uint32_t a8 = src_a[i];
+        if (!a8)
+        {
+            col[i] = 0;
+            if (hdr)
+                alpha[i] = 0;
+            continue;
+        }
+        const uint32_t w = src[i];
+        const uint32_t r = src_wide ? (w & 0x3ffu) >> 2 : w & 0xffu, g = src_wide ? ((w >> 10) & 0x3ffu) >> 2 : (w >> 8) & 0xffu,
+                       b = src_wide ? ((w >> 20) & 0x3ffu) >> 2 : (w >> 16) & 0xffu;
+        if (!hdr)
+        {
+            col[i] = (r > a8 ? a8 : r) | ((g > a8 ? a8 : g) << 8) | ((b > a8 ? a8 : b) << 16) | (a8 << 24);
+            continue;
+        }
+        const uint32_t key = r | (g << 8) | (b << 16);
+        if (have_last && key == last_key && (uint8_t)a8 == last_ka) /* text and panels repeat along the rows */
+        {
+            col[i] = last_col;
+            alpha[i] = (uint8_t)a8;
+            continue;
+        }
+        /* unpremultiply -> sRGB code -> linear -> BT.2020 -> PQ code, premultiplied again (as md_convert) */
+        const uint32_t c8[3] = {r, g, b};
+        float lin[3];
+        for (int k = 0; k < 3; k++)
+        {
+            const uint32_t code = (c8[k] * 255u + a8 / 2u) / a8;
+            lin[k] = g_mf_srgb_lin[code > 255u ? 255u : code];
+        }
+        const float l2020[3] = {0.6274f * lin[0] + 0.3293f * lin[1] + 0.0433f * lin[2],
+                                0.0691f * lin[0] + 0.9195f * lin[1] + 0.0114f * lin[2],
+                                0.0164f * lin[0] + 0.0880f * lin[1] + 0.8956f * lin[2]};
+        uint32_t pq[3];
+        for (int k = 0; k < 3; k++)
+        {
+            const int j = (int)(md_sqrt(md_clip01(l2020[k])) * 4095.f + 0.5f);
+            pq[k] = (uint32_t)g_mf_pq[j > 4095 ? 4095 : j] * a8 / 255u;
+        }
+        col[i] = last_col = pq[0] | (pq[1] << 10) | (pq[2] << 20);
+        alpha[i] = (uint8_t)a8;
+        last_key = key, last_ka = (uint8_t)a8, have_last = true;
     }
 }
 

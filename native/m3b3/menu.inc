@@ -1464,6 +1464,7 @@ static uint32_t menu_pad_merge(int32_t handle, uint32_t b, uint64_t now)
             all |= g_mpads[i].b;
     return all;
 }
+static bool fm_pad(uint32_t buttons, bool menu_open, uint64_t now); /* fmradio.inc */
 static int32_t menu_pad_hook(int32_t handle, void *data)
 {
     hitch_pad(tsc()); /* the game's frame starts (TEST 5C), before anti-lag's sleep */
@@ -1481,7 +1482,8 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const uint64_t now = tsc();
     const uint32_t b = menu_pad_merge(handle, own & 0x7fffffffu, now);
     menu_input(b, now);
-    const bool mask = g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO;
+    const bool fm_open = fm_pad(b, g_menu_open, now); /* the FM radio mod's panel (fmradio.inc) */
+    const bool mask = g_menu_open || g_mpad_hold || fm_open || (b & MENU_COMBO) == MENU_COMBO;
     __atomic_store_n(&g_mpad_lock, 0, __ATOMIC_RELEASE);
     if (mask)
     {
@@ -1552,6 +1554,8 @@ static void pic_hide(menu_pic &p)
     if (__atomic_load_n(&p.front, __ATOMIC_SEQ_CST) >= 0)
         __atomic_store_n(&p.front, -1, __ATOMIC_SEQ_CST); /* the next showing starts from a fresh picture */
 }
+
+#include "fmradio.inc" /* the FM radio mod's overlay and pad */
 
 #define MENU_CV_BYTES ((size_t)MD_W * MD_H * 8u)
 #define MENU_COL_BYTES ((size_t)MD_TILES * MD_TILE_TEXELS * 4u)
@@ -1843,6 +1847,7 @@ static void *menu_thread(void *arg)
                 menu_note("CHANGE NOT APPLIED", "RESTART THE GAME", 6000);
             ul_was = ul;
         }
+        fm_update(menu_hdr_now()); /* the FM radio mod's picture, converted when it changes (fmradio.inc) */
         const bool note = menu_note_on();
         const bool open = g_menu_open, stats = menu_ovl_on(), graph = menu_graph_on();
         static int s_drawn_graph = -1;
@@ -1966,9 +1971,9 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
     }
     g_menu_last_show = tsc();
     const bool hdr = menu_hdr_now();
-    md_layer ly[3];
+    md_layer ly[4];
     int n = 0;
-    bool menu_claimed = false, stats_claimed = false, banner_claimed = false;
+    bool menu_claimed = false, stats_claimed = false, banner_claimed = false, fm_claimed = false;
     if (g_menu_open)
     {
         const int f = pic_claim(g_mpic);
@@ -1990,6 +1995,14 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         banner_claimed = true;
         if (f >= 0 && g_bpic.hdr[f] == hdr)
             ly[n++] = md_layer{MS_BTX0, MS_TY0, MS_TW, MS_TH, g_bpic.col[f], g_bpic.alpha[f], hdr};
+    }
+    if (fm_shown()) /* the FM radio mod's picture: last, so ours stay on top where they meet */
+    {
+        const int f = pic_claim(g_fpic);
+        fm_claimed = true;
+        if (f >= 0 && g_fpic.hdr[f] == hdr)
+            ly[n++] = md_layer{g_fm_geo[f][0], g_fm_geo[f][1], g_fm_geo[f][2], g_fm_geo[f][3], g_fpic.col[f],
+                               g_fpic.alpha[f], hdr};
     }
     if (!n)
         frame_copy(dst, src, bytes, gpu_src); /* nothing to blend (yet): the next frame has it */
@@ -2024,6 +2037,8 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         pic_release(g_spic);
     if (banner_claimed)
         pic_release(g_bpic);
+    if (fm_claimed)
+        pic_release(g_fpic);
 }
 
 /* the present thread, every shown frame: real and generated fps, once a second (while the menu, the overlay or the

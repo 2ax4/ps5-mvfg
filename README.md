@@ -132,6 +132,9 @@ the payload writes is checked against the game's own bytes first and skipped if 
 - **Your own XML patches:** PS Patch System XML files in `/data/ps5-fg/patches/` (and the PS Patch System's own
   file) show up on the menu's **Your XML patches** page. An entry is applied whole or not at all, and never over the
   mod's own code.
+- **FM radio mod:** [mastersword64](https://github.com/mastersword64)'s in-game radio shows its panel and
+  now-playing widget through this build, and its controls work (the game gets no buttons while its panel is open). On
+  when the radio's own folder is in `/data` at game start (it makes it on its first run): about 10 MiB more memory.
 - **Something wrong?** Close the game and send `/data/ps5-fg/report.zip` with your console, firmware and mode. It holds
   the session's logs and your settings, nothing else.
 
@@ -236,6 +239,8 @@ This project is built on its contributors' work. Thank you:
 - **[@Eizovoid](https://github.com/Eizovoid)**: the "Close game fix" patch.
 - **[@leomars32012-cyber](https://github.com/leomars32012-cyber)**: the game-patch sites for motion blur (no code
   included).
+- **[@mastersword64](https://github.com/mastersword64)** (FM radio mod, GPL-3.0): the shared block its overlay and
+  pad go through, in its layout (no code included).
 - **[@X1NONs](https://github.com/X1NONs)** ([PrefBar](https://github.com/X1NONs/PrefBar), GPL-3.0): how the stats
   overlay reads the console's sensors (no code included).
 - **Tombons** (Discord): the base PS5 L3 + R3 findings behind the automatic fix there.
